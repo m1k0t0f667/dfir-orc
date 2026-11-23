@@ -310,7 +310,8 @@ func parseYaraLine(line string) (string, map[string]string, string, bool) {
 				readingKey = false
 			case c == ',' || c == ']':
 				if key != "" {
-					meta[strings.ToLower(key)] = val.String()
+					// yara -m prints integers as "score =60": trim both sides.
+					meta[strings.ToLower(strings.TrimSpace(key))] = strings.TrimSpace(val.String())
 				}
 				key, readingKey = "", true
 				val.Reset()

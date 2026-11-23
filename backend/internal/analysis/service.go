@@ -18,6 +18,7 @@ import (
 	"github.com/hbriffaux/dfir-orc/backend/internal/jobs"
 	"github.com/hbriffaux/dfir-orc/backend/internal/sealing"
 	"github.com/hbriffaux/dfir-orc/backend/internal/sources"
+	"github.com/hbriffaux/dfir-orc/backend/internal/weblogs"
 )
 
 const (
@@ -25,9 +26,10 @@ const (
 	EngineHayabusa = "hayabusa"
 	EngineChainsaw = "chainsaw"
 	EngineYara     = "yara"
+	EngineWebLogs  = "weblogs"
 )
 
-var Engines = []string{EngineTimeline, EngineHayabusa, EngineChainsaw, EngineYara}
+var Engines = []string{EngineTimeline, EngineHayabusa, EngineChainsaw, EngineYara, EngineWebLogs}
 
 // EngineRoles lists the sources an engine depends on: when one of them gets
 // a new version, results produced by that engine are outdated.
@@ -35,7 +37,11 @@ var EngineRoles = map[string][]string{
 	EngineHayabusa: {sources.RoleHayabusaBin, sources.RoleHayabusaRules},
 	EngineChainsaw: {sources.RoleChainsawBin, sources.RoleChainsawRules, sources.RoleSigmaRules},
 	EngineYara:     {sources.RoleYaraRules},
+	EngineWebLogs:  {sources.RoleSigmaRules},
 }
+
+// platformRulesKey is the version entry of the rules embedded in the binary.
+const platformRulesKey = "platform-weblog-rules"
 
 func ValidEngine(e string) bool {
 	for _, x := range Engines {
@@ -233,6 +239,21 @@ func (s *Service) Run(ctx context.Context, raw json.RawMessage) error {
 			versions = yv
 		}
 		versions["ruleset"] = rsVersion
+	case EngineWebLogs:
+		events := newEventWriter(ctx, s.DB, collID, p.RunID)
+		findings := newFindingWriter(ctx, s.DB, collID, p.RunID, engine)
+		var skip string
+		stats, skip, err = runWebLogs(ctx, s.Reg, dir, host, events, findings, &log)
+		if ferr := events.flush(); err == nil {
+			err = ferr
+		}
+		if ferr := findings.flush(); err == nil {
+			err = ferr
+		}
+		versions[platformRulesKey] = weblogs.PlatformRulesVersion()
+		if err == nil && skip != "" {
+			return s.finishSkipped(ctx, p.RunID, versions, skip)
+		}
 	}
 	return s.finish(ctx, p.RunID, collID, engine, versions, stats, log.String(), err)
 }
@@ -276,9 +297,9 @@ func (s *Service) finish(ctx context.Context, runID, collID int64, engine string
 	}
 	// The new run supersedes older results of the same engine.
 	_, _ = s.DB.Exec(ctx, `DELETE FROM findings WHERE collection_id=$1 AND engine=$2 AND run_id<>$3`, collID, engine, runID)
-	if engine == EngineTimeline {
-		_, _ = s.DB.Exec(ctx, `DELETE FROM events WHERE collection_id=$1 AND run_id<>$2`, collID, runID)
-	}
+	// Several engines write timeline events: only drop this engine's older ones.
+	_, _ = s.DB.Exec(ctx, `DELETE FROM events WHERE collection_id=$1 AND run_id<>$2
+		AND run_id IN (SELECT id FROM analysis_runs WHERE collection_id=$1 AND engine=$3)`, collID, runID, engine)
 	return nil
 }
 
@@ -318,6 +339,9 @@ func (s *Service) Outdated(ctx context.Context, collectionID int64) (map[string]
 				continue
 			}
 			cur, err = s.Reg.VersionsFor(ctx, roles...)
+			if err == nil && l.engine == EngineWebLogs {
+				cur[platformRulesKey] = weblogs.PlatformRulesVersion()
+			}
 		}
 		if err != nil {
 			return nil, err

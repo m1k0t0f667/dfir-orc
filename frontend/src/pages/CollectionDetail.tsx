@@ -162,6 +162,13 @@ function Summary({ c, reload }: { c: Collection; reload: () => void }) {
                     {r.status === "failed" && <span style={{ color: "var(--err)" }}>{r.error.split("\n")[0]}</span>}
                     {r.status === "skipped" && <span className="muted">{r.stats?.skipped}</span>}
                     {r.status === "done" && r.engine === "timeline" && `${(r.stats?.events ?? 0).toLocaleString("fr-FR")} événements`}
+                    {r.status === "done" && r.engine === "weblogs" && (
+                      <div className="muted">
+                        {r.stats?.files} journaux, {(r.stats?.access_lines ?? 0).toLocaleString("fr-FR")} lignes d'accès,{" "}
+                        {(r.stats?.error_lines ?? 0).toLocaleString("fr-FR")} lignes d'erreur, {r.stats?.rules} règles — heure des erreurs :{" "}
+                        {r.stats?.error_log_time}
+                      </div>
+                    )}
                     {r.status === "done" && r.engine !== "timeline" && `${(r.stats?.detections ?? 0).toLocaleString("fr-FR")} détections`}
                   </td>
                   <td>
@@ -271,6 +278,7 @@ function Findings({ c }: { c: Collection }) {
               <option value="hayabusa">Hayabusa</option>
               <option value="chainsaw">Chainsaw</option>
               <option value="yara">YARA</option>
+              <option value="weblogs">Logs web (Sigma)</option>
             </select>
             <form
               className="row grow"

@@ -50,6 +50,9 @@ Import d'une collecte (ZIP Velociraptor, chiffré ou non ; archives `ORC_*.7z` ;
 | Hayabusa | EVTX | détections Hayabusa + Sigma |
 | Chainsaw | EVTX | détections Sigma (SigmaHQ) + règles Chainsaw |
 | YARA | fichiers collectés | correspondances (signature-base + vos règles) |
+| Logs web | journaux Apache (2.2/2.4), nginx et PHP : access, ssl_access, ssl_request, error, ssl_error, rotations `.gz` | événements dans la timeline + détections Sigma : règles `webserver`/`apache`/`nginx` de SigmaHQ, règles plateforme (ex. PHP2Shell) et corrélations temporelles Sigma v2 |
+
+Le moteur « Logs web » évalue les règles Sigma lui-même (sélections, modificateurs `contains`/`startswith`/`endswith`/`all`/`re`/`cidr`/`exists`, mots-clés, conditions complètes, corrélations `temporal`, `temporal_ordered` et `event_count`). Les journaux d'erreurs Apache 2.4 et nginx n'ayant pas de fuseau horaire, leur heure est recalée sur le décalage observé dans les journaux d'accès de la même machine (indiqué dans chaque événement). Les règles propres à la plateforme sont dans `backend/internal/weblogs/rules/`.
 
 Chaque analyse enregistre la version exacte des moteurs et règles utilisés. Quand une source plus récente est installée, l'analyse est marquée « règles plus récentes » et peut être relancée ; l'option *relance automatique* le fait pour toutes les collectes.
 
@@ -109,4 +112,4 @@ make test
 - Le collecteur Velociraptor Linux ARM64 requiert glibc ≥ 2.38 sur la cible.
 - Sur macOS, un binaire repacké doit être signé ad hoc (`codesign --force -s -`) avant exécution ; les instructions sont rappelées sur la page du collecteur.
 - Modifier les ressources de `DFIR-ORC.exe` invalide sa signature Authenticode, exactement comme le `ToolEmbed` officiel.
-- Hayabusa et Chainsaw n'analysent que les EVTX : pour Linux et macOS, l'analyse repose sur la timeline des artefacts et YARA.
+- Hayabusa et Chainsaw n'analysent que les EVTX : pour Linux et macOS, l'analyse repose sur la timeline des artefacts, YARA et le moteur « Logs web » (pas encore de Sigma sur journald/syslog).

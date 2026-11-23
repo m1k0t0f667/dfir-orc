@@ -177,7 +177,7 @@ export default function Collections() {
           <h1>Collectes</h1>
           <p>
             Chaque collecte importée est extraite puis analysée automatiquement : timeline des artefacts, Hayabusa et Chainsaw sur les
-            journaux EVTX, YARA sur les fichiers.
+            journaux EVTX, YARA sur les fichiers, règles Sigma sur les journaux Apache, nginx et PHP.
           </p>
         </div>
         {can("analyst") && (

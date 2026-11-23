@@ -128,6 +128,7 @@ export const engineLabel: Record<string, string> = {
   hayabusa: "Hayabusa",
   chainsaw: "Chainsaw",
   yara: "YARA",
+  weblogs: "Logs web",
 };
 
 // ------------------------------------------------------------------ components

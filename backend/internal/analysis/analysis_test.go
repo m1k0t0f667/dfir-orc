@@ -53,6 +53,15 @@ func TestParseYaraLine(t *testing.T) {
 	if yaraSeverity(meta) != "high" {
 		t.Fatal(yaraSeverity(meta))
 	}
+	// Exact output of yara 4.5 for an integer meta (note the space).
+	_, meta, _, ok = parseYaraLine(`APHP_PHP2Shell [author="APHP DFIR",date="2026-11-23",score =60] /w/ssl_error_log`)
+	if !ok || meta["score"] != "60" || yaraSeverity(meta) != "medium" {
+		t.Fatalf("integer meta: %#v", meta)
+	}
+	_, meta, _, _ = parseYaraLine(`R [score =90] /x`)
+	if yaraSeverity(meta) != "critical" {
+		t.Fatalf("score 90: %#v", meta)
+	}
 	rule, _, file, ok = parseYaraLine("Simple /tmp/x")
 	if !ok || rule != "Simple" || file != "/tmp/x" {
 		t.Fatal("simple line")
