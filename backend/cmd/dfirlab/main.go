@@ -110,7 +110,7 @@ func serve(ctx context.Context) error {
 	veloSvc := velo.New(reg, cfg.Path("velociraptor"))
 	orcSvc := orc.New(reg, cfg.Path("orc"))
 	yara := analysis.NewYara(pool, reg, cfg.Path("yara"))
-	an := &analysis.Service{DB: pool, Reg: reg, Q: queue, Yara: yara, Root: cfg.Path("collections")}
+	an := &analysis.Service{DB: pool, Reg: reg, Q: queue, Yara: yara, Root: cfg.Path("collections"), MinFreeBytes: cfg.MinFreeBytes}
 	st := &settings.Store{DB: pool, Defaults: settings.Settings{AutoUpdate: true, UpdateIntervalHours: int(cfg.UpdateInterval.Hours())}}
 
 	srv := &api.Server{Cfg: cfg, DB: pool, Auth: authSvc, Q: queue, Reg: reg, Velo: veloSvc, Orc: orcSvc, Analysis: an, Settings: st}

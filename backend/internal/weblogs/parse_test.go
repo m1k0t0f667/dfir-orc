@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -62,12 +63,50 @@ func TestParseError(t *testing.T) {
 	}
 }
 
+func TestDiscoverDeduplicatesSymlinkedCopies(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, content string) {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte(content), 0o644)
+	}
+	same := `10.0.0.1 - - [14/Nov/2026:21:36:31 +0100] "POST / HTTP/1.1" 500 251` + "\n"
+	// /etc/httpd/logs -> /var/log/httpd on RHEL: both copies are collected.
+	write("uploads/file/etc/httpd/logs/ssl_access_log", same)
+	write("uploads/file/var/log/httpd/ssl_access_log", same)
+	// Same size, different content: both kept.
+	write("uploads/file/var/log/httpd/access_log", strings.Replace(same, "POST", "HEAD", 1))
+	files, dups, err := Discover(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 2 || len(dups) != 1 {
+		t.Fatalf("files=%v dups=%v", files, dups)
+	}
+	if dups[0].Rel != "uploads/file/etc/httpd/logs/ssl_access_log" || dups[0].SameAs != "uploads/file/var/log/httpd/ssl_access_log" {
+		t.Fatalf("the /var/log copy must be kept: %+v", dups[0])
+	}
+}
+
+func TestParseStripsNUL(t *testing.T) {
+	root := t.TempDir()
+	p := filepath.Join(root, "var/log/httpd/ssl_access_log")
+	os.MkdirAll(filepath.Dir(p), 0o755)
+	os.WriteFile(p, []byte("10.0.0.1 - - [14/Nov/2026:21:36:31 +0100] \"GET /\x00\x00 HTTP/1.1\" 200 1\n"), 0o644)
+	var got []Event
+	_, _, err := Parse(context.Background(), LogFile{Path: p, Rel: "x", Kind: KindAccess}, 0, func(e Event) error { got = append(got, e); return nil })
+	if err != nil || len(got) != 1 || strings.Contains(got[0].Raw, "\x00") || strings.Contains(got[0].Fields["cs-uri"], "\x00") {
+		t.Fatalf("NUL not stripped: %+v %v", got, err)
+	}
+}
+
 func TestDiscoverAndGzip(t *testing.T) {
 	root := t.TempDir()
 	mk := func(rel, content string) {
 		p := filepath.Join(root, filepath.FromSlash(rel))
 		os.MkdirAll(filepath.Dir(p), 0o755)
-		os.WriteFile(p, []byte(content), 0o644)
+		// Distinct content per file, otherwise identical copies are merged.
+		os.WriteFile(p, []byte(content+rel), 0o644)
 	}
 	mk("uploads/file/var/log/httpd/ssl_access_log", "")
 	mk("uploads/file/var/log/httpd/ssl_error_log-20261116", "")
@@ -84,7 +123,7 @@ func TestDiscoverAndGzip(t *testing.T) {
 	zw.Close()
 	f.Close()
 
-	files, err := Discover(root)
+	files, _, err := Discover(root)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -57,8 +57,10 @@ func TestWebLogsPHP2Shell(t *testing.T) {
 	if err != nil || skip != "" {
 		t.Fatalf("err=%v skip=%q", err, skip)
 	}
-	if ev.n != 6 {
-		t.Fatalf("timeline events: %d\n%s", ev.n, log.String())
+	// 6 lines; the routine "GET / 200" is evaluated but not copied to the
+	// timeline (POST 500 lines and every error line are).
+	if ev.n != 5 || stats["routine_access"] != 1 {
+		t.Fatalf("timeline events: %d routine=%v\n%s", ev.n, stats["routine_access"], log.String())
 	}
 	var standalone, correlated []Finding
 	for _, f := range fd.items {

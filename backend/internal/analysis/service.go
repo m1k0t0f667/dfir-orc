@@ -58,6 +58,9 @@ type Service struct {
 	Q    *jobs.Queue
 	Yara *Yara
 	Root string // collections root
+	// MinFreeBytes: analyses and extractions stop below this free space on
+	// the data disk (0 disables the check).
+	MinFreeBytes uint64
 }
 
 func (s *Service) CollectionDir(id int64) string { return filepath.Join(s.Root, fmt.Sprint(id)) }
@@ -82,6 +85,10 @@ func (s *Service) Ingest(ctx context.Context, raw json.RawMessage) error {
 	var name string
 	var uploadedBy *int64
 	if err := s.DB.QueryRow(ctx, `SELECT original_filename, uploaded_by FROM collections WHERE id=$1`, p.CollectionID).Scan(&name, &uploadedBy); err != nil {
+		return err
+	}
+	if err := s.diskGuard(); err != nil {
+		_, _ = s.DB.Exec(ctx, `UPDATE collections SET status='failed', error=$2 WHERE id=$1`, p.CollectionID, err.Error())
 		return err
 	}
 	_, _ = s.DB.Exec(ctx, `UPDATE collections SET status='extracting', error='' WHERE id=$1`, p.CollectionID)
@@ -181,6 +188,9 @@ func (s *Service) Run(ctx context.Context, raw json.RawMessage) error {
 		return nil
 	}
 	_, _ = s.DB.Exec(ctx, `UPDATE analysis_runs SET status='running', started_at=now(), error='' WHERE id=$1`, p.RunID)
+	if err := s.diskGuard(); err != nil {
+		return s.finish(ctx, p.RunID, collID, engine, nil, nil, "", err)
+	}
 
 	var log strings.Builder
 	dir := s.FilesDir(collID)
@@ -199,7 +209,7 @@ func (s *Service) Run(ctx context.Context, raw json.RawMessage) error {
 	var stats map[string]any
 	switch engine {
 	case EngineTimeline:
-		sink := newEventWriter(ctx, s.DB, collID, p.RunID)
+		sink := s.newEventWriter(ctx, collID, p.RunID)
 		var per map[string]int
 		if format == FormatVelociraptor {
 			per, err = timelineVelociraptor(ctx, dir, sink, &log)
@@ -240,7 +250,7 @@ func (s *Service) Run(ctx context.Context, raw json.RawMessage) error {
 		}
 		versions["ruleset"] = rsVersion
 	case EngineWebLogs:
-		events := newEventWriter(ctx, s.DB, collID, p.RunID)
+		events := s.newEventWriter(ctx, collID, p.RunID)
 		findings := newFindingWriter(ctx, s.DB, collID, p.RunID, engine)
 		var skip string
 		stats, skip, err = runWebLogs(ctx, s.Reg, dir, host, events, findings, &log)
@@ -404,18 +414,21 @@ func (s *Service) ReanalyzeAfterUpdate(ctx context.Context, changedRoles []strin
 // ------------------------------------------------------------- DB writers
 
 type eventWriter struct {
-	ctx          context.Context
-	db           *pgxpool.Pool
-	coll, run    int64
-	rows         [][]any
-	total        int
-	err          error
-	flushedSince time.Time
+	ctx       context.Context
+	db        *pgxpool.Pool
+	coll, run int64
+	rows      [][]any
+	total     int
+	err       error
+	guard     func() error // checked before each batch (free disk space)
 }
 
-func newEventWriter(ctx context.Context, db *pgxpool.Pool, coll, run int64) *eventWriter {
-	return &eventWriter{ctx: ctx, db: db, coll: coll, run: run}
+func (s *Service) newEventWriter(ctx context.Context, coll, run int64) *eventWriter {
+	return &eventWriter{ctx: ctx, db: s.DB, coll: coll, run: run, guard: s.diskGuard}
 }
+
+// diskGuard protects PostgreSQL (same disk as the data volume) from filling up.
+func (s *Service) diskGuard() error { return checkDisk(s.Root, s.MinFreeBytes) }
 
 func (w *eventWriter) add(ts *time.Time, artifact, message string, data []byte) error {
 	if w.err != nil {
@@ -434,6 +447,11 @@ func (w *eventWriter) full() bool { return w.total >= maxRowsTotal }
 func (w *eventWriter) flush() error {
 	if w.err != nil || len(w.rows) == 0 {
 		return w.err
+	}
+	if w.guard != nil {
+		if w.err = w.guard(); w.err != nil {
+			return w.err
+		}
 	}
 	_, w.err = w.db.CopyFrom(w.ctx, pgx.Identifier{"events"},
 		[]string{"collection_id", "run_id", "ts", "artifact", "message", "data"}, pgx.CopyFromRows(w.rows))

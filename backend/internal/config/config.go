@@ -20,6 +20,9 @@ type Config struct {
 	AdminPassword  string
 	GitHubToken    string
 	UpdateInterval time.Duration
+	// MinFreeBytes: extractions and analyses stop below this free space
+	// (the database shares the disk and crashes when it fills up).
+	MinFreeBytes   uint64
 	Workers        int
 	SecureCookies  bool
 	SessionTTL     time.Duration
@@ -44,6 +47,7 @@ func Load() (*Config, error) {
 		SecureCookies:  envBool("SECURE_COOKIES", false),
 		SessionTTL:     envDuration("SESSION_TTL", 12*time.Hour),
 		MaxUploadBytes: int64(envInt("MAX_UPLOAD_GB", 50)) << 30,
+		MinFreeBytes:   uint64(envInt("MIN_FREE_GB", 5)) << 30,
 		Arch:           env("HOST_ARCH", runtime.GOARCH),
 	}
 	if c.Workers < 1 {

@@ -6,12 +6,15 @@ import (
 	"bufio"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -52,8 +55,10 @@ var (
 
 // Discover lists web server logs under root. A file qualifies when it lives
 // under an httpd/apache/nginx/php log directory and its name looks like an
-// access or error log (rotations and .gz included).
-func Discover(root string) ([]LogFile, error) {
+// access or error log (rotations and .gz included). Identical copies of a
+// log stored under several paths are returned once, the others listed as
+// duplicates.
+func Discover(root string) ([]LogFile, []Duplicate, error) {
 	var out []LogFile
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || !d.Type().IsRegular() {
@@ -92,7 +97,90 @@ func Discover(root string) ([]LogFile, error) {
 		out = append(out, LogFile{Path: p, Rel: relSlash, Kind: kind, Server: server})
 		return nil
 	})
-	return out, err
+	if err != nil {
+		return nil, nil, err
+	}
+	return dedupe(out)
+}
+
+// Duplicate reports a log file skipped because an identical copy exists.
+type Duplicate struct {
+	Rel, SameAs string
+}
+
+// dedupe drops files whose content is identical to another discovered file.
+// Collectors often store the same log under several paths: on RHEL,
+// /etc/httpd/logs is a symlink to /var/log/httpd and both are collected.
+// The copy under /var/log is kept.
+func dedupe(files []LogFile) ([]LogFile, []Duplicate, error) {
+	var dups []Duplicate
+	sort.SliceStable(files, func(i, j int) bool { return pathRank(files[i].Rel) < pathRank(files[j].Rel) })
+	// Only files of equal size can be identical: hash those alone.
+	bySize := map[int64][]int{}
+	for i, f := range files {
+		st, err := os.Stat(f.Path)
+		if err != nil {
+			return nil, nil, err
+		}
+		bySize[st.Size()] = append(bySize[st.Size()], i)
+	}
+	drop := map[int]bool{}
+	hashes := map[int]string{}
+	for _, idx := range bySize {
+		if len(idx) < 2 {
+			continue
+		}
+		seen := map[string]int{}
+		for _, i := range idx {
+			h, ok := hashes[i]
+			if !ok {
+				var err error
+				if h, err = fileHash(files[i].Path); err != nil {
+					return nil, nil, err
+				}
+				hashes[i] = h
+			}
+			if first, dup := seen[h]; dup {
+				drop[i] = true
+				dups = append(dups, Duplicate{Rel: files[i].Rel, SameAs: files[first].Rel})
+				continue
+			}
+			seen[h] = i
+		}
+	}
+	var out []LogFile
+	for i, f := range files {
+		if !drop[i] {
+			out = append(out, f)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Rel < out[j].Rel })
+	sort.Slice(dups, func(i, j int) bool { return dups[i].Rel < dups[j].Rel })
+	return out, dups, nil
+}
+
+// pathRank prefers canonical log locations when choosing among copies.
+func pathRank(rel string) int {
+	switch {
+	case strings.Contains(rel, "/var/log/"):
+		return 0
+	case strings.Contains(rel, "/etc/"):
+		return 2
+	}
+	return 1
+}
+
+func fileHash(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func open(path string) (io.ReadCloser, error) {
@@ -130,7 +218,8 @@ func Parse(ctx context.Context, lf LogFile, maxLines int, fn func(Event) error) 
 		if n%5000 == 0 && ctx.Err() != nil {
 			return parsed, skipped, ctx.Err()
 		}
-		line := strings.ToValidUTF8(strings.TrimRight(sc.Text(), "\r"), "?")
+		// PostgreSQL text cannot hold NUL bytes (seen in real ssl_access_log).
+		line := strings.ToValidUTF8(strings.ReplaceAll(strings.TrimRight(sc.Text(), "\r"), "\x00", ""), "?")
 		if strings.TrimSpace(line) == "" {
 			continue
 		}

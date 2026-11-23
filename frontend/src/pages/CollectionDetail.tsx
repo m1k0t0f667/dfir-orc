@@ -167,6 +167,10 @@ function Summary({ c, reload }: { c: Collection; reload: () => void }) {
                         {r.stats?.files} journaux, {(r.stats?.access_lines ?? 0).toLocaleString("fr-FR")} lignes d'accès,{" "}
                         {(r.stats?.error_lines ?? 0).toLocaleString("fr-FR")} lignes d'erreur, {r.stats?.rules} règles — heure des erreurs :{" "}
                         {r.stats?.error_log_time}
+                        <br />
+                        {(r.stats?.events ?? 0).toLocaleString("fr-FR")} lignes dans la timeline,{" "}
+                        {(r.stats?.routine_access ?? 0).toLocaleString("fr-FR")} requêtes GET/HEAD réussies analysées mais non copiées
+                        {r.stats?.duplicates ? `, ${r.stats.duplicates} journaux en double ignorés` : ""}
                       </div>
                     )}
                     {r.status === "done" && r.engine !== "timeline" && `${(r.stats?.detections ?? 0).toLocaleString("fr-FR")} détections`}

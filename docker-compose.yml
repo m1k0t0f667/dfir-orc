@@ -38,6 +38,7 @@ services:
       WORKERS: ${WORKERS:-2}
       SECURE_COOKIES: ${SECURE_COOKIES:-false}
       MAX_UPLOAD_GB: ${MAX_UPLOAD_GB:-50}
+      MIN_FREE_GB: ${MIN_FREE_GB:-5}
     ports:
       - "${LISTEN:-127.0.0.1:8080}:8080"
     volumes:

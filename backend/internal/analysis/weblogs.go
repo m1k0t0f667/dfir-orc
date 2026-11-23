@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -162,13 +163,16 @@ func loadWebRulesFrom(srcs []sources.Installed) (*webRuleSet, error) {
 // runWebLogs parses web server logs into the timeline and evaluates the web
 // rules. It returns a skip reason when the collection holds no web log.
 func runWebLogs(ctx context.Context, reg *sources.Registry, dir, host string, events eventSink, findings findingSink, log io.Writer) (map[string]any, string, error) {
-	nEvents := 0
-	files, err := weblogs.Discover(dir)
+	nEvents, routine := 0, 0
+	files, dups, err := weblogs.Discover(dir)
 	if err != nil {
 		return nil, "", err
 	}
 	if len(files) == 0 {
 		return nil, "aucun journal web (Apache, nginx ou PHP) dans la collecte", nil
+	}
+	for _, d := range dups {
+		fmt.Fprintf(log, "doublon ignoré : %s (identique à %s)\n", d.Rel, d.SameAs)
 	}
 	rules, err := loadWebRules(ctx, reg)
 	if err != nil {
@@ -251,18 +255,12 @@ func runWebLogs(ctx context.Context, reg *sources.Registry, dir, host string, ev
 				lowered[strings.ToLower(k)] = v
 			}
 			we := webEvent{fields: lowered, raw: ev.Raw}
-			if !events.full() {
-				data, _ := json.Marshal(map[string]any{"file": ev.File, "line": ev.Line, "raw": ev.Raw, "fields": ev.Fields, "tz": tz})
-				t := ts
-				if err := events.add(&t, webArtifact(lf), webMessage(ev), data); err != nil {
-					return err
-				}
-				nEvents++
-			}
+			matched := false
 			for _, r := range ruleList {
 				if !r.Match(we) {
 					continue
 				}
+				matched = true
 				if rules.correlated[r] {
 					hits = append(hits, sigma.Hit{Rule: r, TS: ts, Event: we})
 				}
@@ -272,6 +270,22 @@ func runWebLogs(ctx context.Context, reg *sources.Registry, dir, host string, ev
 					}
 				}
 			}
+			// Every line is evaluated by the rules, but only lines worth
+			// reading go to the timeline: routine successful GET/HEAD
+			// requests (millions per server) stay in the raw files.
+			if lf.Kind == weblogs.KindAccess && !matched && routineAccess(ev) {
+				routine++
+				return nil
+			}
+			if events.full() {
+				return nil
+			}
+			data, _ := json.Marshal(map[string]any{"file": ev.File, "line": ev.Line, "raw": ev.Raw, "tz": tz})
+			t := ts
+			if err := events.add(&t, webArtifact(lf), webMessage(ev), data); err != nil {
+				return err
+			}
+			nEvents++
 			return nil
 		})
 		if err != nil {
@@ -319,7 +333,21 @@ func runWebLogs(ctx context.Context, reg *sources.Registry, dir, host string, ev
 		"rules_ignored":  len(rules.unsupported),
 		"error_log_time": offsetNote,
 		"events":         nEvents,
+		"routine_access": routine,
+		"duplicates":     len(dups),
 	}, "", nil
+}
+
+// routineAccess reports successful read-only requests, which are not
+// copied to the timeline unless a rule matched them.
+func routineAccess(ev weblogs.Event) bool {
+	switch strings.ToUpper(ev.Fields["cs-method"]) {
+	case "GET", "HEAD":
+	default:
+		return false
+	}
+	st, err := strconv.Atoi(ev.Fields["sc-status"])
+	return err == nil && st < 400
 }
 
 func webArtifact(lf weblogs.LogFile) string {
