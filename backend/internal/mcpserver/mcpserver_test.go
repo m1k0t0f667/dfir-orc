@@ -1,0 +1,249 @@
+package mcpserver
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// fakeAPI mimics the parts of the DFIR Lab API used by the tools.
+type fakeAPI struct {
+	mu        sync.Mutex
+	logins    int
+	expireNow bool // next authenticated call returns 401 once
+	uploads   []string
+	polls     int
+}
+
+func (f *fakeAPI) handler(t *testing.T) http.Handler {
+	mux := http.NewServeMux()
+	auth := func(h http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			f.mu.Lock()
+			expired := f.expireNow
+			f.expireNow = false
+			f.mu.Unlock()
+			if c, err := r.Cookie("dfirlab_session"); err != nil || c.Value != "ok" || expired {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":"authentification requise"}`))
+				return
+			}
+			if r.Method != http.MethodGet && r.Header.Get("X-Requested-With") == "" {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			h(w, r)
+		}
+	}
+	mux.HandleFunc("POST /api/auth/login", func(w http.ResponseWriter, r *http.Request) {
+		var in map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		if in["username"] != "analyste" || in["password"] != "secret" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"identifiants invalides"}`))
+			return
+		}
+		f.mu.Lock()
+		f.logins++
+		f.mu.Unlock()
+		http.SetCookie(w, &http.Cookie{Name: "dfirlab_session", Value: "ok", Path: "/"})
+		_, _ = w.Write([]byte(`{"id":1}`))
+	})
+	mux.HandleFunc("GET /api/cases", auth(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`[{"id":3,"name":"CMNSMS","collections":4}]`))
+	}))
+	mux.HandleFunc("POST /api/collections", auth(func(w http.ResponseWriter, r *http.Request) {
+		mr, err := r.MultipartReader()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		var order []string
+		for {
+			p, err := mr.NextPart()
+			if err == io.EOF {
+				break
+			}
+			b, _ := io.ReadAll(p)
+			order = append(order, p.FormName()+"="+string(b))
+		}
+		f.mu.Lock()
+		f.uploads = order
+		f.mu.Unlock()
+		_, _ = w.Write([]byte(`{"id":9,"status":"uploaded","meta":{"big":"x"}}`))
+	}))
+	mux.HandleFunc("GET /api/collections/9", auth(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.polls++
+		n := f.polls
+		f.mu.Unlock()
+		status, active := "extracting", 0
+		if n >= 2 {
+			status, active = "ready", 2
+		}
+		if n >= 3 {
+			active = 0
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": 9, "status": status, "active_runs": active,
+			"runs": []map[string]any{{"engine": "weblogs", "status": "done", "stats": map[string]any{"detections": 2}, "log": "long"}},
+			"meta": map[string]any{"sealed_with": "APHP", "client_info": map[string]any{"huge": true}}})
+	}))
+	mux.HandleFunc("GET /api/collections/9/findings", auth(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.Query()["severity"]; strings.Join(got, ",") != "high,critical" || r.URL.Query().Get("engine") != "weblogs" {
+			t.Errorf("query %v", r.URL.Query())
+		}
+		_, _ = w.Write([]byte(`{"total":1,"items":[{"id":1,"rule_title":"Exploitation probable PHP2Shell","severity":"high","data":{"raw":"..."}}]}`))
+	}))
+	mux.HandleFunc("GET /api/collections/9/files/download", auth(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("log content"))
+	}))
+	return mux
+}
+
+func session(t *testing.T, api *fakeAPI, dl string) *mcp.ClientSession {
+	t.Helper()
+	ts := httptest.NewServer(api.handler(t))
+	t.Cleanup(ts.Close)
+	c, err := NewClient(ts.URL, "analyste", "secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := New(c, Options{DownloadDir: dl})
+	st, ct := mcp.NewInMemoryTransports()
+	ctx := context.Background()
+	if _, err := srv.Connect(ctx, st, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cs.Close() })
+	return cs
+}
+
+func call(t *testing.T, cs *mcp.ClientSession, name string, args map[string]any) map[string]any {
+	t.Helper()
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.IsError {
+		b, _ := json.Marshal(res.Content)
+		t.Fatalf("%s: tool error %s", name, b)
+	}
+	b, _ := json.Marshal(res.StructuredContent)
+	var out map[string]any
+	_ = json.Unmarshal(b, &out)
+	return out
+}
+
+func TestToolsListed(t *testing.T) {
+	cs := session(t, &fakeAPI{}, t.TempDir())
+	res, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{}
+	for _, tool := range res.Tools {
+		names[tool.Name] = true
+		if tool.Description == "" || tool.InputSchema == nil {
+			t.Errorf("%s: missing description or schema", tool.Name)
+		}
+		if strings.Contains(tool.Name, "delete") {
+			t.Errorf("destructive tool exposed: %s", tool.Name)
+		}
+	}
+	for _, n := range []string{"list_cases", "create_case", "upload_collection", "wait_for_collection", "analyze_collection",
+		"findings_summary", "list_findings", "search_timeline", "list_files", "download_file", "build_collector",
+		"download_collector", "list_sources", "dashboard"} {
+		if !names[n] {
+			t.Errorf("missing tool %s", n)
+		}
+	}
+}
+
+func TestLoginAndReloginOn401(t *testing.T) {
+	api := &fakeAPI{}
+	cs := session(t, api, t.TempDir())
+	out := call(t, cs, "list_cases", nil)
+	if cases, _ := out["cases"].([]any); len(cases) != 1 {
+		t.Fatalf("cases: %v", out)
+	}
+	api.mu.Lock()
+	api.expireNow = true
+	api.mu.Unlock()
+	call(t, cs, "list_cases", nil)
+	if api.logins != 2 {
+		t.Fatalf("expected a transparent re-login, logins=%d", api.logins)
+	}
+}
+
+func TestUploadFieldsBeforeFile(t *testing.T) {
+	api := &fakeAPI{}
+	cs := session(t, api, t.TempDir())
+	f := filepath.Join(t.TempDir(), "Collection-APHP-triage-s75.zip")
+	if err := os.WriteFile(f, []byte("ZIPDATA"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := call(t, cs, "upload_collection", map[string]any{"path": f, "case_id": 3, "name": "s75"})
+	if out["id"] != float64(9) || out["meta"] != nil {
+		t.Fatalf("upload result %v", out)
+	}
+	got := strings.Join(api.uploads, "|")
+	if got != "case_id=3|name=s75|file=ZIPDATA" {
+		t.Fatalf("multipart order: %s", got)
+	}
+}
+
+func TestWaitFindingsAndDownload(t *testing.T) {
+	pollInterval = 10 * time.Millisecond
+	api := &fakeAPI{}
+	dl := t.TempDir()
+	cs := session(t, api, dl)
+
+	w := call(t, cs, "wait_for_collection", map[string]any{"id": 9, "timeout_seconds": 5})
+	if w["finished"] != true || w["status"] != "ready" || w["sealed_with"] != "APHP" || w["meta"] != nil {
+		t.Fatalf("wait: %v", w)
+	}
+	if api.polls != 3 {
+		t.Fatalf("polls=%d", api.polls)
+	}
+
+	fd := call(t, cs, "list_findings", map[string]any{"id": 9, "severity": []string{"high", "critical"}, "engine": "weblogs"})
+	items, _ := fd["findings"].([]any)
+	if len(items) != 1 || items[0].(map[string]any)["data"] != nil {
+		t.Fatalf("findings must be returned without data by default: %v", fd)
+	}
+
+	d := call(t, cs, "download_file", map[string]any{"id": 9, "path": "uploads/file/var/log/httpd/../../../../ssl_error_log"})
+	saved, _ := d["saved_to"].(string)
+	if !strings.HasPrefix(saved, dl+string(filepath.Separator)) || filepath.Base(saved) != "ssl_error_log" {
+		t.Fatalf("download escaped the download dir: %s", saved)
+	}
+	if b, _ := os.ReadFile(saved); string(b) != "log content" {
+		t.Fatalf("content %q", b)
+	}
+}
+
+func TestBadCredentialsReported(t *testing.T) {
+	api := &fakeAPI{}
+	ts := httptest.NewServer(api.handler(t))
+	defer ts.Close()
+	c, _ := NewClient(ts.URL, "analyste", "wrong")
+	var out any
+	err := c.JSON(context.Background(), "GET", "/cases", nil, nil, &out)
+	if err == nil || !strings.Contains(err.Error(), "identifiants invalides") {
+		t.Fatalf("err=%v", err)
+	}
+}

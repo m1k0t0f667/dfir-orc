@@ -1,5 +1,159 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# dfir-orc
+# DFIR Lab
 
-Created in [T3 Code](https://t3.codes).
+Plateforme web (Go + React, PostgreSQL, Docker) pour **générer des collecteurs forensiques** Velociraptor et DFIR-ORC et **analyser les artefacts** qu'ils produisent (Windows, Linux, macOS), sur les architectures **amd64 et arm64**.
+
+Tout ce dont dépendent la collecte et la détection (binaires, règles, définitions de collecte) est géré comme des **sources versionnées mises à jour automatiquement** : une nouvelle règle Sigma, une nouvelle version de Hayabusa ou un nouvel artefact Velociraptor est pris en compte sans reconstruire l'image ni redémarrer.
+
+## Démarrage
+
+```sh
+cp .env.example .env        # définir POSTGRES_PASSWORD (et ADMIN_PASSWORD)
+docker compose up -d --build
+open http://localhost:8080  # compte admin / ADMIN_PASSWORD
+```
+
+Si `ADMIN_PASSWORD` est vide, un mot de passe aléatoire est affiché dans `docker compose logs app`.
+
+L'image embarque un *seed* hors-ligne de toutes les sources (outils + règles) : la plateforme fonctionne au premier démarrage même sans accès Internet, puis se met à jour dès qu'elle en a un.
+
+### Image multi-architecture
+
+```sh
+docker buildx create --use --name dfirlab
+make push IMAGE=registry.example.com/dfirlab TAG=1.0   # linux/amd64 + linux/arm64
+```
+
+`GITHUB_TOKEN` (optionnel) est passé comme secret de build pour éviter les limites de l'API GitHub.
+
+## Fonctionnalités
+
+### Collecteurs
+
+| Outil | Cibles | Génération |
+|---|---|---|
+| Velociraptor (offline collector) | Windows x64 / ARM64, Linux x64 / ARM64, macOS Intel / Apple Silicon | `velociraptor collector` ; pour Linux ARM64 (non supporté nativement par le générateur), la configuration est extraite puis réinjectée dans le binaire ARM64 officiel (`config repack`). |
+| DFIR-ORC | Windows x86 / x64 (ARM64 via émulation x64) | Équivalent Go de `ToolEmbed` : la configuration (élaguée selon votre sélection), les fichiers GetThis/NTFSInfo…, l'archive 7z des outils Sysinternals et les règles YARA sont ajoutés comme ressources PE `BINARY`/`VALUES` dans la capsule officielle `DFIR-ORC.exe`. Fonctionne depuis Linux, sans Windows. |
+
+- Catalogue Velociraptor = artefacts intégrés au binaire **+** artefacts des sources activées (Artifact Exchange par défaut, vos dépôts en plus). Paramètres éditables, chiffrement par mot de passe de l'archive.
+- Profil ORC lu depuis la source de configuration active (`DFIR-ORC/dfir-orc-config`) : archives et commandes sélectionnables ; les commandes dont l'outil manque sont retirées automatiquement.
+- Chaque collecteur enregistre les versions embarquées ; il est signalé « outils mis à jour depuis » quand une source évolue, et se regénère en un clic.
+
+### Analyse
+
+Import d'une collecte (ZIP Velociraptor, chiffré ou non ; archives `ORC_*.7z` ; ou toute archive d'EVTX), extraction, identification de la machine, puis analyses en parallèle :
+
+| Moteur | Entrée | Résultat |
+|---|---|---|
+| Timeline | résultats Velociraptor (JSONL/CSV), CSV DFIR-ORC (NTFSInfo, USNInfo…) | événements horodatés, filtrables et recherchables |
+| Hayabusa | EVTX | détections Hayabusa + Sigma |
+| Chainsaw | EVTX | détections Sigma (SigmaHQ) + règles Chainsaw |
+| YARA | fichiers collectés | correspondances (signature-base + vos règles) |
+| IOC | timeline et détections des autres moteurs | correspondances avec les indicateurs du dossier et les IOC globaux ; relancé automatiquement après chaque autre moteur et à chaque modification des IOC |
+| Logs web | journaux Apache (2.2/2.4), nginx et PHP : access, ssl_access, ssl_request, error, ssl_error, rotations `.gz` | événements dans la timeline + détections Sigma : règles `webserver`/`apache`/`nginx` de SigmaHQ, règles plateforme (ex. PHP2Shell) et corrélations temporelles Sigma v2 |
+
+Le moteur « Logs web » évalue les règles Sigma lui-même (sélections, modificateurs `contains`/`startswith`/`endswith`/`all`/`re`/`cidr`/`exists`, mots-clés, conditions complètes, corrélations `temporal`, `temporal_ordered` et `event_count`). Les journaux d'erreurs Apache 2.4 et nginx n'ayant pas de fuseau horaire, leur heure est recalée sur le décalage observé dans les journaux d'accès de la même machine (indiqué dans chaque événement). Les règles propres à la plateforme sont dans `backend/internal/weblogs/rules/`.
+
+Chaque analyse enregistre la version exacte des moteurs et règles utilisés. Quand une source plus récente est installée, l'analyse est marquée « règles plus récentes » et peut être relancée ; l'option *relance automatique* le fait pour toutes les collectes.
+
+### Enquête à l'échelle du dossier
+
+Un dossier regroupe les collectes de plusieurs machines ; ses onglets travaillent sur toutes à la fois :
+
+- **Détections** de toutes les machines, regroupées par règle avec le nombre de machines touchées.
+- **Timeline du dossier** : les timelines fusionnées, chaque événement marqué de sa machine.
+- **Pivot** : pour une IP, un domaine, un hash ou un compte, où et quand il apparaît, machine par machine (en respectant les frontières : `10.1.2.3` ne trouve pas `10.1.2.30`).
+- **IOC** : indicateurs saisis ou importés (liste, CSV, valeurs « défanguées »), cherchés dans toutes les collectes existantes puis dans chaque nouvelle collecte, automatiquement. Les correspondances sont des détections du moteur « IOC ».
+
+**Tri des détections** : statut (à traiter, en cours, vrai positif, faux positif, bénin), analyste assigné et commentaire, par détection, par sélection ou pour toute une règle. Une règle bruyante peut être *supprimée* pour un dossier (ou toute la plateforme, par un administrateur) : ses détections présentes et futures sont masquées. Le tri est rattaché à une empreinte stable de la détection : il survit aux relances d'analyse et aux mises à jour de règles. Les compteurs n'affichent que les détections ouvertes.
+
+Les choix d'architecture sont consignés dans [`docs/adr/`](docs/adr/README.md).
+
+### Sources et mises à jour
+
+Page **Sources et mises à jour** :
+
+- sources intégrées : Velociraptor, Artifact Exchange, DFIR-ORC, dfir-orc-config, Sysinternals, PersistenceSniper, Hayabusa, hayabusa-rules, Chainsaw, règles Chainsaw, SigmaHQ, signature-base ;
+- types : release GitHub (binaire adapté à l'architecture du conteneur), dépôt GitHub (suit une branche), URL HTTP (suivie via ETag/Last-Modified) ;
+- vérification et installation planifiées (intervalle réglable), mise à jour manuelle, épinglage, retour à l'une des 3 versions conservées ;
+- ajout de vos propres sources pour n'importe quel rôle (dépôt de règles YARA interne, fork Sigma, artefacts Velociraptor maison…).
+
+Les artefacts dérivés sont reconstruits automatiquement : catalogue Velociraptor, jeu YARA compilé (les fichiers incompatibles sont isolés au lieu de casser l'ensemble).
+
+### Utilisateurs
+
+Rôles **lecteur**, **analyste**, **administrateur** ; sessions en base, cookie `HttpOnly`/`SameSite=Strict`, protection CSRF par en-tête, journal d'audit.
+
+## Architecture
+
+```
+frontend/   React + Vite + TypeScript (servi par le backend)
+backend/
+  cmd/dfirlab         serveur HTTP, file de tâches, planificateur ; `dfirlab seed DIR`
+  internal/sources    registre de sources versionnées (installation, rollback, seed)
+  internal/velo       catalogue d'artefacts et génération des collecteurs Velociraptor
+  internal/orc        profil ORC, élagage de configuration, embarquement PE
+  internal/analysis   extraction, timeline, Hayabusa, Chainsaw, YARA
+  internal/api        API REST
+```
+
+Données persistantes : volume `/data` (sources installées, collecteurs, collectes extraites) et PostgreSQL (métadonnées, événements, détections).
+
+## Variables d'environnement
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `DATABASE_URL` | — | connexion PostgreSQL |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | `admin` / aléatoire | compte initial |
+| `UPDATE_INTERVAL` | `24h` | période par défaut des mises à jour automatiques |
+| `GITHUB_TOKEN` | — | relève la limite de l'API GitHub |
+| `WORKERS` | `2` | tâches en parallèle |
+| `SECURE_COOKIES` | `false` | à activer derrière un proxy TLS |
+| `MAX_UPLOAD_GB` | `50` | taille maximale d'une collecte |
+
+## Serveur MCP (agents IA)
+
+`dfirlab-mcp` expose la plateforme aux agents IA (Claude Code, Claude Desktop, tout client MCP) via stdio. Il utilise l'API REST avec un compte DFIR Lab : un compte **analyste** suffit et c'est recommandé.
+
+```sh
+make mcp            # binaires dans dist/mcp/ (macOS, Linux, Windows ; amd64 et arm64)
+```
+
+| Variable | Rôle |
+|---|---|
+| `DFIRLAB_URL` | adresse de la plateforme, par ex. `http://hadriens-macbook-pro-1:8080` |
+| `DFIRLAB_USERNAME`, `DFIRLAB_PASSWORD` | compte DFIR Lab |
+| `DFIRLAB_MCP_DOWNLOAD_DIR` | seul dossier où sont écrits les fichiers téléchargés (défaut `~/Downloads/dfirlab`) |
+
+Claude Code :
+```sh
+claude mcp add dfirlab -e DFIRLAB_URL=http://hadriens-macbook-pro-1:8080 \
+  -e DFIRLAB_USERNAME=analyste -e DFIRLAB_PASSWORD=... -- /chemin/dfirlab-mcp-darwin-arm64
+```
+
+Claude Desktop (`claude_desktop_config.json`, Windows) :
+```json
+{ "mcpServers": { "dfirlab": {
+    "command": "C:\\outils\\dfirlab-mcp-windows-amd64.exe",
+    "env": { "DFIRLAB_URL": "http://hadriens-macbook-pro-1:8080",
+             "DFIRLAB_USERNAME": "analyste", "DFIRLAB_PASSWORD": "..." } } } }
+```
+
+Outils : `dashboard`, `list_cases`, `create_case`, `list_collections`, `get_collection`, `upload_collection` (fichier local), `update_collection`, `analyze_collection`, `wait_for_collection`, `findings_summary`, `list_findings`, `list_artifacts`, `search_timeline`, `list_files`, `download_file`, `list_profiles`, `list_collectors`, `build_collector`, `download_collector`, `list_sources`. Aucun outil de suppression n'est exposé ; les résultats sont paginés et les détails bruts (`include_data`) ne sont renvoyés qu'à la demande.
+
+## Développement
+
+```sh
+docker compose up -d db
+make dev-backend   # API sur :8080 (nécessite yara, 7zz dans le PATH pour l'analyse)
+make dev-web       # Vite sur :5173
+make test
+```
+
+## Points d'attention
+
+- Le collecteur Velociraptor Linux ARM64 requiert glibc ≥ 2.38 sur la cible.
+- Sur macOS, un binaire repacké doit être signé ad hoc (`codesign --force -s -`) avant exécution ; les instructions sont rappelées sur la page du collecteur.
+- Modifier les ressources de `DFIR-ORC.exe` invalide sa signature Authenticode, exactement comme le `ToolEmbed` officiel.
+- Hayabusa et Chainsaw n'analysent que les EVTX : pour Linux et macOS, l'analyse repose sur la timeline des artefacts, YARA et le moteur « Logs web » (pas encore de Sigma sur journald/syslog).

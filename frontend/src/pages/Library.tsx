@@ -1,0 +1,421 @@
+import { useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { api } from "../api";
+import { useAuth } from "../auth";
+import { Empty, ErrorNote, Modal, fmtDate, useAction, useLoad } from "../components/ui";
+import { CollectorProfile, CustomArtifact, SealingKey } from "../types";
+
+type Tab = "profiles" | "keys" | "artifacts";
+
+function Profiles() {
+  const { can } = useAuth();
+  const { data, error, reload } = useLoad(() => api.get<CollectorProfile[]>("/collector-profiles"), []);
+  const act = useAction();
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <div>
+          <h2>Profils de collecte</h2>
+          <div className="muted small">
+            Une configuration enregistrée (artefacts, paramètres, chiffrement) qu'on décline pour chaque cible depuis le constructeur.
+          </div>
+        </div>
+      </div>
+      <ErrorNote error={error || act.error} />
+      {data && data.length === 0 ? (
+        <Empty title="Aucun profil">
+          Composez un collecteur dans le <Link to="/collectors/new">constructeur</Link> puis enregistrez-le comme profil.
+        </Empty>
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Profil</th>
+                <th>Outil</th>
+                <th>Contenu</th>
+                <th>Modifié</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {data?.map((p) => {
+                const v = p.options.velociraptor;
+                return (
+                  <tr key={p.id}>
+                    <td>
+                      <b>{p.name}</b>
+                      {p.description && <div className="muted small">{p.description}</div>}
+                    </td>
+                    <td>{p.tool === "orc" ? "DFIR-ORC" : "Velociraptor"}</td>
+                    <td className="small">
+                      {v && (
+                        <>
+                          {v.artifacts.length} artefacts
+                          {v.encryption_key_id ? " · scellé par certificat" : v.password ? " · mot de passe" : ""}
+                        </>
+                      )}
+                      {p.options.orc && `${p.options.orc.archives?.length || "toutes les"} archives`}
+                    </td>
+                    <td className="small nowrap">
+                      {fmtDate(p.updated_at)}
+                      <div className="muted">{p.created_by}</div>
+                    </td>
+                    <td className="nowrap">
+                      <Link className="btn small primary" to={`/collectors/new?profile=${p.id}`}>
+                        Générer
+                      </Link>{" "}
+                      {can("analyst") && (
+                        <button
+                          className="small ghost danger"
+                          onClick={() => window.confirm(`Supprimer le profil ${p.name} ?`) && act.run(() => api.del(`/collector-profiles/${p.id}`)).then(reload)}
+                        >
+                          Supprimer
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function KeyDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+  const [name, setName] = useState("");
+  const [cert, setCert] = useState("");
+  const [priv, setPriv] = useState("");
+  const act = useAction();
+  return (
+    <Modal
+      wide
+      title="Ajouter un certificat de scellement"
+      onClose={onClose}
+      footer={
+        <button
+          className="primary"
+          disabled={act.busy || !name || !cert}
+          onClick={() =>
+            act.run(() => api.post("/encryption-keys", { name, certificate: cert, private_key: priv })).then((r) => r !== undefined && onDone())
+          }
+        >
+          Ajouter
+        </button>
+      }
+    >
+      <div className="stack">
+        <label className="field">
+          Nom
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="APHP — collectes clients" />
+        </label>
+        <label className="field">
+          Certificat public <span className="hint">PEM, -----BEGIN CERTIFICATE-----. Embarqué dans les collecteurs.</span>
+          <textarea style={{ minHeight: 160 }} value={cert} onChange={(e) => setCert(e.target.value)} spellCheck={false} />
+        </label>
+        <label className="field">
+          Clé privée <span className="hint">optionnelle — permet de déchiffrer automatiquement les collectes à l'import</span>
+          <textarea style={{ minHeight: 120 }} value={priv} onChange={(e) => setPriv(e.target.value)} spellCheck={false} autoComplete="off" />
+        </label>
+        <div className="notice warn small">
+          La clé privée est stockée dans la base de la plateforme et n'est jamais renvoyée par l'interface. Sans elle, les collectes scellées
+          restent déchiffrables avec votre outillage habituel (decrypt.sh / decrypt.ps1).
+        </div>
+        <ErrorNote error={act.error} />
+      </div>
+    </Modal>
+  );
+}
+
+function PrivateKeyDialog({ k, onClose, onDone }: { k: SealingKey; onClose: () => void; onDone: () => void }) {
+  const [priv, setPriv] = useState("");
+  const act = useAction();
+  return (
+    <Modal
+      title={`Clé privée — ${k.name}`}
+      onClose={onClose}
+      footer={
+        <>
+          {k.has_private_key && (
+            <button className="danger" onClick={() => act.run(() => api.put(`/encryption-keys/${k.id}/private-key`, { private_key: "" })).then((r) => r !== undefined && onDone())}>
+              Retirer la clé privée
+            </button>
+          )}
+          <button
+            className="primary"
+            disabled={!priv || act.busy}
+            onClick={() => act.run(() => api.put(`/encryption-keys/${k.id}/private-key`, { private_key: priv })).then((r) => r !== undefined && onDone())}
+          >
+            Enregistrer
+          </button>
+        </>
+      }
+    >
+      <div className="stack">
+        <label className="field">
+          Clé privée PEM <span className="hint">elle doit correspondre au certificat</span>
+          <textarea style={{ minHeight: 160 }} value={priv} onChange={(e) => setPriv(e.target.value)} spellCheck={false} autoComplete="off" />
+        </label>
+        <ErrorNote error={act.error} />
+      </div>
+    </Modal>
+  );
+}
+
+function Keys() {
+  const { can } = useAuth();
+  const { data, error, reload } = useLoad(() => api.get<SealingKey[]>("/encryption-keys"), []);
+  const [adding, setAdding] = useState(false);
+  const [privFor, setPrivFor] = useState<SealingKey | null>(null);
+  const act = useAction();
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <div>
+          <h2>Certificats de scellement</h2>
+          <div className="muted small">
+            Un collecteur scellé chiffre sa collecte avec ce certificat : seul le détenteur de la clé privée peut l'ouvrir.
+          </div>
+        </div>
+        {can("admin") && (
+          <button className="primary spacer" onClick={() => setAdding(true)}>
+            Ajouter un certificat
+          </button>
+        )}
+      </div>
+      <ErrorNote error={error || act.error} />
+      {data && data.length === 0 ? (
+        <Empty title="Aucun certificat" />
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Certificat</th>
+                <th>Empreinte SHA-256</th>
+                <th>Expire</th>
+                <th>Déchiffrement à l'import</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {data?.map((k) => (
+                <tr key={k.id}>
+                  <td>
+                    <b>{k.name}</b>
+                    <div className="muted small">{k.subject}</div>
+                    <div className="muted small">{k.in_use} collecteur(s)</div>
+                  </td>
+                  <td className="mono small" style={{ maxWidth: 260, overflowWrap: "anywhere" }}>
+                    {k.fingerprint}
+                  </td>
+                  <td className="small nowrap">{fmtDate(k.not_after)}</td>
+                  <td>{k.has_private_key ? <span className="badge ok">Automatique</span> : <span className="badge">Clé privée absente</span>}</td>
+                  <td className="nowrap">
+                    {can("admin") && (
+                      <>
+                        <button className="small" onClick={() => setPrivFor(k)}>
+                          Clé privée
+                        </button>{" "}
+                        <button
+                          className="small ghost danger"
+                          onClick={() =>
+                            window.confirm(`Supprimer ${k.name} ? Les collecteurs existants restent scellés avec ce certificat.`) &&
+                            act.run(() => api.del(`/encryption-keys/${k.id}`)).then(reload)
+                          }
+                        >
+                          Supprimer
+                        </button>
+                      </>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {adding && (
+        <KeyDialog
+          onClose={() => setAdding(false)}
+          onDone={() => {
+            setAdding(false);
+            reload();
+          }}
+        />
+      )}
+      {privFor && (
+        <PrivateKeyDialog
+          k={privFor}
+          onClose={() => setPrivFor(null)}
+          onDone={() => {
+            setPrivFor(null);
+            reload();
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
+const ARTIFACT_TEMPLATE = `name: Custom.Linux.Example
+description: |
+  Décrivez ce que collecte l'artefact.
+type: CLIENT
+parameters:
+  - name: Glob
+    default: /etc/*.conf
+sources:
+  - precondition: SELECT OS FROM info() WHERE OS = 'linux'
+    query: |
+      SELECT OSPath, Size, Mtime, upload(file=OSPath) AS Upload
+      FROM glob(globs=Glob)
+`;
+
+function ArtifactDialog({ a, onClose, onDone }: { a?: CustomArtifact; onClose: () => void; onDone: () => void }) {
+  const [def, setDef] = useState(a?.definition ?? ARTIFACT_TEMPLATE);
+  const act = useAction();
+  return (
+    <Modal
+      wide
+      title={a ? `Modifier ${a.name}` : "Nouvel artefact Velociraptor"}
+      onClose={onClose}
+      footer={
+        <button
+          className="primary"
+          disabled={act.busy}
+          onClick={() =>
+            act.run(() => (a ? api.put(`/custom-artifacts/${a.id}`, { definition: def }) : api.post("/custom-artifacts", { definition: def }))).then(
+              (r) => r !== undefined && onDone(),
+            )
+          }
+        >
+          Vérifier et enregistrer
+        </button>
+      }
+    >
+      <div className="stack">
+        <textarea style={{ minHeight: 420 }} value={def} onChange={(e) => setDef(e.target.value)} spellCheck={false} />
+        <span className="muted small">La définition est vérifiée par Velociraptor (`artifacts verify`) puis ajoutée au catalogue du constructeur.</span>
+        <ErrorNote error={act.error} />
+      </div>
+    </Modal>
+  );
+}
+
+function Artifacts() {
+  const { can } = useAuth();
+  const { data, error, reload } = useLoad(() => api.get<CustomArtifact[]>("/custom-artifacts"), []);
+  const [editing, setEditing] = useState<CustomArtifact | "new" | null>(null);
+  const act = useAction();
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <div>
+          <h2>Artefacts personnalisés</h2>
+          <div className="muted small">Définitions Velociraptor maintenues ici, en plus du catalogue officiel et des sources d'artefacts.</div>
+        </div>
+        {can("analyst") && (
+          <button className="primary spacer" onClick={() => setEditing("new")}>
+            Nouvel artefact
+          </button>
+        )}
+      </div>
+      <ErrorNote error={error || act.error} />
+      {data && data.length === 0 ? (
+        <Empty title="Aucun artefact personnalisé" />
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Artefact</th>
+                <th>Actif</th>
+                <th>Modifié</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {data?.map((a) => (
+                <tr key={a.id}>
+                  <td className="mono">{a.name}</td>
+                  <td>
+                    <input
+                      type="checkbox"
+                      aria-label="Actif"
+                      disabled={!can("analyst")}
+                      checked={a.enabled}
+                      onChange={(e) => act.run(() => api.put(`/custom-artifacts/${a.id}`, { definition: a.definition, enabled: e.target.checked })).then(reload)}
+                    />
+                  </td>
+                  <td className="small nowrap">
+                    {fmtDate(a.updated_at)}
+                    <div className="muted">{a.created_by}</div>
+                  </td>
+                  <td className="nowrap">
+                    {can("analyst") && (
+                      <>
+                        <button className="small" onClick={() => setEditing(a)}>
+                          Modifier
+                        </button>{" "}
+                        <button
+                          className="small ghost danger"
+                          onClick={() => window.confirm(`Supprimer ${a.name} ?`) && act.run(() => api.del(`/custom-artifacts/${a.id}`)).then(reload)}
+                        >
+                          Supprimer
+                        </button>
+                      </>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {editing && (
+        <ArtifactDialog
+          a={editing === "new" ? undefined : editing}
+          onClose={() => setEditing(null)}
+          onDone={() => {
+            setEditing(null);
+            reload();
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
+export default function LibraryPage() {
+  const [params, setParams] = useSearchParams();
+  const tab = (params.get("tab") as Tab) || "profiles";
+  const set = (t: Tab) => setParams({ tab: t });
+  return (
+    <div className="stack">
+      <div className="page-head">
+        <div>
+          <h1>Bibliothèque de collecte</h1>
+          <p>Profils réutilisables, certificats de scellement et artefacts maison utilisés par le constructeur de collecteurs.</p>
+        </div>
+      </div>
+      <div className="tabs">
+        <button className={tab === "profiles" ? "on" : ""} onClick={() => set("profiles")}>
+          Profils
+        </button>
+        <button className={tab === "keys" ? "on" : ""} onClick={() => set("keys")}>
+          Certificats de scellement
+        </button>
+        <button className={tab === "artifacts" ? "on" : ""} onClick={() => set("artifacts")}>
+          Artefacts personnalisés
+        </button>
+      </div>
+      {tab === "profiles" && <Profiles />}
+      {tab === "keys" && <Keys />}
+      {tab === "artifacts" && <Artifacts />}
+    </div>
+  );
+}

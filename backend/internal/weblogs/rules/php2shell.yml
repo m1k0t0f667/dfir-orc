@@ -1,0 +1,97 @@
+# Règles plateforme — PHP2Shell (CVE-2026-109618 / CVE-2026-109619).
+#
+# Indicateur publié par OffSec : l'exploitation provoque, juste après une
+# requête POST répondue 500, une erreur fatale PHP d'épuisement mémoire
+# attribuée à « Unknown on line 0 » (aucun script PHP n'est en cause).
+title: Épuisement mémoire PHP « in Unknown on line 0 » (indicateur PHP2Shell)
+id: 8e12e226-67f1-45c4-a2c4-52d0766948a7
+name: aphp_php_memory_exhausted_unknown_line0
+status: experimental
+description: |
+  Erreur fatale PHP d'épuisement mémoire sans script associé (« in Unknown on line 0 »),
+  indicateur d'exploitation PHP2Shell (CVE-2026-109618 / CVE-2026-109619).
+  À confirmer avec le journal d'accès : une requête POST répondue 500 au même moment
+  (voir la règle de corrélation associée, de sévérité élevée).
+author: APHP DFIR
+date: 2026-11-23
+tags:
+  - attack.initial-access
+  - attack.t1190
+  - cve.2026-109618
+  - cve.2026-109619
+logsource:
+  product: apache
+  service: error
+detection:
+  selection:
+    message|contains|all:
+      - 'Allowed memory size of'
+      - 'bytes exhausted'
+      - 'in Unknown on line 0'
+  condition: selection
+falsepositives:
+  - Requête ou upload légitime très volumineux dépassant memory_limit
+level: medium
+---
+title: Requête POST répondue 500 (base de corrélation PHP2Shell)
+id: 0c79c15d-8b14-4f8e-908c-74180cadc1d4
+name: aphp_web_post_500
+status: experimental
+description: Requête POST ayant provoqué une erreur serveur 500. Utilisée uniquement par la corrélation PHP2Shell.
+author: APHP DFIR
+date: 2026-11-23
+logsource:
+  category: webserver
+detection:
+  selection:
+    cs-method: 'POST'
+    sc-status: '500'
+  condition: selection
+level: informational
+---
+title: Épuisement mémoire PHP « Unknown on line 0 » (base de corrélation PHP2Shell)
+id: 862e09b6-e272-4fb3-bc19-22d0ebadd1bb
+name: aphp_php_memory_exhausted_unknown_line0_corr
+status: experimental
+description: Même détection que la règle autonome, utilisée par la corrélation PHP2Shell.
+author: APHP DFIR
+date: 2026-11-23
+logsource:
+  product: apache
+  service: error
+detection:
+  selection:
+    message|contains|all:
+      - 'Allowed memory size of'
+      - 'bytes exhausted'
+      - 'in Unknown on line 0'
+  condition: selection
+level: informational
+---
+title: Exploitation probable PHP2Shell — POST 500 suivi d'un épuisement mémoire « Unknown on line 0 »
+id: 8f59bc94-fe2f-498b-9154-f485f6d035f3
+name: aphp_php2shell_post500_memory_exhausted
+status: experimental
+description: |
+  Corrélation : dans une même fenêtre d'une minute, une requête POST répondue 500
+  (journal d'accès) et une erreur fatale PHP d'épuisement mémoire « in Unknown on line 0 »
+  (journal d'erreurs). Motif d'exploitation PHP2Shell (CVE-2026-109618 / CVE-2026-109619)
+  décrit par OffSec. Les journaux d'erreurs Apache n'ayant pas de fuseau horaire,
+  leur heure est recalée sur le décalage des journaux d'accès de la même machine.
+author: APHP DFIR
+date: 2026-11-23
+tags:
+  - attack.initial-access
+  - attack.t1190
+  - cve.2026-109618
+  - cve.2026-109619
+correlation:
+  type: temporal
+  rules:
+    - aphp_web_post_500
+    - aphp_php_memory_exhausted_unknown_line0_corr
+  timespan: 60s
+  generate: false
+falsepositives:
+  - Upload légitime trop volumineux coïncidant avec une erreur 500
+level: high
