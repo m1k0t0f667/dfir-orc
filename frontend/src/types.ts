@@ -1,0 +1,280 @@
+export type Role = "admin" | "analyst" | "viewer";
+
+export interface User {
+  id: number;
+  username: string;
+  role: Role;
+  disabled: boolean;
+  created_at: string;
+  last_login_at: string | null;
+}
+
+export type Severity = "critical" | "high" | "medium" | "low" | "informational";
+export const SEVERITIES: Severity[] = ["critical", "high", "medium", "low", "informational"];
+
+export interface Case {
+  id: number;
+  name: string;
+  description: string;
+  status: "open" | "closed";
+  created_by: string;
+  created_at: string;
+  collections: number;
+  collectors: number;
+  critical: number;
+  high: number;
+}
+
+export interface ArtifactParam {
+  name: string;
+  default: string;
+  description: string;
+  type: string;
+  choices?: string[];
+}
+
+export interface Artifact {
+  name: string;
+  description: string;
+  os: "windows" | "linux" | "darwin" | "any";
+  built_in: boolean;
+  params: ArtifactParam[] | null;
+}
+
+export interface Catalog {
+  velociraptor_version: string;
+  definitions: Record<string, string>;
+  updated_at: string;
+  artifacts: Artifact[];
+}
+
+export interface Target {
+  OS: string;
+  Arch: string;
+  Label: string;
+}
+
+export interface VeloOptions {
+  os: string;
+  arch: string;
+  artifacts: { name: string; params?: Record<string, string> }[];
+  format: string;
+  compression_level: number;
+  concurrency: number;
+  cpu_limit: number;
+  progress_timeout: number;
+  timeout: number;
+  password?: string;
+  encryption_key_id?: number;
+  filename_template: string;
+  output_directory: string;
+}
+
+export interface OrcOptions {
+  archives: string[];
+  exclude_commands: string[];
+  yara_mode: "default" | "library";
+  yara_rule_ids: number[];
+}
+
+export interface Collector {
+  id: number;
+  case_id: number | null;
+  case_name: string;
+  name: string;
+  tool: "velociraptor" | "orc";
+  os: string;
+  arch: string;
+  options: { velociraptor?: VeloOptions; orc?: OrcOptions };
+  status: "queued" | "building" | "ready" | "failed";
+  error: string;
+  log?: string;
+  file_name: string;
+  file_size: number;
+  sha256: string;
+  tool_versions: Record<string, string>;
+  outdated: boolean;
+  created_by: string;
+  created_at: string;
+  built_at: string | null;
+}
+
+export interface OrcCommand {
+  keyword: string;
+  run: string;
+  optional: boolean;
+  systemtype?: string;
+  winver?: string;
+  tools?: string[];
+  configs?: string[];
+  internal: boolean;
+}
+
+export interface OrcArchive {
+  keyword: string;
+  name: string;
+  optional: boolean;
+  commands: OrcCommand[];
+}
+
+export interface OrcProfile {
+  profile: { archives: OrcArchive[] };
+  versions: Record<string, string>;
+  available_tools: string[] | null;
+  missing_tools: string[] | null;
+  default_yara: string;
+}
+
+export interface Run {
+  id: number;
+  engine: string;
+  status: "queued" | "running" | "done" | "failed" | "skipped";
+  source_versions: Record<string, string>;
+  stats: Record<string, any>;
+  error: string;
+  log?: string;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface Collection {
+  id: number;
+  case_id: number | null;
+  case_name: string;
+  name: string;
+  original_filename: string;
+  format: string;
+  hostname: string;
+  os: string;
+  status: "uploading" | "uploaded" | "extracting" | "ready" | "failed";
+  error: string;
+  size: number;
+  sha256: string;
+  meta?: Record<string, any>;
+  uploaded_by: string;
+  created_at: string;
+  findings: Partial<Record<Severity, number>>;
+  events: number;
+  runs?: Run[];
+  outdated?: Record<string, boolean>;
+  active_runs: number;
+}
+
+export interface Finding {
+  id: number;
+  engine: string;
+  ts: string | null;
+  severity: Severity;
+  rule_title: string;
+  rule_id: string;
+  host: string;
+  target: string;
+  data: any;
+}
+
+export interface TimelineEvent {
+  id: number;
+  ts: string | null;
+  artifact: string;
+  message: string;
+  data?: any;
+}
+
+export interface SourceSpec {
+  type: "github-release" | "github-repo" | "http";
+  repo?: string;
+  ref?: string;
+  assets?: string[];
+  urls?: string[];
+  subpaths?: string[];
+  entry?: string;
+}
+
+export interface Source {
+  id: string;
+  name: string;
+  description: string;
+  category: "tool" | "detection" | "collection";
+  role: string;
+  spec: SourceSpec;
+  builtin: boolean;
+  enabled: boolean;
+  auto_update: boolean;
+  pinned_version: string;
+  current_version: string;
+  latest_version: string;
+  last_checked_at: string | null;
+  last_updated_at: string | null;
+  last_error: string;
+  update_available: boolean;
+  updating: boolean;
+}
+
+export interface SourceVersion {
+  version: string;
+  size: number;
+  installed_at: string;
+  current: boolean;
+}
+
+export interface Settings {
+  auto_update: boolean;
+  update_interval_hours: number;
+  auto_reanalyze: boolean;
+  last_auto_update: string | null;
+}
+
+export interface YaraRule {
+  id: number;
+  name: string;
+  description: string;
+  content: string;
+  enabled: boolean;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Job {
+  id: number;
+  kind: string;
+  payload: any;
+  status: string;
+  error: string;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface CollectorProfile {
+  id: number;
+  name: string;
+  description: string;
+  tool: "velociraptor" | "orc";
+  options: { velociraptor?: VeloOptions; orc?: OrcOptions };
+  created_by: string;
+  updated_at: string;
+}
+
+export interface SealingKey {
+  id: number;
+  name: string;
+  certificate: string;
+  fingerprint: string;
+  subject: string;
+  not_after: string | null;
+  has_private_key: boolean;
+  created_by: string;
+  created_at: string;
+  in_use: number;
+}
+
+export interface CustomArtifact {
+  id: number;
+  name: string;
+  definition: string;
+  enabled: boolean;
+  created_by: string;
+  updated_at: string;
+}

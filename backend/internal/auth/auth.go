@@ -1,0 +1,214 @@
+// Package auth implements users, roles and cookie sessions.
+package auth
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/crypto/bcrypt"
+
+	"github.com/hbriffaux/dfir-orc/backend/internal/httpx"
+)
+
+const (
+	RoleAdmin   = "admin"
+	RoleAnalyst = "analyst"
+	RoleViewer  = "viewer"
+
+	cookieName = "dfirlab_session"
+	// CSRFHeader must be present on every state-changing request. Browsers
+	// cannot add it cross-origin without a CORS preflight, which we never allow.
+	CSRFHeader = "X-Requested-With"
+)
+
+var roleRank = map[string]int{RoleViewer: 1, RoleAnalyst: 2, RoleAdmin: 3}
+
+func ValidRole(r string) bool { _, ok := roleRank[r]; return ok }
+
+type User struct {
+	ID          int64      `json:"id"`
+	Username    string     `json:"username"`
+	Role        string     `json:"role"`
+	Disabled    bool       `json:"disabled"`
+	CreatedAt   time.Time  `json:"created_at"`
+	LastLoginAt *time.Time `json:"last_login_at"`
+}
+
+// Can reports whether the user has at least the given role.
+func (u *User) Can(role string) bool { return u != nil && roleRank[u.Role] >= roleRank[role] }
+
+type Service struct {
+	DB     *pgxpool.Pool
+	TTL    time.Duration
+	Secure bool
+}
+
+type ctxKey struct{}
+
+func FromContext(ctx context.Context) *User {
+	u, _ := ctx.Value(ctxKey{}).(*User)
+	return u
+}
+
+func HashPassword(pw string) (string, error) {
+	if len(pw) < 10 {
+		return "", httpx.Errorf(http.StatusBadRequest, "le mot de passe doit contenir au moins 10 caractères")
+	}
+	b, err := bcrypt.GenerateFromPassword([]byte(pw), 12)
+	return string(b), err
+}
+
+// EnsureAdmin creates the initial administrator when no user exists.
+func (s *Service) EnsureAdmin(ctx context.Context, username, password string) error {
+	var n int
+	if err := s.DB.QueryRow(ctx, `SELECT count(*) FROM users`).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
+	generated := false
+	if password == "" {
+		buf := make([]byte, 15)
+		_, _ = rand.Read(buf)
+		password = base64.RawURLEncoding.EncodeToString(buf)
+		generated = true
+	}
+	hash, err := HashPassword(password)
+	if err != nil {
+		return err
+	}
+	if _, err := s.DB.Exec(ctx, `INSERT INTO users (username, password_hash, role) VALUES ($1,$2,'admin')`, username, hash); err != nil {
+		return err
+	}
+	if generated {
+		slog.Warn("initial admin created with a generated password — change it after first login",
+			"username", username, "password", password)
+	} else {
+		slog.Info("initial admin created", "username", username)
+	}
+	return nil
+}
+
+func tokenHash(tok string) []byte {
+	h := sha256.Sum256([]byte(tok))
+	return h[:]
+}
+
+// Login verifies credentials and sets the session cookie.
+func (s *Service) Login(ctx context.Context, w http.ResponseWriter, username, password string) (*User, error) {
+	var (
+		u    User
+		hash string
+	)
+	err := s.DB.QueryRow(ctx, `SELECT id, username, role, disabled, created_at, last_login_at, password_hash
+		FROM users WHERE username=$1`, strings.TrimSpace(username)).
+		Scan(&u.ID, &u.Username, &u.Role, &u.Disabled, &u.CreatedAt, &u.LastLoginAt, &hash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Constant-ish time: still run bcrypt.
+		_ = bcrypt.CompareHashAndPassword([]byte("$2a$12$0000000000000000000000000000000000000000000000000000."), []byte(password))
+		time.Sleep(300 * time.Millisecond)
+		return nil, httpx.Errorf(http.StatusUnauthorized, "identifiants invalides")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil || u.Disabled {
+		time.Sleep(300 * time.Millisecond)
+		return nil, httpx.Errorf(http.StatusUnauthorized, "identifiants invalides")
+	}
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return nil, err
+	}
+	tok := base64.RawURLEncoding.EncodeToString(buf)
+	exp := time.Now().Add(s.TTL)
+	if _, err := s.DB.Exec(ctx, `INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1,$2,$3)`, tokenHash(tok), u.ID, exp); err != nil {
+		return nil, err
+	}
+	_, _ = s.DB.Exec(ctx, `UPDATE users SET last_login_at=now() WHERE id=$1`, u.ID)
+	_, _ = s.DB.Exec(ctx, `DELETE FROM sessions WHERE expires_at < now()`)
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: tok, Path: "/", Expires: exp,
+		HttpOnly: true, Secure: s.Secure, SameSite: http.SameSiteStrictMode})
+	return &u, nil
+}
+
+func (s *Service) Logout(ctx context.Context, w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(cookieName); err == nil {
+		_, _ = s.DB.Exec(ctx, `DELETE FROM sessions WHERE token_hash=$1`, tokenHash(c.Value))
+	}
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1,
+		HttpOnly: true, Secure: s.Secure, SameSite: http.SameSiteStrictMode})
+}
+
+func (s *Service) userFromRequest(r *http.Request) (*User, error) {
+	c, err := r.Cookie(cookieName)
+	if err != nil || c.Value == "" {
+		return nil, nil
+	}
+	var u User
+	err = s.DB.QueryRow(r.Context(), `SELECT u.id, u.username, u.role, u.disabled, u.created_at, u.last_login_at
+		FROM sessions s JOIN users u ON u.id=s.user_id
+		WHERE s.token_hash=$1 AND s.expires_at > now() AND NOT u.disabled`, tokenHash(c.Value)).
+		Scan(&u.ID, &u.Username, &u.Role, &u.Disabled, &u.CreatedAt, &u.LastLoginAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return &u, err
+}
+
+// Middleware attaches the session user (if any) and enforces the CSRF header
+// on unsafe methods.
+func (s *Service) Middleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get(CSRFHeader) == "" {
+			httpx.JSON(w, http.StatusForbidden, map[string]string{"error": "en-tête " + CSRFHeader + " manquant"})
+			return
+		}
+		u, err := s.userFromRequest(r)
+		if err != nil {
+			httpx.Fail(w, r, err)
+			return
+		}
+		if u != nil {
+			r = r.WithContext(context.WithValue(r.Context(), ctxKey{}, u))
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// Require wraps a handler so it only runs for users with at least role.
+func Require(role string, h httpx.HandlerFunc) http.Handler {
+	return httpx.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+		u := FromContext(r.Context())
+		if u == nil {
+			return httpx.ErrUnauthorized
+		}
+		if !u.Can(role) {
+			return httpx.ErrForbidden
+		}
+		return h(w, r)
+	})
+}
+
+// Audit records a security-relevant action.
+func Audit(ctx context.Context, db *pgxpool.Pool, action, target string, details map[string]any) {
+	var uid *int64
+	if u := FromContext(ctx); u != nil {
+		uid = &u.ID
+	}
+	if details == nil {
+		details = map[string]any{}
+	}
+	_, _ = db.Exec(context.WithoutCancel(ctx), `INSERT INTO audit_log (user_id, action, target, details) VALUES ($1,$2,$3,$4)`,
+		uid, action, target, details)
+}

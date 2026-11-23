@@ -1,5 +1,112 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# dfir-orc
+# DFIR Lab
 
-Created in [T3 Code](https://t3.codes).
+Plateforme web (Go + React, PostgreSQL, Docker) pour **générer des collecteurs forensiques** Velociraptor et DFIR-ORC et **analyser les artefacts** qu'ils produisent (Windows, Linux, macOS), sur les architectures **amd64 et arm64**.
+
+Tout ce dont dépendent la collecte et la détection (binaires, règles, définitions de collecte) est géré comme des **sources versionnées mises à jour automatiquement** : une nouvelle règle Sigma, une nouvelle version de Hayabusa ou un nouvel artefact Velociraptor est pris en compte sans reconstruire l'image ni redémarrer.
+
+## Démarrage
+
+```sh
+cp .env.example .env        # définir POSTGRES_PASSWORD (et ADMIN_PASSWORD)
+docker compose up -d --build
+open http://localhost:8080  # compte admin / ADMIN_PASSWORD
+```
+
+Si `ADMIN_PASSWORD` est vide, un mot de passe aléatoire est affiché dans `docker compose logs app`.
+
+L'image embarque un *seed* hors-ligne de toutes les sources (outils + règles) : la plateforme fonctionne au premier démarrage même sans accès Internet, puis se met à jour dès qu'elle en a un.
+
+### Image multi-architecture
+
+```sh
+docker buildx create --use --name dfirlab
+make push IMAGE=registry.example.com/dfirlab TAG=1.0   # linux/amd64 + linux/arm64
+```
+
+`GITHUB_TOKEN` (optionnel) est passé comme secret de build pour éviter les limites de l'API GitHub.
+
+## Fonctionnalités
+
+### Collecteurs
+
+| Outil | Cibles | Génération |
+|---|---|---|
+| Velociraptor (offline collector) | Windows x64 / ARM64, Linux x64 / ARM64, macOS Intel / Apple Silicon | `velociraptor collector` ; pour Linux ARM64 (non supporté nativement par le générateur), la configuration est extraite puis réinjectée dans le binaire ARM64 officiel (`config repack`). |
+| DFIR-ORC | Windows x86 / x64 (ARM64 via émulation x64) | Équivalent Go de `ToolEmbed` : la configuration (élaguée selon votre sélection), les fichiers GetThis/NTFSInfo…, l'archive 7z des outils Sysinternals et les règles YARA sont ajoutés comme ressources PE `BINARY`/`VALUES` dans la capsule officielle `DFIR-ORC.exe`. Fonctionne depuis Linux, sans Windows. |
+
+- Catalogue Velociraptor = artefacts intégrés au binaire **+** artefacts des sources activées (Artifact Exchange par défaut, vos dépôts en plus). Paramètres éditables, chiffrement par mot de passe de l'archive.
+- Profil ORC lu depuis la source de configuration active (`DFIR-ORC/dfir-orc-config`) : archives et commandes sélectionnables ; les commandes dont l'outil manque sont retirées automatiquement.
+- Chaque collecteur enregistre les versions embarquées ; il est signalé « outils mis à jour depuis » quand une source évolue, et se regénère en un clic.
+
+### Analyse
+
+Import d'une collecte (ZIP Velociraptor, chiffré ou non ; archives `ORC_*.7z` ; ou toute archive d'EVTX), extraction, identification de la machine, puis analyses en parallèle :
+
+| Moteur | Entrée | Résultat |
+|---|---|---|
+| Timeline | résultats Velociraptor (JSONL/CSV), CSV DFIR-ORC (NTFSInfo, USNInfo…) | événements horodatés, filtrables et recherchables |
+| Hayabusa | EVTX | détections Hayabusa + Sigma |
+| Chainsaw | EVTX | détections Sigma (SigmaHQ) + règles Chainsaw |
+| YARA | fichiers collectés | correspondances (signature-base + vos règles) |
+
+Chaque analyse enregistre la version exacte des moteurs et règles utilisés. Quand une source plus récente est installée, l'analyse est marquée « règles plus récentes » et peut être relancée ; l'option *relance automatique* le fait pour toutes les collectes.
+
+### Sources et mises à jour
+
+Page **Sources et mises à jour** :
+
+- sources intégrées : Velociraptor, Artifact Exchange, DFIR-ORC, dfir-orc-config, Sysinternals, PersistenceSniper, Hayabusa, hayabusa-rules, Chainsaw, règles Chainsaw, SigmaHQ, signature-base ;
+- types : release GitHub (binaire adapté à l'architecture du conteneur), dépôt GitHub (suit une branche), URL HTTP (suivie via ETag/Last-Modified) ;
+- vérification et installation planifiées (intervalle réglable), mise à jour manuelle, épinglage, retour à l'une des 3 versions conservées ;
+- ajout de vos propres sources pour n'importe quel rôle (dépôt de règles YARA interne, fork Sigma, artefacts Velociraptor maison…).
+
+Les artefacts dérivés sont reconstruits automatiquement : catalogue Velociraptor, jeu YARA compilé (les fichiers incompatibles sont isolés au lieu de casser l'ensemble).
+
+### Utilisateurs
+
+Rôles **lecteur**, **analyste**, **administrateur** ; sessions en base, cookie `HttpOnly`/`SameSite=Strict`, protection CSRF par en-tête, journal d'audit.
+
+## Architecture
+
+```
+frontend/   React + Vite + TypeScript (servi par le backend)
+backend/
+  cmd/dfirlab         serveur HTTP, file de tâches, planificateur ; `dfirlab seed DIR`
+  internal/sources    registre de sources versionnées (installation, rollback, seed)
+  internal/velo       catalogue d'artefacts et génération des collecteurs Velociraptor
+  internal/orc        profil ORC, élagage de configuration, embarquement PE
+  internal/analysis   extraction, timeline, Hayabusa, Chainsaw, YARA
+  internal/api        API REST
+```
+
+Données persistantes : volume `/data` (sources installées, collecteurs, collectes extraites) et PostgreSQL (métadonnées, événements, détections).
+
+## Variables d'environnement
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `DATABASE_URL` | — | connexion PostgreSQL |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | `admin` / aléatoire | compte initial |
+| `UPDATE_INTERVAL` | `24h` | période par défaut des mises à jour automatiques |
+| `GITHUB_TOKEN` | — | relève la limite de l'API GitHub |
+| `WORKERS` | `2` | tâches en parallèle |
+| `SECURE_COOKIES` | `false` | à activer derrière un proxy TLS |
+| `MAX_UPLOAD_GB` | `50` | taille maximale d'une collecte |
+
+## Développement
+
+```sh
+docker compose up -d db
+make dev-backend   # API sur :8080 (nécessite yara, 7zz dans le PATH pour l'analyse)
+make dev-web       # Vite sur :5173
+make test
+```
+
+## Points d'attention
+
+- Le collecteur Velociraptor Linux ARM64 requiert glibc ≥ 2.38 sur la cible.
+- Sur macOS, un binaire repacké doit être signé ad hoc (`codesign --force -s -`) avant exécution ; les instructions sont rappelées sur la page du collecteur.
+- Modifier les ressources de `DFIR-ORC.exe` invalide sa signature Authenticode, exactement comme le `ToolEmbed` officiel.
+- Hayabusa et Chainsaw n'analysent que les EVTX : pour Linux et macOS, l'analyse repose sur la timeline des artefacts et YARA.

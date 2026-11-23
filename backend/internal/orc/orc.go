@@ -1,0 +1,292 @@
+package orc
+
+import (
+	"context"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/hbriffaux/dfir-orc/backend/internal/execx"
+	"github.com/hbriffaux/dfir-orc/backend/internal/sources"
+)
+
+type Service struct {
+	reg *sources.Registry
+	dir string
+	mu  sync.Mutex
+}
+
+func New(reg *sources.Registry, dir string) *Service { return &Service{reg: reg, dir: dir} }
+
+// ProfileInfo is what the UI needs to build the selection form.
+type ProfileInfo struct {
+	Profile        *Profile          `json:"profile"`
+	Versions       map[string]string `json:"versions"`
+	AvailableTools []string          `json:"available_tools"`
+	MissingTools   []string          `json:"missing_tools"`
+	DefaultYara    string            `json:"default_yara"`
+}
+
+type configSet struct {
+	dir      string
+	config   []byte
+	embed    *EmbedSpec
+	versions map[string]string
+}
+
+func (s *Service) loadConfig(ctx context.Context) (*configSet, error) {
+	src, err := s.reg.Primary(ctx, sources.RoleOrcConfig)
+	if err != nil {
+		return nil, err
+	}
+	// The configuration may live at the root or in a "config" sub-directory.
+	dir := src.Dir
+	if _, err := os.Stat(filepath.Join(dir, "config", "ORC_config.xml")); err == nil {
+		dir = filepath.Join(dir, "config")
+	}
+	cfg, err := os.ReadFile(filepath.Join(dir, "ORC_config.xml"))
+	if err != nil {
+		return nil, fmt.Errorf("ORC_config.xml introuvable dans la source %s", src.ID)
+	}
+	emb, err := os.ReadFile(filepath.Join(dir, "Embed.xml"))
+	if err != nil {
+		return nil, fmt.Errorf("Embed.xml introuvable dans la source %s", src.ID)
+	}
+	spec, err := ParseEmbed(emb)
+	if err != nil {
+		return nil, err
+	}
+	return &configSet{dir: dir, config: cfg, embed: spec, versions: map[string]string{src.ID: src.Version}}, nil
+}
+
+// toolIndex maps lower-cased file names to paths across all tool sources.
+func (s *Service) toolIndex(ctx context.Context) (map[string]string, map[string]string, error) {
+	srcs, err := s.reg.ByRole(ctx, sources.RoleOrcTools)
+	if err != nil {
+		return nil, nil, err
+	}
+	idx := map[string]string{}
+	versions := map[string]string{}
+	for _, src := range srcs {
+		versions[src.ID] = src.Version
+		_ = filepath.WalkDir(src.Dir, func(p string, d fs.DirEntry, err error) error {
+			if err == nil && d.Type().IsRegular() && !strings.HasPrefix(d.Name(), ".") {
+				if _, dup := idx[strings.ToLower(d.Name())]; !dup {
+					idx[strings.ToLower(d.Name())] = p
+				}
+			}
+			return nil
+		})
+	}
+	return idx, versions, nil
+}
+
+func (s *Service) Info(ctx context.Context) (*ProfileInfo, error) {
+	cs, err := s.loadConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+	prof, err := ParseProfile(cs.config)
+	if err != nil {
+		return nil, err
+	}
+	tools, tv, err := s.toolIndex(ctx)
+	if err != nil {
+		return nil, err
+	}
+	info := &ProfileInfo{Profile: prof, Versions: cs.versions}
+	for k, v := range tv {
+		info.Versions[k] = v
+	}
+	if capsule, err := s.reg.Primary(ctx, sources.RoleOrcCapsule); err == nil {
+		info.Versions[capsule.ID] = capsule.Version
+	}
+	for _, a := range cs.embed.Archives {
+		for _, f := range a.Files {
+			if _, ok := tools[strings.ToLower(f.Name)]; ok {
+				info.AvailableTools = append(info.AvailableTools, f.Name)
+			} else {
+				info.MissingTools = append(info.MissingTools, f.Name)
+			}
+		}
+	}
+	for _, f := range cs.embed.Files {
+		if strings.EqualFold(f.Name, "yara_rules") {
+			if b, err := os.ReadFile(filepath.Join(cs.dir, winBase(f.Path))); err == nil {
+				info.DefaultYara = string(b)
+			}
+		}
+	}
+	return info, nil
+}
+
+type BuildRequest struct {
+	Selection
+	// Optional YARA ruleset replacing the configuration's yara_rules file.
+	YaraRules string `json:"-"`
+}
+
+type BuildResult struct {
+	Path     string
+	FileName string
+	Versions map[string]string
+	Log      string
+}
+
+// Build produces a configured DFIR-ORC binary (capsule x86/x64).
+func (s *Service) Build(ctx context.Context, req BuildRequest, outDir, baseName string) (*BuildResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	capsule, err := s.reg.Primary(ctx, sources.RoleOrcCapsule)
+	if err != nil {
+		return nil, err
+	}
+	capPath := capsule.Entry
+	if capPath == "" {
+		capPath = filepath.Join(capsule.Dir, "DFIR-ORC.exe")
+	}
+	cs, err := s.loadConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+	tools, toolVersions, err := s.toolIndex(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var log strings.Builder
+	pruned, notes, err := Prune(cs.config, req.Selection, func(name string) bool {
+		_, ok := tools[strings.ToLower(name)]
+		return ok
+	})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := ParseProfile(pruned); err != nil {
+		return nil, fmt.Errorf("configuration élaguée invalide : %w", err)
+	}
+	for _, n := range notes {
+		log.WriteString(n + "\n")
+	}
+
+	var res []Resource
+	for _, f := range cs.embed.Files {
+		var data []byte
+		switch {
+		case f.Name == "WOLFLAUNCHER_CONFIG":
+			data = pruned
+		case strings.EqualFold(f.Name, "yara_rules") && strings.TrimSpace(req.YaraRules) != "":
+			data = []byte(req.YaraRules)
+		default:
+			data, err = os.ReadFile(filepath.Join(cs.dir, winBase(f.Path)))
+			if err != nil {
+				return nil, fmt.Errorf("fichier de configuration %s : %w", f.Path, err)
+			}
+		}
+		res = append(res, binaryRes(f.Name, data))
+		fmt.Fprintf(&log, "ressource BINARY/%s (%d octets)\n", strings.ToUpper(f.Name), len(data))
+	}
+	for _, p := range cs.embed.Pairs {
+		res = append(res, valueRes(p.Name, p.Value))
+		fmt.Fprintf(&log, "ressource VALUES/%s = %s\n", strings.ToUpper(p.Name), p.Value)
+	}
+
+	work, err := os.MkdirTemp(s.dir, "build-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(work)
+	for _, a := range cs.embed.Archives {
+		staging := filepath.Join(work, a.Name)
+		if err := os.MkdirAll(staging, 0o755); err != nil {
+			return nil, err
+		}
+		var names []string
+		for _, f := range a.Files {
+			src, ok := tools[strings.ToLower(f.Name)]
+			if !ok {
+				fmt.Fprintf(&log, "outil %s absent des sources : ignoré\n", f.Name)
+				continue
+			}
+			b, err := os.ReadFile(src)
+			if err != nil {
+				return nil, err
+			}
+			if err := os.WriteFile(filepath.Join(staging, f.Name), b, 0o644); err != nil {
+				return nil, err
+			}
+			names = append(names, f.Name)
+		}
+		if len(names) == 0 {
+			continue
+		}
+		arch := filepath.Join(work, a.Name+".7z")
+		args := append([]string{"a", "-t7z", "-mx=" + sevenZipLevel(a.Compression), "-bd", arch}, names...)
+		bin, err := sevenZip()
+		if err != nil {
+			return nil, err
+		}
+		if _, err := execx.Run(ctx, execx.Opts{Dir: staging}, bin, args...); err != nil {
+			return nil, err
+		}
+		b, err := os.ReadFile(arch)
+		if err != nil {
+			return nil, err
+		}
+		res = append(res, binaryRes(a.Name, b))
+		fmt.Fprintf(&log, "archive BINARY/%s : %s\n", strings.ToUpper(a.Name), strings.Join(names, ", "))
+	}
+
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return nil, err
+	}
+	fileName := baseName + ".exe"
+	out := filepath.Join(outDir, fileName)
+	if err := Embed(capPath, out, res); err != nil {
+		return nil, err
+	}
+	// Verify the configuration is readable back from the produced binary.
+	got, err := ReadResources(out)
+	if err != nil {
+		return nil, fmt.Errorf("vérification du binaire : %w", err)
+	}
+	if string(got["BINARY/WOLFLAUNCHER_CONFIG"]) != string(pruned) {
+		return nil, fmt.Errorf("vérification du binaire : configuration absente ou altérée")
+	}
+	versions := map[string]string{capsule.ID: capsule.Version}
+	for k, v := range cs.versions {
+		versions[k] = v
+	}
+	for k, v := range toolVersions {
+		versions[k] = v
+	}
+	return &BuildResult{Path: out, FileName: fileName, Versions: versions, Log: log.String()}, nil
+}
+
+func sevenZipLevel(c string) string {
+	switch strings.ToLower(c) {
+	case "ultra":
+		return "9"
+	case "fast", "fastest":
+		return "1"
+	case "none", "store":
+		return "0"
+	}
+	return "5"
+}
+
+// sevenZip locates a 7-Zip command line binary.
+func sevenZip() (string, error) {
+	for _, n := range []string{"7zz", "7z", "7za"} {
+		if p, err := exec.LookPath(n); err == nil {
+			return p, nil
+		}
+	}
+	return "", fmt.Errorf("7-Zip introuvable (7zz/7z)")
+}
+
+// SevenZip is exported for the analysis pipeline.
+func SevenZip() (string, error) { return sevenZip() }

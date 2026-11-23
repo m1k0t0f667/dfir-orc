@@ -1,0 +1,48 @@
+# DFIR Lab — Velociraptor & DFIR-ORC collector factory + artefact analysis.
+#
+#   cp .env.example .env   # set POSTGRES_PASSWORD and ADMIN_PASSWORD
+#   docker compose up -d --build
+#   open http://localhost:8080
+services:
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: dfirlab
+      POSTGRES_USER: dfirlab
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dfirlab -d dfirlab"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  app:
+    image: ${DFIRLAB_IMAGE:-dfirlab:latest}
+    build:
+      context: .
+      args:
+        SEED: ${SEED:-true}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://dfirlab:${POSTGRES_PASSWORD}@db:5432/dfirlab?sslmode=disable
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      UPDATE_INTERVAL: ${UPDATE_INTERVAL:-24h}
+      WORKERS: ${WORKERS:-2}
+      SECURE_COOKIES: ${SECURE_COOKIES:-false}
+      MAX_UPLOAD_GB: ${MAX_UPLOAD_GB:-50}
+    ports:
+      - "${LISTEN:-127.0.0.1:8080}:8080"
+    volumes:
+      - data:/data
+
+volumes:
+  db:
+  data:
