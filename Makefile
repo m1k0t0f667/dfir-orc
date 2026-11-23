@@ -30,6 +30,18 @@ push:
 		$(if $(GITHUB_TOKEN),--secret id=github_token,env=GITHUB_TOKEN) \
 		-t $(IMAGE):$(TAG) --push .
 
+## MCP server binaries (dist/mcp/) for macOS, Linux and Windows
+MCP_TARGETS ?= darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64 windows/arm64
+mcp:
+	@mkdir -p dist/mcp
+	@for t in $(MCP_TARGETS); do \
+		os=$${t%/*}; arch=$${t#*/}; ext=""; [ $$os = windows ] && ext=".exe"; \
+		echo "dfirlab-mcp $$os/$$arch"; \
+		(cd backend && CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags="-s -w" \
+			-o ../dist/mcp/dfirlab-mcp-$$os-$$arch$$ext ./cmd/dfirlab-mcp) || exit 1; \
+	done
+	@cd dist/mcp && shasum -a 256 dfirlab-mcp-* > SHA256SUMS
+
 ## Tests
 test:
 	cd backend && go vet ./... && go test ./...
