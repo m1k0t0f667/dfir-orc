@@ -28,9 +28,14 @@ const (
 	EngineChainsaw = "chainsaw"
 	EngineYara     = "yara"
 	EngineWebLogs  = "weblogs"
+	EngineIOC      = "ioc"
 )
 
-var Engines = []string{EngineTimeline, EngineHayabusa, EngineChainsaw, EngineYara, EngineWebLogs}
+var Engines = []string{EngineTimeline, EngineHayabusa, EngineChainsaw, EngineYara, EngineWebLogs, EngineIOC}
+
+// PrimaryEngines run on the collection itself. The IOC engine reads their
+// output and is chained after each of them (ADR 0011).
+var PrimaryEngines = []string{EngineTimeline, EngineHayabusa, EngineChainsaw, EngineYara, EngineWebLogs}
 
 // EngineRoles lists the sources an engine depends on: when one of them gets
 // a new version, results produced by that engine are outdated.
@@ -114,7 +119,7 @@ func (s *Service) Ingest(ctx context.Context, raw json.RawMessage) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.Start(ctx, p.CollectionID, Engines, uploadedBy)
+	_, err = s.Start(ctx, p.CollectionID, PrimaryEngines, uploadedBy)
 	return err
 }
 
@@ -265,6 +270,17 @@ func (s *Service) Run(ctx context.Context, raw json.RawMessage) error {
 		if err == nil && skip != "" {
 			return s.finishSkipped(ctx, p.RunID, versions, skip)
 		}
+	case EngineIOC:
+		var list []IOC
+		if list, err = ApplicableIOCs(ctx, s.DB, collID); err != nil {
+			return s.finish(ctx, p.RunID, collID, engine, nil, nil, "", err)
+		}
+		versions["iocs"] = iocSetVersion(list)
+		sink := newFindingWriter(ctx, s.DB, collID, p.RunID, engine)
+		stats, err = runIOC(ctx, s.DB, collID, host, list, sink, &log)
+		if ferr := sink.flush(); err == nil {
+			err = ferr
+		}
 	}
 	return s.finish(ctx, p.RunID, collID, engine, versions, stats, log.String(), err)
 }
@@ -311,7 +327,54 @@ func (s *Service) finish(ctx context.Context, runID, collID int64, engine string
 	// Several engines write timeline events: only drop this engine's older ones.
 	_, _ = s.DB.Exec(ctx, `DELETE FROM events WHERE collection_id=$1 AND run_id<>$2
 		AND run_id IN (SELECT id FROM analysis_runs WHERE collection_id=$1 AND engine=$3)`, collID, runID, engine)
+	// New events or findings: hunt the IOCs in them again.
+	if engine != EngineIOC {
+		s.ChainIOC(ctx, collID)
+	}
 	return nil
+}
+
+// ChainIOC queues the IOC engine on a collection when IOCs apply to it, or
+// when an earlier IOC run left results that may now be stale.
+func (s *Service) ChainIOC(ctx context.Context, collID int64) {
+	var needed bool
+	err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM iocs WHERE enabled AND (case_id IS NULL OR case_id=(SELECT case_id FROM collections WHERE id=$1)))
+		OR EXISTS (SELECT 1 FROM analysis_runs WHERE collection_id=$1 AND engine=$2)`, collID, EngineIOC).Scan(&needed)
+	if err != nil || !needed {
+		return
+	}
+	if _, err := s.Start(ctx, collID, []string{EngineIOC}, nil); err != nil {
+		slog.Error("chain IOC engine", "collection", collID, "err", err)
+	}
+}
+
+// HuntIOCs re-runs the IOC engine after the IOC library changed: on the
+// collections of a case, or on every collection for a global IOC (nil).
+func (s *Service) HuntIOCs(ctx context.Context, caseID *int64) (int, error) {
+	q := `SELECT id FROM collections WHERE status='ready'`
+	args := []any{}
+	if caseID != nil {
+		q += ` AND case_id=$1`
+		args = append(args, *caseID)
+	}
+	rows, err := s.DB.Query(ctx, q, args...)
+	if err != nil {
+		return 0, err
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	rows.Close()
+	for _, id := range ids {
+		if _, err := s.Start(ctx, id, []string{EngineIOC}, nil); err != nil {
+			return 0, err
+		}
+	}
+	return len(ids), nil
 }
 
 // Outdated reports, for each engine of a collection, whether its last
@@ -344,6 +407,11 @@ func (s *Service) Outdated(ctx context.Context, collectionID int64) (map[string]
 		switch l.engine {
 		case EngineYara:
 			cur, err = s.Yara.Versions(ctx)
+		case EngineIOC:
+			var list []IOC
+			if list, err = ApplicableIOCs(ctx, s.DB, collectionID); err == nil {
+				cur = map[string]string{"iocs": iocSetVersion(list)}
+			}
 		default:
 			roles := EngineRoles[l.engine]
 			if len(roles) == 0 {

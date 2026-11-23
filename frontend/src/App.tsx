@@ -14,6 +14,7 @@ import YaraPage from "./pages/Yara";
 import UsersPage from "./pages/Users";
 import JobsPage from "./pages/Jobs";
 import LibraryPage from "./pages/Library";
+import IocsPage from "./pages/Iocs";
 
 function Login() {
   const { login } = useAuth();
@@ -120,6 +121,7 @@ function Shell() {
           {updates > 0 && <span className="count">{updates}</span>}
         </NavLink>
         <NavLink to="/yara">Règles YARA</NavLink>
+        <NavLink to="/iocs">IOC</NavLink>
         <div className="rail-group">Plateforme</div>
         <NavLink to="/jobs">Tâches</NavLink>
         {can("admin") && <NavLink to="/users">Utilisateurs</NavLink>}
@@ -151,6 +153,7 @@ function Shell() {
           <Route path="/library" element={<LibraryPage />} />
           <Route path="/sources" element={<SourcesPage />} />
           <Route path="/yara" element={<YaraPage />} />
+          <Route path="/iocs" element={<IocsPage />} />
           <Route path="/jobs" element={<JobsPage />} />
           <Route path="/users" element={can("admin") ? <UsersPage /> : <Navigate to="/" />} />
           <Route path="*" element={<Navigate to="/" />} />

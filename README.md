@@ -50,11 +50,25 @@ Import d'une collecte (ZIP Velociraptor, chiffré ou non ; archives `ORC_*.7z` ;
 | Hayabusa | EVTX | détections Hayabusa + Sigma |
 | Chainsaw | EVTX | détections Sigma (SigmaHQ) + règles Chainsaw |
 | YARA | fichiers collectés | correspondances (signature-base + vos règles) |
+| IOC | timeline et détections des autres moteurs | correspondances avec les indicateurs du dossier et les IOC globaux ; relancé automatiquement après chaque autre moteur et à chaque modification des IOC |
 | Logs web | journaux Apache (2.2/2.4), nginx et PHP : access, ssl_access, ssl_request, error, ssl_error, rotations `.gz` | événements dans la timeline + détections Sigma : règles `webserver`/`apache`/`nginx` de SigmaHQ, règles plateforme (ex. PHP2Shell) et corrélations temporelles Sigma v2 |
 
 Le moteur « Logs web » évalue les règles Sigma lui-même (sélections, modificateurs `contains`/`startswith`/`endswith`/`all`/`re`/`cidr`/`exists`, mots-clés, conditions complètes, corrélations `temporal`, `temporal_ordered` et `event_count`). Les journaux d'erreurs Apache 2.4 et nginx n'ayant pas de fuseau horaire, leur heure est recalée sur le décalage observé dans les journaux d'accès de la même machine (indiqué dans chaque événement). Les règles propres à la plateforme sont dans `backend/internal/weblogs/rules/`.
 
 Chaque analyse enregistre la version exacte des moteurs et règles utilisés. Quand une source plus récente est installée, l'analyse est marquée « règles plus récentes » et peut être relancée ; l'option *relance automatique* le fait pour toutes les collectes.
+
+### Enquête à l'échelle du dossier
+
+Un dossier regroupe les collectes de plusieurs machines ; ses onglets travaillent sur toutes à la fois :
+
+- **Détections** de toutes les machines, regroupées par règle avec le nombre de machines touchées.
+- **Timeline du dossier** : les timelines fusionnées, chaque événement marqué de sa machine.
+- **Pivot** : pour une IP, un domaine, un hash ou un compte, où et quand il apparaît, machine par machine (en respectant les frontières : `10.1.2.3` ne trouve pas `10.1.2.30`).
+- **IOC** : indicateurs saisis ou importés (liste, CSV, valeurs « défanguées »), cherchés dans toutes les collectes existantes puis dans chaque nouvelle collecte, automatiquement. Les correspondances sont des détections du moteur « IOC ».
+
+**Tri des détections** : statut (à traiter, en cours, vrai positif, faux positif, bénin), analyste assigné et commentaire, par détection, par sélection ou pour toute une règle. Une règle bruyante peut être *supprimée* pour un dossier (ou toute la plateforme, par un administrateur) : ses détections présentes et futures sont masquées. Le tri est rattaché à une empreinte stable de la détection : il survit aux relances d'analyse et aux mises à jour de règles. Les compteurs n'affichent que les détections ouvertes.
+
+Les choix d'architecture sont consignés dans [`docs/adr/`](docs/adr/README.md).
 
 ### Sources et mises à jour
 

@@ -1,0 +1,218 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/hbriffaux/dfir-orc/backend/internal/analysis"
+	"github.com/hbriffaux/dfir-orc/backend/internal/auth"
+	"github.com/hbriffaux/dfir-orc/backend/internal/config"
+	"github.com/hbriffaux/dfir-orc/backend/internal/db"
+	"github.com/hbriffaux/dfir-orc/backend/internal/jobs"
+)
+
+// End-to-end test of the case investigation API on a disposable database:
+//
+//	DFIRLAB_TEST_DB=postgres://postgres:test@127.0.0.1:55432/t go test ./internal/api -run Integration -v
+func TestIntegrationCaseInvestigation(t *testing.T) {
+	url := os.Getenv("DFIRLAB_TEST_DB")
+	if url == "" {
+		t.Skip("set DFIRLAB_TEST_DB to run database tests")
+	}
+	ctx := context.Background()
+	pool, err := db.Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(sql string, args ...any) int64 {
+		t.Helper()
+		var id int64
+		if err := pool.QueryRow(ctx, sql, args...).Scan(&id); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+		return id
+	}
+	if _, err := pool.Exec(ctx, `TRUNCATE users, cases, collections, iocs, finding_suppressions, jobs, audit_log RESTART IDENTITY CASCADE`); err != nil {
+		t.Fatal(err)
+	}
+	hash, _ := auth.HashPassword("motdepasse-test")
+	exec(`INSERT INTO users (username, password_hash, role) VALUES ('ana',$1,'analyst') RETURNING id`, hash)
+	caseID := exec(`INSERT INTO cases (name) VALUES ('CMNSMS') RETURNING id`)
+	base := time.Date(2026, 11, 13, 14, 0, 0, 0, time.UTC)
+	var colls []int64
+	for i, host := range []string{"s92", "s75"} {
+		c := exec(`INSERT INTO collections (case_id, name, original_filename, hostname, status) VALUES ($1,$2,'a.zip',$2,'ready') RETURNING id`, caseID, host)
+		colls = append(colls, c)
+		run := exec(`INSERT INTO analysis_runs (collection_id, engine, status) VALUES ($1,'weblogs','done') RETURNING id`, c)
+		// Interleaved timestamps: s92 at even seconds, s75 at odd seconds.
+		for k := 0; k < 50; k++ {
+			ts := base.Add(time.Duration(2*k+i) * time.Second)
+			msg := "GET /index.php → 200 | client: 192.0.2.10"
+			if k == 7 {
+				msg = "POST /93/model/x.php → 500 | client: 203.0.113.66"
+			}
+			exec(`INSERT INTO events (collection_id, run_id, ts, artifact, message, data) VALUES ($1,$2,$3,'WebLogs.Access',$4,'{}') RETURNING id`, c, run, ts, msg)
+		}
+		hr := exec(`INSERT INTO analysis_runs (collection_id, engine, status) VALUES ($1,'hayabusa','done') RETURNING id`, c)
+		exec(`INSERT INTO findings (collection_id, run_id, engine, ts, severity, rule_title, rule_id, host, target, data)
+			VALUES ($1,$2,'hayabusa',$3,'high','Webshell','r1',$4,'x.php','{}'), ($1,$2,'hayabusa',$3,'low','Noisy','r2',$4,'svc','{}') RETURNING 1`,
+			c, hr, base.Add(15*time.Second), host)
+	}
+
+	svc := &analysis.Service{DB: pool, Q: jobs.New(pool), Root: t.TempDir()}
+	srv := &Server{Cfg: &config.Config{}, DB: pool, Auth: &auth.Service{DB: pool, TTL: time.Hour}, Analysis: svc, Q: svc.Q}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	jar, _ := cookiejar.New(nil)
+	cl := &http.Client{Jar: jar}
+	call := func(method, path string, body any, out any) int {
+		t.Helper()
+		var rd *bytes.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			rd = bytes.NewReader(b)
+		} else {
+			rd = bytes.NewReader(nil)
+		}
+		req, _ := http.NewRequest(method, ts.URL+path, rd)
+		req.Header.Set("X-Requested-With", "test")
+		req.Header.Set("Content-Type", "application/json")
+		res, err := cl.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		if out != nil {
+			_ = json.NewDecoder(res.Body).Decode(out)
+		}
+		return res.StatusCode
+	}
+	if code := call("POST", "/api/auth/login", map[string]string{"username": "ana", "password": "motdepasse-test"}, nil); code != 200 {
+		t.Fatalf("login: %d", code)
+	}
+	cp := "/api/cases/" + itoa(caseID)
+
+	// Merged timeline: strictly ordered across machines, pages consistent.
+	var tl struct {
+		Total int64          `json:"total"`
+		Items []caseEventRow `json:"items"`
+	}
+	if code := call("GET", cp+"/timeline?limit=10&offset=5", nil, &tl); code != 200 {
+		t.Fatalf("timeline: %d", code)
+	}
+	if tl.Total != 100 || len(tl.Items) != 10 {
+		t.Fatalf("timeline total=%d items=%d", tl.Total, len(tl.Items))
+	}
+	for i, e := range tl.Items {
+		want := base.Add(time.Duration(5+i) * time.Second)
+		if !e.TS.Equal(want) {
+			t.Fatalf("item %d at %v, want %v (%s)", i, e.TS, want, e.Hostname)
+		}
+	}
+	if tl.Items[0].Hostname != "s75" || tl.Items[1].Hostname != "s92" {
+		t.Fatalf("hosts not interleaved: %s %s", tl.Items[0].Hostname, tl.Items[1].Hostname)
+	}
+	if code := call("GET", cp+"/timeline?q=203.0.113.66&order=desc", nil, &tl); code != 200 || tl.Total != 2 || tl.Items[0].Hostname != "s75" {
+		t.Fatalf("filtered timeline: %d %+v", code, tl)
+	}
+	if code := call("GET", cp+"/timeline?offset=9950&limit=100", nil, nil); code != 400 {
+		t.Fatalf("depth cap not enforced: %d", code)
+	}
+
+	// Pivot: per machine, with IP boundaries (type=auto → ip).
+	var pv struct {
+		Type  string `json:"type"`
+		Hosts []struct {
+			Hostname string `json:"hostname"`
+			Events   int64  `json:"events"`
+		} `json:"hosts"`
+	}
+	if code := call("GET", cp+"/search?q=203.0.113.66&type=auto", nil, &pv); code != 200 || pv.Type != "ip" || len(pv.Hosts) != 2 ||
+		pv.Hosts[0].Events != 1 || pv.Hosts[0].Hostname != "s92" {
+		t.Fatalf("pivot: %d %+v", code, pv)
+	}
+	if code := call("GET", cp+"/search?q=203.0.113.6&type=ip", nil, &pv); code != 200 || pv.Hosts[0].Events != 0 {
+		t.Fatalf("pivot boundary: %d %+v", code, pv)
+	}
+
+	// Findings across the case, triage by rule, suppression.
+	var fl struct {
+		Total int64        `json:"total"`
+		Items []findingRow `json:"items"`
+	}
+	if call("GET", cp+"/findings", nil, &fl); fl.Total != 4 {
+		t.Fatalf("case findings: %d", fl.Total)
+	}
+	if code := call("POST", "/api/findings/triage", map[string]any{"rule": map[string]any{"engine": "hayabusa", "rule_title": "Webshell", "case_id": caseID},
+		"status": "true_positive", "note": "PHP2Shell"}, nil); code != 200 {
+		t.Fatalf("triage: %d", code)
+	}
+	if code := call("POST", "/api/suppressions", map[string]any{"case_id": caseID, "engine": "hayabusa", "rule_title": "Noisy", "reason": "bruit"}, nil); code != 201 {
+		t.Fatalf("suppression: %d", code)
+	}
+	if code := call("POST", "/api/suppressions", map[string]any{"engine": "hayabusa", "rule_title": "Noisy", "reason": "global"}, nil); code != 403 {
+		t.Fatalf("global suppression by analyst should be forbidden: %d", code)
+	}
+	call("GET", cp+"/findings", nil, &fl)
+	if fl.Total != 2 || fl.Items[0].TriageStatus != "true_positive" || fl.Items[0].TriageNote != "PHP2Shell" {
+		t.Fatalf("open findings after triage: %+v", fl)
+	}
+	call("GET", cp+"/findings?status=all", nil, &fl)
+	if fl.Total != 4 {
+		t.Fatalf("all findings: %d", fl.Total)
+	}
+	var sum []struct {
+		Rule  string `json:"rule"`
+		Hosts int    `json:"hosts"`
+		Open  int    `json:"open"`
+	}
+	call("GET", cp+"/findings/summary", nil, &sum)
+	if len(sum) != 1 || sum[0].Rule != "Webshell" || sum[0].Hosts != 2 {
+		t.Fatalf("summary: %+v", sum)
+	}
+	var c caseRow
+	call("GET", cp, nil, &c)
+	if c.High != 2 {
+		t.Fatalf("case high count should only count open findings: %d", c.High)
+	}
+
+	// IOC: create, import, scope rules; creation queues the IOC engine.
+	var created map[string]any
+	if code := call("POST", "/api/iocs", map[string]any{"case_id": caseID, "value": "203[.]0[.]113[.]66"}, &created); code != 201 || created["type"] != "ip" {
+		t.Fatalf("create ioc: %d %v", code, created)
+	}
+	if code := call("POST", "/api/iocs", map[string]any{"value": "evil.example.com"}, nil); code != 403 {
+		t.Fatalf("global IOC by analyst should be forbidden: %d", code)
+	}
+	var imp struct {
+		Added, Existing int
+		Errors          []map[string]any
+	}
+	call("POST", "/api/iocs/import", map[string]any{"case_id": caseID,
+		"text": "# liste\ntype,value,description\nip,203.0.113.66,dup\ndomain,evil.example.com,C2\nd41d8cd98f00b204e9800998ecf8427e\nhash,zz\n"}, &imp)
+	if imp.Added != 2 || imp.Existing != 1 || len(imp.Errors) != 1 {
+		t.Fatalf("import: %+v", imp)
+	}
+	queued := exec(`SELECT count(*) FROM analysis_runs WHERE engine='ioc' AND status='queued'`)
+	if queued != 2 {
+		t.Fatalf("IOC engine should be queued on both collections: %d", queued)
+	}
+	var list []iocRow
+	call("GET", "/api/iocs?case_id="+itoa(caseID), nil, &list)
+	if len(list) != 3 {
+		t.Fatalf("ioc list: %d", len(list))
+	}
+}
+
+func itoa(n int64) string { b, _ := json.Marshal(n); return string(b) }

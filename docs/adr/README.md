@@ -1,0 +1,38 @@
+# Décisions d'architecture (ADR)
+
+Ce dossier garde la trace des décisions d'architecture de DFIR Lab : ce qui a été
+décidé, pourquoi, et ce que ça implique. Une ADR répond à la question « pourquoi
+c'est fait comme ça ? » pour la personne qui reprendra le code dans six mois.
+
+## Quand en écrire une
+
+Dès qu'un choix est **structurant** (schéma de données, format d'échange, modèle
+d'exécution, dépendance externe, compromis de sécurité ou de performance) ou
+qu'il serait **coûteux à défaire**. Une correction de bug ou un détail
+d'implémentation n'en a pas besoin.
+
+## Règles
+
+- Un fichier par décision : `NNNN-titre-court.md`, numéroté dans l'ordre.
+- On part de [`template.md`](template.md).
+- L'ADR est écrite **avant ou avec** le code qu'elle décrit, dans la même branche.
+- Une ADR acceptée ne se réécrit pas : si la décision change, on en écrit une
+  nouvelle qui la **remplace**, et on passe l'ancienne au statut
+  « Remplacée par NNNN ».
+- Statuts : `Proposée`, `Acceptée`, `Dépréciée`, `Remplacée par NNNN`.
+
+## Index
+
+| N° | Titre | Statut |
+|---|---|---|
+| [0001](0001-consigner-les-decisions.md) | Consigner les décisions d'architecture | Acceptée |
+| [0002](0002-socle-go-react-postgresql.md) | Socle : API Go, SPA React, PostgreSQL, une seule image | Acceptée |
+| [0003](0003-collecteurs-hors-ligne.md) | Collecteurs hors ligne Velociraptor et DFIR-ORC | Acceptée |
+| [0004](0004-registre-de-sources-versionnees.md) | Registre de sources versionnées et mises à jour dynamiques | Acceptée |
+| [0005](0005-file-de-jobs-postgresql.md) | File de jobs dans PostgreSQL | Acceptée |
+| [0006](0006-analyses-par-moteur-et-remplacement.md) | Une analyse par moteur, le dernier passage remplace le précédent | Acceptée |
+| [0007](0007-moteur-sigma-logs-web.md) | Moteur Sigma intégré pour les logs web | Acceptée |
+| [0008](0008-protection-du-disque.md) | Protection du disque et volume de la timeline | Acceptée |
+| [0009](0009-recherche-transverse-dossier.md) | Recherche transverse à l'échelle du dossier | Acceptée |
+| [0010](0010-tri-des-detections.md) | Tri des détections indépendant des passages d'analyse | Acceptée |
+| [0011](0011-ioc-et-chasse-retroactive.md) | Base d'IOC et chasse rétroactive comme moteur d'analyse | Acceptée |

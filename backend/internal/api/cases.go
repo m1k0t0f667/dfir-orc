@@ -25,8 +25,8 @@ type caseRow struct {
 const caseSelect = `SELECT c.id, c.name, c.description, c.status, COALESCE(u.username,''), c.created_at,
 	(SELECT count(*) FROM collections x WHERE x.case_id=c.id),
 	(SELECT count(*) FROM collectors x WHERE x.case_id=c.id),
-	(SELECT count(*) FROM findings f JOIN collections x ON x.id=f.collection_id WHERE x.case_id=c.id AND f.severity='critical'),
-	(SELECT count(*) FROM findings f JOIN collections x ON x.id=f.collection_id WHERE x.case_id=c.id AND f.severity='high')
+	(SELECT count(*) FROM findings_triaged f WHERE f.case_id=c.id AND f.severity='critical' AND ` + openFindingsSQL + `),
+	(SELECT count(*) FROM findings_triaged f WHERE f.case_id=c.id AND f.severity='high' AND ` + openFindingsSQL + `)
 	FROM cases c LEFT JOIN users u ON u.id=c.created_by`
 
 func scanCase(sc interface{ Scan(...any) error }) (caseRow, error) {
@@ -138,7 +138,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) error {
 	out["open_cases"], out["collections"], out["collectors"], out["active_jobs"] = cases, collections, collectors, runningJobs
 
 	sev := map[string]int{}
-	rows, err := s.DB.Query(ctx, `SELECT severity, count(*) FROM findings GROUP BY severity`)
+	rows, err := s.DB.Query(ctx, `SELECT severity, count(*) FROM findings_triaged WHERE `+openFindingsSQL+` GROUP BY severity`)
 	if err != nil {
 		return err
 	}
@@ -163,7 +163,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) error {
 	}
 	top := []hit{}
 	rows, err = s.DB.Query(ctx, `SELECT f.collection_id, c.name, c.hostname, f.rule_title, f.engine, f.severity, count(*)
-		FROM findings f JOIN collections c ON c.id=f.collection_id WHERE f.severity IN ('critical','high')
+		FROM findings_triaged f JOIN collections c ON c.id=f.collection_id WHERE f.severity IN ('critical','high') AND `+openFindingsSQL+`
 		GROUP BY 1,2,3,4,5,6 ORDER BY CASE f.severity WHEN 'critical' THEN 0 ELSE 1 END, count(*) DESC LIMIT 12`)
 	if err != nil {
 		return err

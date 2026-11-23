@@ -59,7 +59,7 @@ type runRow struct {
 
 const collectionSelect = `SELECT x.id, x.case_id, COALESCE(c.name,''), x.name, x.original_filename, x.format, x.hostname, x.os,
 	x.status, x.error, x.size, x.sha256, x.meta, COALESCE(u.username,''), x.created_at,
-	(SELECT COALESCE(jsonb_object_agg(severity, n), '{}') FROM (SELECT severity, count(*) n FROM findings f WHERE f.collection_id=x.id GROUP BY severity) s),
+	(SELECT COALESCE(jsonb_object_agg(severity, n), '{}') FROM (SELECT severity, count(*) n FROM findings_triaged f WHERE f.collection_id=x.id AND ` + openFindingsSQL + ` GROUP BY severity) s),
 	(SELECT count(*) FROM analysis_runs r WHERE r.collection_id=x.id AND r.status IN ('queued','running'))
 	FROM collections x LEFT JOIN cases c ON c.id=x.case_id LEFT JOIN users u ON u.id=x.uploaded_by`
 
@@ -278,6 +278,10 @@ func (s *Server) updateCollection(w http.ResponseWriter, r *http.Request) error 
 		case_id=CASE WHEN $4 THEN $5::bigint ELSE case_id END WHERE id=$1`, id, in.Name, in.Hostname, setCase, caseID); err != nil {
 		return err
 	}
+	if setCase {
+		// Case IOCs now apply (or no longer apply) to this collection.
+		s.Analysis.ChainIOC(r.Context(), id)
+	}
 	return s.getCollection(w, r)
 }
 
@@ -325,7 +329,7 @@ func (s *Server) analyzeCollection(w http.ResponseWriter, r *http.Request) error
 		return httpx.Errorf(http.StatusConflict, "la collecte n'est pas prête")
 	}
 	if len(in.Engines) == 0 {
-		in.Engines = analysis.Engines
+		in.Engines = analysis.PrimaryEngines
 	}
 	uid := auth.FromContext(r.Context()).ID
 	ids, err := s.Analysis.Start(r.Context(), id, in.Engines, &uid)
@@ -335,18 +339,6 @@ func (s *Server) analyzeCollection(w http.ResponseWriter, r *http.Request) error
 	auth.Audit(r.Context(), s.DB, "collection.analyze", "", map[string]any{"id": id, "engines": in.Engines})
 	httpx.JSON(w, http.StatusAccepted, map[string]any{"runs": ids})
 	return nil
-}
-
-type findingRow struct {
-	ID        int64           `json:"id"`
-	Engine    string          `json:"engine"`
-	TS        *time.Time      `json:"ts"`
-	Severity  string          `json:"severity"`
-	RuleTitle string          `json:"rule_title"`
-	RuleID    string          `json:"rule_id"`
-	Host      string          `json:"host"`
-	Target    string          `json:"target"`
-	Data      json.RawMessage `json:"data"`
 }
 
 // filterBuilder accumulates SQL conditions with positional arguments.
@@ -374,96 +366,9 @@ func parseTimeParam(v string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-func (s *Server) listFindings(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.PathID(r, "id")
-	if err != nil {
-		return err
-	}
-	q := r.URL.Query()
-	f := &filterBuilder{}
-	f.add("collection_id=?", id)
-	if v := q["severity"]; len(v) > 0 {
-		f.add("severity = ANY(?)", v)
-	}
-	if v := q.Get("engine"); v != "" {
-		f.add("engine=?", v)
-	}
-	if v := strings.TrimSpace(q.Get("q")); v != "" {
-		f.add("(rule_title ILIKE ? OR target ILIKE ? OR host ILIKE ? OR data::text ILIKE ?)", like(v), like(v), like(v), like(v))
-	}
-	if v := q.Get("rule"); v != "" {
-		f.add("rule_title=?", v)
-	}
-	if t, ok := parseTimeParam(q.Get("from")); ok {
-		f.add("ts >= ?", t)
-	}
-	if t, ok := parseTimeParam(q.Get("to")); ok {
-		f.add("ts <= ?", t)
-	}
-	order := `CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END, ts DESC NULLS LAST, id`
-	if q.Get("sort") == "time" {
-		order = "ts ASC NULLS LAST, id"
-	}
-	limit, offset := httpx.QueryInt(r, "limit", 100, 1000), httpx.QueryInt(r, "offset", 0, 0)
-	var total int64
-	if err := s.DB.QueryRow(r.Context(), `SELECT count(*) FROM findings`+f.where(), f.args...).Scan(&total); err != nil {
-		return err
-	}
-	args := append(f.args, limit, offset)
-	rows, err := s.DB.Query(r.Context(), fmt.Sprintf(`SELECT id, engine, ts, severity, rule_title, rule_id, host, target, data
-		FROM findings %s ORDER BY %s LIMIT $%d OFFSET $%d`, f.where(), order, len(args)-1, len(args)), args...)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	items := []findingRow{}
-	for rows.Next() {
-		var x findingRow
-		if err := rows.Scan(&x.ID, &x.Engine, &x.TS, &x.Severity, &x.RuleTitle, &x.RuleID, &x.Host, &x.Target, &x.Data); err != nil {
-			return err
-		}
-		items = append(items, x)
-	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"total": total, "items": items})
-	return rows.Err()
-}
-
 func like(v string) string {
 	v = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(v)
 	return "%" + v + "%"
-}
-
-func (s *Server) findingsSummary(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.PathID(r, "id")
-	if err != nil {
-		return err
-	}
-	type ruleHit struct {
-		Rule     string     `json:"rule"`
-		Engine   string     `json:"engine"`
-		Severity string     `json:"severity"`
-		Count    int        `json:"count"`
-		First    *time.Time `json:"first"`
-		Last     *time.Time `json:"last"`
-	}
-	rows, err := s.DB.Query(r.Context(), `SELECT rule_title, engine, severity, count(*), min(ts), max(ts) FROM findings
-		WHERE collection_id=$1 GROUP BY 1,2,3
-		ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END, count(*) DESC
-		LIMIT 500`, id)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	out := []ruleHit{}
-	for rows.Next() {
-		var h ruleHit
-		if err := rows.Scan(&h.Rule, &h.Engine, &h.Severity, &h.Count, &h.First, &h.Last); err != nil {
-			return err
-		}
-		out = append(out, h)
-	}
-	httpx.JSON(w, http.StatusOK, out)
-	return rows.Err()
 }
 
 type eventRow struct {

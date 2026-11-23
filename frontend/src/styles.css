@@ -22,6 +22,14 @@
   --warn: #a35a00;
   --err: #b42318;
 
+  /* Machine markers in the merged case timeline (distinct from severities). */
+  --host-0: #0f766e;
+  --host-1: #6d28d9;
+  --host-2: #1d4ed8;
+  --host-3: #4d7c0f;
+  --host-4: #a21caf;
+  --host-5: #7c5a2a;
+
   --radius-s: 4px;
   --radius-m: 8px;
   --font: "Atkinson Hyperlegible Next", system-ui, sans-serif;
@@ -51,6 +59,12 @@
     --ok: #4cc38a;
     --warn: #e7a24b;
     --err: #f26b5b;
+    --host-0: #2dd4bf;
+    --host-1: #a78bfa;
+    --host-2: #7aa2f7;
+    --host-3: #a3e635;
+    --host-4: #e879f9;
+    --host-5: #d6a86b;
     color-scheme: dark;
   }
 }
@@ -807,3 +821,26 @@ label.check {
     transition: none !important;
   }
 }
+
+/* Machine marker in case-wide views. */
+.hostchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.hostchip::before {
+  content: "";
+  width: 4px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--hc, var(--ink-3));
+}
+.hostchip.h0 { --hc: var(--host-0); }
+.hostchip.h1 { --hc: var(--host-1); }
+.hostchip.h2 { --hc: var(--host-2); }
+.hostchip.h3 { --hc: var(--host-3); }
+.hostchip.h4 { --hc: var(--host-4); }
+.hostchip.h5 { --hc: var(--host-5); }

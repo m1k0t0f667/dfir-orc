@@ -129,7 +129,33 @@ export const engineLabel: Record<string, string> = {
   chainsaw: "Chainsaw",
   yara: "YARA",
   weblogs: "Logs web",
+  ioc: "IOC",
 };
+
+export const triageLabel: Record<string, string> = {
+  new: "À traiter",
+  in_progress: "En cours",
+  true_positive: "Vrai positif",
+  false_positive: "Faux positif",
+  benign: "Bénin",
+  suppressed: "Supprimée (règle)",
+};
+
+export const iocTypeLabel: Record<string, string> = {
+  ip: "IP",
+  domain: "Domaine",
+  url: "URL",
+  hash: "Hash",
+  filename: "Nom de fichier",
+  path: "Chemin",
+  user: "Compte",
+  string: "Texte",
+};
+
+export function TriageBadge({ s }: { s: string }) {
+  const cls = s === "true_positive" ? "err" : s === "in_progress" ? "warn" : s === "new" ? "" : "ok";
+  return <span className={`badge ${cls}`}>{triageLabel[s] ?? s}</span>;
+}
 
 // ------------------------------------------------------------------ components
 

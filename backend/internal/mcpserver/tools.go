@@ -24,6 +24,7 @@ type Options struct {
 
 const instructions = `DFIR Lab : plateforme de collecte et d'analyse forensique (collecteurs Velociraptor / DFIR-ORC, analyses Hayabusa, Chainsaw, YARA, logs web Sigma, timeline).
 Flux habituel : list_cases / create_case -> upload_collection (fichier local) -> wait_for_collection -> findings_summary puis list_findings -> search_timeline pour le contexte.
+Enquête multi-machines : case_findings_summary, search_case_timeline et pivot travaillent sur toutes les collectes d'un dossier ; add_iocs chasse des indicateurs partout ; triage_findings qualifie les détections (les listes masquent par défaut faux positifs et règles supprimées).
 Les horodatages sont en UTC. Les analyses se lancent automatiquement à l'import ; analyze_collection sert à les relancer (par exemple après mise à jour des règles : champ "outdated" de get_collection).
 Aucune suppression n'est possible via ce serveur.`
 
@@ -97,7 +98,7 @@ type updateCollectionInput struct {
 
 type analyzeInput struct {
 	ID       int64    `json:"id" jsonschema:"identifiant de la collecte"`
-	Engines  []string `json:"engines,omitempty" jsonschema:"moteurs : timeline, hayabusa, chainsaw, yara, weblogs (vide = tous)"`
+	Engines  []string `json:"engines,omitempty" jsonschema:"moteurs : timeline, hayabusa, chainsaw, yara, weblogs, ioc (vide = tous sauf ioc, qui suit automatiquement les autres)"`
 	Reingest bool     `json:"reingest,omitempty" jsonschema:"ré-extraire l'archive puis relancer toutes les analyses"`
 }
 
@@ -109,7 +110,8 @@ type waitInput struct {
 type findingsInput struct {
 	ID          int64    `json:"id" jsonschema:"identifiant de la collecte"`
 	Severity    []string `json:"severity,omitempty" jsonschema:"filtrer : critical, high, medium, low, informational"`
-	Engine      string   `json:"engine,omitempty" jsonschema:"filtrer par moteur : hayabusa, chainsaw, yara, weblogs"`
+	Engine      string   `json:"engine,omitempty" jsonschema:"filtrer par moteur : hayabusa, chainsaw, yara, weblogs, ioc"`
+	Status      []string `json:"status,omitempty" jsonschema:"statuts de tri : new, in_progress, true_positive, false_positive, benign, suppressed, ou all (défaut : ouvertes)"`
 	Query       string   `json:"query,omitempty" jsonschema:"recherche texte (règle, cible, contenu)"`
 	Rule        string   `json:"rule,omitempty" jsonschema:"titre exact de règle"`
 	From        string   `json:"from,omitempty" jsonschema:"début (RFC 3339, UTC)"`
@@ -155,6 +157,7 @@ type buildCollectorInput struct {
 // ------------------------------------------------------------------ tools
 
 func (t *tools) register(s *mcp.Server) {
+	t.registerInvestigation(s)
 	add(s, "dashboard", "Vue d'ensemble : dossiers ouverts, collectes, détections par sévérité, état des sources de règles.",
 		ro("Tableau de bord"), func(ctx context.Context, _ noInput) (any, error) {
 			var out any
@@ -280,6 +283,9 @@ func (t *tools) register(s *mcp.Server) {
 			q := url.Values{}
 			for _, s := range in.Severity {
 				q.Add("severity", s)
+			}
+			for _, v := range in.Status {
+				q.Add("status", v)
 			}
 			set(q, "engine", in.Engine)
 			set(q, "q", in.Query)

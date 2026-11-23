@@ -161,8 +161,15 @@ export interface Collection {
   active_runs: number;
 }
 
+export type TriageStatus = "new" | "in_progress" | "true_positive" | "false_positive" | "benign" | "suppressed";
+export const OPEN_STATUSES: TriageStatus[] = ["new", "in_progress", "true_positive"];
+export const CLOSED_STATUSES: TriageStatus[] = ["false_positive", "benign", "suppressed"];
+
 export interface Finding {
   id: number;
+  collection_id: number;
+  collection_name: string;
+  collection_host: string;
   engine: string;
   ts: string | null;
   severity: Severity;
@@ -171,6 +178,82 @@ export interface Finding {
   host: string;
   target: string;
   data: any;
+  fingerprint: string;
+  triage_status: TriageStatus;
+  triage_note: string;
+  assignee_id: number | null;
+  assignee: string;
+  triage_updated_at: string | null;
+  triage_updated_by: string;
+}
+
+export interface RuleSummary {
+  rule: string;
+  engine: string;
+  severity: Severity;
+  count: number;
+  open: number;
+  hosts: number;
+  first: string | null;
+  last: string | null;
+}
+
+export interface Suppression {
+  id: number;
+  case_id: number | null;
+  case_name: string;
+  engine: string;
+  rule_title: string;
+  host: string;
+  target_contains: string;
+  reason: string;
+  created_by: string;
+  created_at: string;
+  matches: number;
+}
+
+export type IocType = "ip" | "domain" | "url" | "hash" | "filename" | "path" | "user" | "string";
+export const IOC_TYPES: IocType[] = ["ip", "domain", "url", "hash", "filename", "path", "user", "string"];
+
+export interface Ioc {
+  id: number;
+  case_id: number | null;
+  case_name: string;
+  type: IocType;
+  value: string;
+  description: string;
+  severity: Severity;
+  source: string;
+  enabled: boolean;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  matches: number;
+  hosts: number;
+  last_seen: string | null;
+}
+
+export interface CaseEvent {
+  id: number;
+  collection_id: number;
+  collection_name: string;
+  hostname: string;
+  ts: string | null;
+  artifact: string;
+  message: string;
+  data?: any;
+}
+
+export interface PivotHost {
+  collection_id: number;
+  collection_name: string;
+  hostname: string;
+  events: number;
+  events_first: string | null;
+  events_last: string | null;
+  findings: number;
+  findings_first: string | null;
+  findings_last: string | null;
 }
 
 export interface TimelineEvent {

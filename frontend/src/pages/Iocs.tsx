@@ -1,0 +1,294 @@
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import { api } from "../api";
+import { useAuth } from "../auth";
+import { Empty, ErrorNote, Modal, SevBadge, fmtDate, iocTypeLabel, sevLabel, useAction, useLoad } from "../components/ui";
+import { IOC_TYPES, Ioc, SEVERITIES } from "../types";
+
+/** IOC library (ADR 0011): a case's IOCs plus the global ones, or all. */
+export function IocPanel({ caseId, onPivot }: { caseId?: number; onPivot?: (value: string, type: string) => void }) {
+  const { can, user } = useAuth();
+  const [adding, setAdding] = useState(false);
+  const [filter, setFilter] = useState("");
+  const { data, error, reload } = useLoad(() => api.get<Ioc[]>("/iocs", { case_id: caseId }), [caseId]);
+  const act = useAction();
+  const canEdit = (i: Ioc) => can("analyst") && (i.case_id !== null || can("admin"));
+  const shown = (data ?? []).filter(
+    (i) => !filter || i.value.toLowerCase().includes(filter.toLowerCase()) || i.description.toLowerCase().includes(filter.toLowerCase()),
+  );
+  const matched = (data ?? []).filter((i) => i.matches > 0).length;
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <h2>Indicateurs de compromission</h2>
+        <span className="muted small">
+          {data?.length ?? 0} IOC, {matched} trouvés
+        </span>
+        <div className="row spacer">
+          {can("analyst") && (
+            <button
+              className="small"
+              disabled={act.busy}
+              title="Relance la recherche de tous les IOC sur les collectes"
+              onClick={() =>
+                act.run(() => api.post<{ collections: number }>("/iocs/hunt", { case_id: caseId ?? null })).then(reload)
+              }
+            >
+              Relancer la chasse
+            </button>
+          )}
+          {can("analyst") && (
+            <button className="primary small" onClick={() => setAdding(true)}>
+              Ajouter des IOC
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="panel-body stack-s">
+        <p className="muted small">
+          Chaque IOC est cherché dans la timeline et les détections de {caseId ? "toutes les collectes du dossier" : "toutes les collectes"}, puis dans
+          chaque nouvelle collecte, automatiquement. Les correspondances apparaissent comme des détections du moteur « IOC ».
+          {!can("admin") && user && " Les IOC globaux (tous dossiers) sont réservés aux administrateurs."}
+        </p>
+        <input placeholder="Filtrer les IOC" value={filter} onChange={(e) => setFilter(e.target.value)} />
+        <ErrorNote error={error ?? act.error} />
+      </div>
+      {data && data.length === 0 ? (
+        <Empty title="Aucun IOC">Ajoutez des IP, domaines, hashes, URL ou chemins : ils seront cherchés partout.</Empty>
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Type</th>
+                <th>Valeur</th>
+                <th>Sévérité</th>
+                <th>Portée</th>
+                <th className="num">Correspondances</th>
+                <th>Dernière vue</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((i) => (
+                <tr key={i.id} style={i.enabled ? undefined : { opacity: 0.55 }}>
+                  <td>{iocTypeLabel[i.type] ?? i.type}</td>
+                  <td>
+                    <span className="mono" style={{ overflowWrap: "anywhere" }}>
+                      {i.value}
+                    </span>
+                    {i.description && <div className="muted small">{i.description}</div>}
+                    {i.source && <div className="muted small">Source : {i.source}</div>}
+                  </td>
+                  <td>
+                    <SevBadge s={i.severity} />
+                  </td>
+                  <td>{i.case_id ? caseId ? "Dossier" : <Link to={`/cases/${i.case_id}`}>{i.case_name}</Link> : <span className="badge warn">Plateforme</span>}</td>
+                  <td className="num">
+                    {i.matches > 0 ? (
+                      <b>
+                        {i.matches.toLocaleString("fr-FR")}
+                        <div className="muted small">{i.hosts} machine(s)</div>
+                      </b>
+                    ) : (
+                      <span className="muted">0</span>
+                    )}
+                  </td>
+                  <td className="nowrap small">{fmtDate(i.last_seen)}</td>
+                  <td className="nowrap">
+                    {onPivot && (
+                      <button className="small ghost" onClick={() => onPivot(i.value, i.type)}>
+                        Pivot
+                      </button>
+                    )}
+                    {canEdit(i) && (
+                      <>
+                        <button
+                          className="small"
+                          disabled={act.busy}
+                          onClick={() => act.run(() => api.patch(`/iocs/${i.id}`, { enabled: !i.enabled })).then(reload)}
+                        >
+                          {i.enabled ? "Désactiver" : "Activer"}
+                        </button>
+                        <button
+                          className="small danger"
+                          disabled={act.busy}
+                          onClick={() =>
+                            window.confirm(`Supprimer l'IOC ${i.value} ? Ses correspondances disparaîtront à la prochaine chasse.`) &&
+                            act.run(() => api.del(`/iocs/${i.id}`)).then(reload)
+                          }
+                        >
+                          Supprimer
+                        </button>
+                      </>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {adding && (
+        <IocDialog
+          caseId={caseId}
+          onClose={() => setAdding(false)}
+          onDone={() => {
+            setAdding(false);
+            reload();
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
+function IocDialog({ caseId, onClose, onDone }: { caseId?: number; onClose: () => void; onDone: () => void }) {
+  const { can } = useAuth();
+  const [mode, setMode] = useState<"one" | "bulk">("one");
+  const [type, setType] = useState("auto");
+  const [value, setValue] = useState("");
+  const [description, setDescription] = useState("");
+  const [text, setText] = useState("");
+  const [severity, setSeverity] = useState("high");
+  const [source, setSource] = useState("");
+  const [global, setGlobal] = useState(!caseId);
+  const [result, setResult] = useState<{ added: number; existing: number; errors: { line: number; value: string; error: string }[] } | null>(null);
+  const act = useAction();
+  const scope = global ? null : caseId ?? null;
+  const submit = () =>
+    mode === "one"
+      ? act.run(() => api.post("/iocs", { case_id: scope, type, value, description, severity, source })).then((r) => r !== undefined && onDone())
+      : act
+          .run(() => api.post<typeof result>("/iocs/import", { case_id: scope, text, severity, source }))
+          .then((r) => {
+            if (!r) return;
+            if (r.errors.length === 0) onDone();
+            else setResult(r);
+          });
+  return (
+    <Modal
+      title="Ajouter des IOC"
+      onClose={result ? onDone : onClose}
+      wide
+      footer={
+        result ? (
+          <button onClick={onDone}>Fermer</button>
+        ) : (
+          <button
+            className="primary"
+            disabled={act.busy || (mode === "one" ? !value.trim() : !text.trim()) || (global && !can("admin"))}
+            onClick={submit}
+          >
+            {mode === "one" ? "Ajouter et chasser" : "Importer et chasser"}
+          </button>
+        )
+      }
+    >
+      {result ? (
+        <div className="stack">
+          <div className="notice ok">
+            {result.added} IOC ajoutés, {result.existing} déjà présents.
+          </div>
+          <div className="notice err">
+            {result.errors.length} ligne(s) ignorée(s) :
+            <ul>
+              {result.errors.slice(0, 50).map((e, i) => (
+                <li key={i}>
+                  ligne {e.line} {e.value && <span className="mono">{e.value}</span>} — {e.error}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      ) : (
+        <div className="stack">
+          <div className="segmented">
+            <button className={mode === "one" ? "on" : ""} onClick={() => setMode("one")}>
+              Un IOC
+            </button>
+            <button className={mode === "bulk" ? "on" : ""} onClick={() => setMode("bulk")}>
+              Liste ou CSV
+            </button>
+          </div>
+          {mode === "one" ? (
+            <>
+              <div className="row">
+                <label className="field">
+                  Type
+                  <select value={type} onChange={(e) => setType(e.target.value)}>
+                    <option value="auto">Deviner</option>
+                    {IOC_TYPES.map((t) => (
+                      <option key={t} value={t}>
+                        {iocTypeLabel[t]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field grow">
+                  Valeur
+                  <input autoFocus className="mono" value={value} onChange={(e) => setValue(e.target.value)} placeholder="203.0.113.66, evil[.]example.com, hash…" />
+                </label>
+              </div>
+              <label className="field">
+                Description
+                <input value={description} onChange={(e) => setDescription(e.target.value)} />
+              </label>
+            </>
+          ) : (
+            <label className="field">
+              Une valeur par ligne, ou CSV « type,valeur,description ». Les valeurs « défanguées » (hxxp, [.]) sont acceptées ; le type est deviné
+              quand il manque.
+              <textarea
+                className="mono"
+                style={{ minHeight: 200 }}
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                placeholder={"203.0.113.66\nevil[.]example.com\nhash,d41d8cd98f00b204e9800998ecf8427e,dropper\npath,/var/www/html/93/model/x.php,webshell"}
+              />
+            </label>
+          )}
+          <div className="row">
+            <label className="field">
+              Sévérité des correspondances
+              <select value={severity} onChange={(e) => setSeverity(e.target.value)}>
+                {SEVERITIES.map((s) => (
+                  <option key={s} value={s}>
+                    {sevLabel[s]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field grow">
+              Source
+              <input value={source} onChange={(e) => setSource(e.target.value)} placeholder="ex. CERT-FR, analyse s92" />
+            </label>
+          </div>
+          {caseId ? (
+            <label className="check">
+              <input type="checkbox" checked={global} disabled={!can("admin")} onChange={(e) => setGlobal(e.target.checked)} />
+              Chercher sur toute la plateforme (tous les dossiers){!can("admin") && " — réservé aux administrateurs"}
+            </label>
+          ) : (
+            !can("admin") && <div className="notice warn small">Hors dossier, un IOC est global : réservé aux administrateurs.</div>
+          )}
+          <ErrorNote error={act.error} />
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+export default function IocsPage() {
+  return (
+    <div className="stack">
+      <div className="page-head">
+        <div>
+          <h1>IOC</h1>
+          <p>Tous les indicateurs, globaux et par dossier. Les IOC propres à un dossier se gèrent aussi depuis son onglet « IOC ».</p>
+        </div>
+      </div>
+      <IocPanel />
+    </div>
+  );
+}

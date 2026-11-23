@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
+import FindingsPanel from "../components/Findings";
 import { useAuth } from "../auth";
 import {
   Drawer,
@@ -17,11 +18,10 @@ import {
   fmtDate,
   fmtSize,
   osLabel,
-  sevLabel,
   useAction,
   useLoad,
 } from "../components/ui";
-import { Collection, Finding, Run, SEVERITIES, Severity, TimelineEvent } from "../types";
+import { Collection, Run, SEVERITIES, TimelineEvent } from "../types";
 import { formatLabel } from "./Collections";
 
 type Tab = "summary" | "findings" | "timeline" | "files";
@@ -107,7 +107,7 @@ function Summary({ c, reload }: { c: Collection; reload: () => void }) {
         </section>
         <section className="panel">
           <div className="panel-head">
-            <h2>Détections</h2>
+            <h2>Détections ouvertes</h2>
           </div>
           <div className="panel-body stack">
             <SevBar counts={c.findings} />
@@ -174,6 +174,12 @@ function Summary({ c, reload }: { c: Collection; reload: () => void }) {
                       </div>
                     )}
                     {r.status === "done" && r.engine !== "timeline" && `${(r.stats?.detections ?? 0).toLocaleString("fr-FR")} détections`}
+                    {r.status === "done" && r.engine === "ioc" && (
+                      <div className="muted">
+                        {r.stats?.iocs ?? 0} IOC cherchés, {r.stats?.iocs_matched ?? 0} trouvés
+                        {r.stats?.truncated ? ` (${r.stats.truncated} plafonnés à 500 correspondances)` : ""}
+                      </div>
+                    )}
                   </td>
                   <td>
                     <div className="row" style={{ gap: 6 }}>
@@ -213,209 +219,6 @@ function Summary({ c, reload }: { c: Collection; reload: () => void }) {
       )}
       {logRun && <RunLog cid={c.id} run={logRun} onClose={() => setLogRun(null)} />}
     </div>
-  );
-}
-
-function Findings({ c }: { c: Collection }) {
-  const [params, setParams] = useSearchParams();
-  const [sev, setSev] = useState<Severity[]>(["critical", "high", "medium", "low"]);
-  const [engine, setEngine] = useState("");
-  const [q, setQ] = useState("");
-  const [query, setQuery] = useState("");
-  const [rule, setRule] = useState(params.get("rule") ?? "");
-  const [offset, setOffset] = useState(0);
-  const [mode, setMode] = useState<"rules" | "list">(params.get("rule") ? "list" : "rules");
-  const [open, setOpen] = useState<Finding | null>(null);
-  const limit = 100;
-
-  useEffect(() => setOffset(0), [sev, engine, query, rule]);
-  const list = useLoad(
-    () =>
-      api.get<{ total: number; items: Finding[] }>(`/collections/${c.id}/findings`, {
-        severity: sev,
-        engine,
-        q: query,
-        rule,
-        limit,
-        offset,
-      }),
-    [c.id, sev.join(), engine, query, rule, offset],
-  );
-  const summary = useLoad(
-    () =>
-      api.get<{ rule: string; engine: string; severity: Severity; count: number; first: string | null; last: string | null }[]>(
-        `/collections/${c.id}/findings/summary`,
-      ),
-    [c.id],
-  );
-
-  const showRule = (r: string) => {
-    setRule(r);
-    setMode("list");
-    params.set("rule", r);
-    setParams(params, { replace: true });
-  };
-
-  return (
-    <section className="panel">
-      <div className="toolbar">
-        <div className="segmented">
-          <button className={mode === "rules" ? "on" : ""} onClick={() => setMode("rules")}>
-            Par règle
-          </button>
-          <button className={mode === "list" ? "on" : ""} onClick={() => setMode("list")}>
-            Toutes les détections
-          </button>
-        </div>
-        {mode === "list" && (
-          <>
-            <div className="row" style={{ gap: 6 }}>
-              {SEVERITIES.map((s) => (
-                <label key={s} className="check small">
-                  <input type="checkbox" checked={sev.includes(s)} onChange={() => setSev((x) => (x.includes(s) ? x.filter((y) => y !== s) : [...x, s]))} />
-                  {sevLabel[s]}
-                </label>
-              ))}
-            </div>
-            <select value={engine} onChange={(e) => setEngine(e.target.value)}>
-              <option value="">Tous les moteurs</option>
-              <option value="hayabusa">Hayabusa</option>
-              <option value="chainsaw">Chainsaw</option>
-              <option value="yara">YARA</option>
-              <option value="weblogs">Logs web (Sigma)</option>
-            </select>
-            <form
-              className="row grow"
-              onSubmit={(e) => {
-                e.preventDefault();
-                setQuery(q);
-              }}
-            >
-              <input className="grow" placeholder="Rechercher (règle, cible, contenu)" value={q} onChange={(e) => setQ(e.target.value)} />
-              <button>Rechercher</button>
-            </form>
-            {rule && (
-              <span className="badge">
-                Règle : {rule}
-                <button
-                  className="ghost small"
-                  style={{ padding: 0 }}
-                  onClick={() => {
-                    setRule("");
-                    params.delete("rule");
-                    setParams(params, { replace: true });
-                  }}
-                  aria-label="Retirer le filtre de règle"
-                >
-                  ×
-                </button>
-              </span>
-            )}
-          </>
-        )}
-      </div>
-
-      {mode === "rules" ? (
-        summary.data && summary.data.length === 0 ? (
-          <Empty title="Aucune détection">Les moteurs n'ont rien signalé sur cette collecte.</Empty>
-        ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Sévérité</th>
-                  <th>Règle</th>
-                  <th>Moteur</th>
-                  <th className="num">Occurrences</th>
-                  <th>Première</th>
-                  <th>Dernière</th>
-                </tr>
-              </thead>
-              <tbody>
-                {summary.data?.map((h, i) => (
-                  <tr key={i} className="clickable" onClick={() => showRule(h.rule)}>
-                    <td>
-                      <SevBadge s={h.severity} />
-                    </td>
-                    <td>{h.rule}</td>
-                    <td>{engineLabel[h.engine] ?? h.engine}</td>
-                    <td className="num">{h.count.toLocaleString("fr-FR")}</td>
-                    <td className="nowrap small">{fmtDate(h.first)}</td>
-                    <td className="nowrap small">{fmtDate(h.last)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )
-      ) : (
-        <>
-          <ErrorNote error={list.error} />
-          {list.data && list.data.items.length === 0 ? (
-            <Empty title="Aucune détection pour ces filtres" />
-          ) : (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Horodatage</th>
-                    <th>Sévérité</th>
-                    <th>Règle</th>
-                    <th>Cible</th>
-                    <th>Machine</th>
-                    <th>Moteur</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {list.data?.items.map((f) => (
-                    <tr key={f.id} className={`clickable${open?.id === f.id ? " selected" : ""}`} onClick={() => setOpen(f)}>
-                      <td className="nowrap small">{fmtDate(f.ts)}</td>
-                      <td>
-                        <SevBadge s={f.severity} />
-                      </td>
-                      <td>{f.rule_title}</td>
-                      <td className="mono small" style={{ maxWidth: 360, overflowWrap: "anywhere" }}>
-                        {f.target}
-                      </td>
-                      <td>{f.host}</td>
-                      <td>{engineLabel[f.engine] ?? f.engine}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-          {list.data && <Pager total={list.data.total} offset={offset} limit={limit} onChange={setOffset} />}
-        </>
-      )}
-      {open && (
-        <Drawer
-          title={
-            <div className="stack-s">
-              <SevBadge s={open.severity} />
-              <h2 style={{ overflowWrap: "anywhere" }}>{open.rule_title}</h2>
-            </div>
-          }
-          onClose={() => setOpen(null)}
-        >
-          <div className="stack">
-            <dl className="facts">
-              <dt>Moteur</dt>
-              <dd>{engineLabel[open.engine]}</dd>
-              <dt>Horodatage</dt>
-              <dd>{fmtDate(open.ts)}</dd>
-              <dt>Machine</dt>
-              <dd>{open.host || "—"}</dd>
-              <dt>Cible</dt>
-              <dd className="mono small">{open.target}</dd>
-              <dt>Identifiant</dt>
-              <dd className="mono small">{open.rule_id || "—"}</dd>
-            </dl>
-            <JsonView value={open.data} />
-          </div>
-        </Drawer>
-      )}
-    </section>
   );
 }
 
@@ -670,7 +473,7 @@ export default function CollectionDetail() {
           Résumé
         </button>
         <button className={tab === "findings" ? "on" : ""} onClick={() => setTab("findings")}>
-          Détections ({total.toLocaleString("fr-FR")})
+          Détections ouvertes ({total.toLocaleString("fr-FR")})
         </button>
         <button className={tab === "timeline" ? "on" : ""} onClick={() => setTab("timeline")}>
           Timeline ({c.events.toLocaleString("fr-FR")})
@@ -680,7 +483,7 @@ export default function CollectionDetail() {
         </button>
       </div>
       {tab === "summary" && <Summary c={c} reload={reload} />}
-      {tab === "findings" && <Findings c={c} />}
+      {tab === "findings" && <FindingsPanel scope={{ collectionId: c.id, caseId: c.case_id }} />}
       {tab === "timeline" && <Timeline c={c} />}
       {tab === "files" && <Files c={c} />}
     </div>
