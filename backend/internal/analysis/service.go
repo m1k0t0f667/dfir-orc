@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -495,12 +496,17 @@ func (w *findingWriter) flush() error {
 	return w.err
 }
 
+// clip returns valid UTF-8 of at most n bytes, never cutting a character
+// in half (PostgreSQL rejects truncated multi-byte sequences).
 func clip(s string, n int) string {
 	s = strings.ToValidUTF8(s, "?")
-	if len(s) > n {
-		return s[:n]
+	if len(s) <= n {
+		return s
 	}
-	return s
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 // sanitizeJSON makes sure the payload is valid JSON PostgreSQL accepts

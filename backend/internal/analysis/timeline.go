@@ -140,7 +140,7 @@ func summarize(row map[string]any, skip string) string {
 			continue
 		}
 		if len(s) > 160 {
-			s = s[:160] + "…"
+			s = clip(s, 160) + "…"
 		}
 		if b.Len() > 0 {
 			b.WriteString(" | ")

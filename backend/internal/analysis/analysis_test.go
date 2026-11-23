@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestPickTimestamp(t *testing.T) {
@@ -65,6 +66,24 @@ func TestParseYaraLine(t *testing.T) {
 	rule, _, file, ok = parseYaraLine("Simple /tmp/x")
 	if !ok || rule != "Simple" || file != "/tmp/x" {
 		t.Fatal("simple line")
+	}
+}
+
+func TestClipKeepsValidUTF8(t *testing.T) {
+	// "→" is 3 bytes (e2 86 92): cutting inside it produced the
+	// "invalid byte sequence 0xe2 0x86" PostgreSQL error.
+	s := strings.Repeat("a", 9) + "→ 200"
+	for n := 0; n <= len(s); n++ {
+		got := clip(s, n)
+		if !utf8.ValidString(got) || len(got) > n {
+			t.Fatalf("clip(%d) = %q", n, got)
+		}
+	}
+	if clip(s, 10) != strings.Repeat("a", 9) {
+		t.Fatalf("must drop the partial rune: %q", clip(s, 10))
+	}
+	if got := summarize(map[string]any{"Name": strings.Repeat("é", 200)}, ""); !utf8.ValidString(got) {
+		t.Fatal("summary not valid UTF-8")
 	}
 }
 
