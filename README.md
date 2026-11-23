@@ -27,6 +27,15 @@ make push IMAGE=registry.example.com/dfirlab TAG=1.0   # linux/amd64 + linux/arm
 
 `GITHUB_TOKEN` (optionnel) est passé comme secret de build pour éviter les limites de l'API GitHub.
 
+### Intégration continue
+
+Le workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) lance `go vet`, les tests Go (dont les tests d'intégration sur un PostgreSQL 18 jetable), la compilation du serveur MCP pour toutes les plateformes, et le build du frontend. Il construit ensuite l'image pour linux/amd64 et linux/arm64 :
+
+- sur une pull request, l'image est construite sans *seed* et n'est pas publiée ;
+- sur `main`, un tag `v*` ou un lancement manuel, l'image complète est publiée sur `ghcr.io/m1k0t0f667/dfir-orc` (tags `latest`, `main`, `sha-…`, et `1.2.3` / `1.2` pour un tag `v1.2.3`).
+
+Pour déployer l'image publiée : `docker login ghcr.io`, puis `DFIRLAB_IMAGE=ghcr.io/m1k0t0f667/dfir-orc:latest docker compose up -d --no-build`.
+
 ## Fonctionnalités
 
 ### Collecteurs
