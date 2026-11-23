@@ -2,9 +2,12 @@ package api
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/hbriffaux/dfir-orc/backend/internal/auth"
 	"github.com/hbriffaux/dfir-orc/backend/internal/httpx"
@@ -289,6 +292,17 @@ func (s *Server) CustomArtifacts(ctx context.Context) ([]velo.CustomArtifact, er
 		var a velo.CustomArtifact
 		if err := rows.Scan(&a.Name, &a.Definition); err != nil {
 			return nil, err
+		}
+		// Defence in depth: never load a row that could shadow a built-in or
+		// server artifact, even if it predates the validation rules.
+		var head struct {
+			Name string `yaml:"name"`
+			Type string `yaml:"type"`
+		}
+		if yaml.Unmarshal([]byte(a.Definition), &head) != nil || head.Name != a.Name ||
+			velo.AllowedCustomArtifact(head.Name, head.Type) != nil {
+			slog.Warn("custom artifact ignored", "name", a.Name)
+			continue
 		}
 		out = append(out, a)
 	}

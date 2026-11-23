@@ -616,12 +616,13 @@ func moveFile(src, dst string) error {
 func (s *Service) VerifyArtifact(ctx context.Context, definition string) (string, error) {
 	var head struct {
 		Name string `yaml:"name"`
+		Type string `yaml:"type"`
 	}
 	if err := yaml.Unmarshal([]byte(definition), &head); err != nil {
 		return "", fmt.Errorf("YAML invalide : %w", err)
 	}
-	if head.Name == "" {
-		return "", fmt.Errorf("le champ name est obligatoire")
+	if err := AllowedCustomArtifact(head.Name, head.Type); err != nil {
+		return "", err
 	}
 	bin, err := s.reg.Primary(ctx, sources.RoleVelociraptorBin)
 	if err != nil {
@@ -702,4 +703,19 @@ func CheckArtifactTools(ctx context.Context, definition string) (bool, error) {
 func isCGNAT(ip net.IP) bool {
 	v4 := ip.To4()
 	return v4 != nil && v4[0] == 100 && v4[1]&0xC0 == 64
+}
+
+// AllowedCustomArtifact restricts platform-managed artifacts to client
+// artifacts in the Custom. namespace. Server artifacts run inside the
+// platform when collectors are built, and a custom definition must never
+// shadow a built-in one (e.g. Server.Utils.CreateCollector).
+func AllowedCustomArtifact(name, typ string) error {
+	if !strings.HasPrefix(name, "Custom.") || len(name) <= len("Custom.") {
+		return fmt.Errorf("le nom de l'artefact doit commencer par « Custom. » (reçu : %q)", name)
+	}
+	switch strings.ToUpper(strings.TrimSpace(typ)) {
+	case "", "CLIENT":
+		return nil
+	}
+	return fmt.Errorf("seuls les artefacts de type CLIENT sont autorisés (reçu : %s)", typ)
 }

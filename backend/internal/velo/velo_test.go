@@ -55,3 +55,25 @@ func TestCheckArtifactTools(t *testing.T) {
 		t.Fatalf("no tools: %v %v", has, err)
 	}
 }
+
+func TestAllowedCustomArtifact(t *testing.T) {
+	ok := [][2]string{{"Custom.APHP.Linux.Memory.AVML", "CLIENT"}, {"Custom.X", ""}, {"Custom.Y", "client"}}
+	bad := [][2]string{
+		{"Server.Utils.CreateCollector", "SERVER"},
+		{"Server.Utils.CreateCollector", "CLIENT"},
+		{"Generic.Utils.FetchBinary", "CLIENT"},
+		{"Custom.Z", "SERVER"},
+		{"Custom.Z", "SERVER_EVENT"},
+		{"Custom.", "CLIENT"},
+	}
+	for _, c := range ok {
+		if err := AllowedCustomArtifact(c[0], c[1]); err != nil {
+			t.Errorf("%v rejected: %v", c, err)
+		}
+	}
+	for _, c := range bad {
+		if AllowedCustomArtifact(c[0], c[1]) == nil {
+			t.Errorf("%v accepted", c)
+		}
+	}
+}
