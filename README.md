@@ -98,6 +98,36 @@ Données persistantes : volume `/data` (sources installées, collecteurs, collec
 | `SECURE_COOKIES` | `false` | à activer derrière un proxy TLS |
 | `MAX_UPLOAD_GB` | `50` | taille maximale d'une collecte |
 
+## Serveur MCP (agents IA)
+
+`dfirlab-mcp` expose la plateforme aux agents IA (Claude Code, Claude Desktop, tout client MCP) via stdio. Il utilise l'API REST avec un compte DFIR Lab : un compte **analyste** suffit et c'est recommandé.
+
+```sh
+make mcp            # binaires dans dist/mcp/ (macOS, Linux, Windows ; amd64 et arm64)
+```
+
+| Variable | Rôle |
+|---|---|
+| `DFIRLAB_URL` | adresse de la plateforme, par ex. `http://hadriens-macbook-pro-1:8080` |
+| `DFIRLAB_USERNAME`, `DFIRLAB_PASSWORD` | compte DFIR Lab |
+| `DFIRLAB_MCP_DOWNLOAD_DIR` | seul dossier où sont écrits les fichiers téléchargés (défaut `~/Downloads/dfirlab`) |
+
+Claude Code :
+```sh
+claude mcp add dfirlab -e DFIRLAB_URL=http://hadriens-macbook-pro-1:8080 \
+  -e DFIRLAB_USERNAME=analyste -e DFIRLAB_PASSWORD=... -- /chemin/dfirlab-mcp-darwin-arm64
+```
+
+Claude Desktop (`claude_desktop_config.json`, Windows) :
+```json
+{ "mcpServers": { "dfirlab": {
+    "command": "C:\\outils\\dfirlab-mcp-windows-amd64.exe",
+    "env": { "DFIRLAB_URL": "http://hadriens-macbook-pro-1:8080",
+             "DFIRLAB_USERNAME": "analyste", "DFIRLAB_PASSWORD": "..." } } } }
+```
+
+Outils : `dashboard`, `list_cases`, `create_case`, `list_collections`, `get_collection`, `upload_collection` (fichier local), `update_collection`, `analyze_collection`, `wait_for_collection`, `findings_summary`, `list_findings`, `list_artifacts`, `search_timeline`, `list_files`, `download_file`, `list_profiles`, `list_collectors`, `build_collector`, `download_collector`, `list_sources`. Aucun outil de suppression n'est exposé ; les résultats sont paginés et les détails bruts (`include_data`) ne sont renvoyés qu'à la demande.
+
 ## Développement
 
 ```sh
