@@ -338,15 +338,21 @@ func runWebLogs(ctx context.Context, reg *sources.Registry, dir, host string, ev
 	}, "", nil
 }
 
-// routineAccess reports successful read-only requests, which are not
-// copied to the timeline unless a rule matched them.
+// routineAccess reports read-only requests that need not be copied to the
+// timeline unless a rule matched them: successful GET/HEAD, and GET/HEAD
+// without a status code (mod_ssl ssl_request_log, which repeats the requests
+// of ssl_access_log without the HTTP status).
 func routineAccess(ev weblogs.Event) bool {
 	switch strings.ToUpper(ev.Fields["cs-method"]) {
 	case "GET", "HEAD":
 	default:
 		return false
 	}
-	st, err := strconv.Atoi(ev.Fields["sc-status"])
+	status := ev.Fields["sc-status"]
+	if status == "" {
+		return true
+	}
+	st, err := strconv.Atoi(status)
 	return err == nil && st < 400
 }
 

@@ -99,6 +99,28 @@ func TestWebLogsPHP2Shell(t *testing.T) {
 	}
 }
 
+func TestRoutineAccess(t *testing.T) {
+	cases := map[string]bool{
+		`10.0.0.1 - - [14/Nov/2026:10:00:00 +0100] "GET / HTTP/1.1" 200 10`:    true,
+		`10.0.0.1 - - [14/Nov/2026:10:00:00 +0100] "HEAD / HTTP/1.1" 304 -`:    true,
+		`10.0.0.1 - - [14/Nov/2026:10:00:00 +0100] "GET /x HTTP/1.1" 404 10`:   false,
+		`10.0.0.1 - - [14/Nov/2026:10:00:00 +0100] "POST / HTTP/1.1" 200 10`:   false,
+		`10.0.0.1 - - [14/Nov/2026:10:00:00 +0100] "OPTIONS * HTTP/1.1" 200 -`: false,
+		// ssl_request_log: no HTTP status.
+		`[14/Nov/2026:10:00:00 +0100] 10.0.0.9 TLSv1.2 ECDHE-RSA-AES256-GCM-SHA384 "GET /index.php HTTP/1.1" 5120`: true,
+		`[14/Nov/2026:10:00:00 +0100] 10.0.0.9 TLSv1.2 ECDHE-RSA-AES256-GCM-SHA384 "POST /index.php HTTP/1.1" 251`: false,
+	}
+	for line, want := range cases {
+		ev := weblogs.ParseAccess(line)
+		if ev == nil {
+			t.Fatalf("unparsed: %s", line)
+		}
+		if got := routineAccess(*ev); got != want {
+			t.Errorf("%s: routine=%v, want %v", line, got, want)
+		}
+	}
+}
+
 func TestWebLogsSkipWithoutLogs(t *testing.T) {
 	root := t.TempDir()
 	writeLog(t, root, "results/Linux.Sys.Users.json", "{}\n")
