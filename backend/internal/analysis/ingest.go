@@ -26,11 +26,13 @@ const (
 )
 
 var reORCArchive = regexp.MustCompile(`(?i)^ORC_([^_]+)_(.+)_([A-Za-z0-9]+)\.7z$`)
+var reORCCapsule = regexp.MustCompile(`(?i)^Capsule#([^#]+)#([^#]+)#.*\.txt$`)
 
 // extractStats accumulates what extraction had to work around.
 type extractStats struct {
 	SkippedDirLinks []string
 	Renamed         []string
+	Protected       []string
 }
 
 // record stores the workarounds in the collection metadata (shown in the UI).
@@ -45,6 +47,9 @@ func (st *extractStats) record(meta map[string]any) {
 	}
 	if len(st.Renamed) > 0 {
 		meta["renamed_conflicts"] = st.Renamed
+	}
+	if len(st.Protected) > 0 {
+		meta["protected_archives"] = st.Protected
 	}
 }
 
@@ -84,6 +89,20 @@ func extract(ctx context.Context, archivePath, dest, password string, st *extrac
 		return err
 	}
 	return sanitizeTree(dest)
+}
+
+// protectedORCArchive reports whether a nested ORC archive is intentionally
+// password-protected and 7-Zip rejected the supplied password. GetThis uses
+// this container for sensitive artefacts; it must not make the rest of an ORC
+// collection unusable when its separate password was not supplied.
+func protectedORCArchive(name string, err error) bool {
+	if !strings.EqualFold(name, "GetThis_Protected.7z") || err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "wrong password") ||
+		strings.Contains(msg, "password is incorrect") ||
+		strings.Contains(msg, "can not open encrypted archive")
 }
 
 // sanitizeTree removes symlinks and anything else that is not a regular
@@ -172,11 +191,18 @@ func unpack(ctx context.Context, upload, dir, password string, keys []sealing.Ke
 	// DFIR-ORC: outer archives ORC_<SystemType>_<Computer>_<Keyword>.7z, each
 	// containing nested .7z archives. Unpack them recursively in place.
 	det := &detected{Format: FormatGeneric, Meta: map[string]any{}}
+	if systemType, hostname, ok := detectORCCapsule(dir); ok {
+		det.Format = FormatORC
+		det.OS = "windows"
+		det.Hostname = hostname
+		det.Meta["system_type"] = systemType
+	}
 	var orcArchives []string
+	protected := map[string]bool{}
 	for depth := 0; depth < 4; depth++ {
 		var nested []string
 		_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-			if err == nil && d.Type().IsRegular() && strings.EqualFold(filepath.Ext(p), ".7z") {
+			if err == nil && d.Type().IsRegular() && strings.EqualFold(filepath.Ext(p), ".7z") && !protected[p] {
 				nested = append(nested, p)
 			}
 			return nil
@@ -195,12 +221,18 @@ func unpack(ctx context.Context, upload, dir, password string, keys []sealing.Ke
 			}
 			target := strings.TrimSuffix(n, filepath.Ext(n))
 			if err := extract(ctx, n, target, password, st); err != nil {
+				if protectedORCArchive(base, err) {
+					protected[n] = true
+					st.Protected = append(st.Protected, base)
+					_ = os.RemoveAll(target) // discard any partial output from 7-Zip
+					continue
+				}
 				return nil, fmt.Errorf("extraction de %s : %w", base, err)
 			}
 			_ = os.Remove(n)
 		}
 	}
-	if det.Format == FormatORC {
+	if det.Format == FormatORC && len(orcArchives) > 0 {
 		det.Meta["orc_archives"] = orcArchives
 	}
 	st.record(det.Meta)
@@ -208,6 +240,21 @@ func unpack(ctx context.Context, upload, dir, password string, keys []sealing.Ke
 		det.OS = "windows"
 	}
 	return det, nil
+}
+
+func detectORCCapsule(dir string) (systemType, hostname string, ok bool) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", "", false
+	}
+	for _, entry := range entries {
+		if entry.Type().IsRegular() {
+			if m := reORCCapsule.FindStringSubmatch(entry.Name()); m != nil {
+				return m[1], m[2], true
+			}
+		}
+	}
+	return "", "", false
 }
 
 func isVelociraptor(dir string) bool {
@@ -265,21 +312,6 @@ func firstString(m map[string]any, keys ...string) string {
 		}
 	}
 	return ""
-}
-
-func hasEVTX(dir string) bool {
-	found := false
-	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if found || err != nil {
-			return fs.SkipAll
-		}
-		if d.Type().IsRegular() && strings.EqualFold(filepath.Ext(p), ".evtx") {
-			found = true
-			return fs.SkipAll
-		}
-		return nil
-	})
-	return found
 }
 
 func fileExists(p string) bool {

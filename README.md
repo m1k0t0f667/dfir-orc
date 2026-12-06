@@ -64,6 +64,12 @@ Import d'une collecte (ZIP Velociraptor, chiffré ou non ; archives `ORC_*.7z` ;
 
 Le moteur « Logs web » évalue les règles Sigma lui-même (sélections, modificateurs `contains`/`startswith`/`endswith`/`all`/`re`/`cidr`/`exists`, mots-clés, conditions complètes, corrélations `temporal`, `temporal_ordered` et `event_count`). Les journaux d'erreurs Apache 2.4 et nginx n'ayant pas de fuseau horaire, leur heure est recalée sur le décalage observé dans les journaux d'accès de la même machine (indiqué dans chaque événement). Les règles propres à la plateforme sont dans `backend/internal/weblogs/rules/`.
 
+Les journaux GetThis nommés `*.evtx_{GUID}.data` sont présentés aux moteurs
+dans une vue temporaire en liens physiques, sans modifier l'arbre de preuves.
+Une archive ORC `GetThis_Protected.7z` reste conservée et signalée dans les
+métadonnées si son mot de passe séparé n'est pas fourni ; le reste de la
+collecte demeure analysable.
+
 Chaque analyse enregistre la version exacte des moteurs et règles utilisés. Quand une source plus récente est installée, l'analyse est marquée « règles plus récentes » et peut être relancée ; l'option *relance automatique* le fait pour toutes les collectes.
 
 ### Enquête à l'échelle du dossier
@@ -83,7 +89,7 @@ Les choix d'architecture sont consignés dans [`docs/adr/`](docs/adr/README.md).
 
 Page **Sources et mises à jour** :
 
-- sources intégrées : Velociraptor, Artifact Exchange, DFIR-ORC, dfir-orc-config, Sysinternals, PersistenceSniper, Hayabusa, hayabusa-rules, Chainsaw, règles Chainsaw, SigmaHQ, signature-base ;
+- sources intégrées : Velociraptor, Artifact Exchange, DFIR-ORC, dfir-orc-config, Sysinternals, PersistenceSniper, Hayabusa, hayabusa-rules, Chainsaw, règles Chainsaw, SigmaHQ, règles Sigma Joe Security, LOLDrivers (Sigma + YARA), signature-base ;
 - types : release GitHub (binaire adapté à l'architecture du conteneur), dépôt GitHub (suit une branche), URL HTTP (suivie via ETag/Last-Modified) ;
 - vérification et installation planifiées (intervalle réglable), mise à jour manuelle, épinglage, retour à l'une des 3 versions conservées ;
 - ajout de vos propres sources pour n'importe quel rôle (dépôt de règles YARA interne, fork Sigma, artefacts Velociraptor maison…).
