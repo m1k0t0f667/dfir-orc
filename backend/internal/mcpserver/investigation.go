@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -41,6 +42,16 @@ type caseTimelineInput struct {
 	Limit         int      `json:"limit,omitempty" jsonschema:"nombre d'événements (défaut 100, maximum 1000)"`
 	Offset        int      `json:"offset,omitempty" jsonschema:"pagination (offset + limit ≤ 10000 : resserrer la période au-delà)"`
 	IncludeData   bool     `json:"include_data,omitempty" jsonschema:"inclure les champs complets de chaque événement (volumineux)"`
+}
+
+type stackInput struct {
+	CaseID   int64  `json:"case_id" jsonschema:"identifiant du dossier"`
+	Artifact string `json:"artifact,omitempty" jsonschema:"artefact à empiler (vide : liste des artefacts du dossier)"`
+	Field    string `json:"field,omitempty" jsonschema:"champ (nom tel que listé, a.b pour un champ imbriqué ; vide : champ suggéré)"`
+	MaxHosts int    `json:"max_hosts,omitempty" jsonschema:"valeurs présentes sur au plus N machines (défaut 1)"`
+	Exact    bool   `json:"exact,omitempty" jsonschema:"ne pas normaliser (profils utilisateur, GUID, identifiants hexadécimaux)"`
+	Query    string `json:"query,omitempty" jsonschema:"filtrer les valeurs contenant ce texte"`
+	Limit    int    `json:"limit,omitempty" jsonschema:"nombre de valeurs (défaut 100, maximum 1000)"`
 }
 
 type pivotInput struct {
@@ -156,6 +167,51 @@ func (t *tools) registerInvestigation(s *mcp.Server) {
 				}
 			}
 			return map[string]any{"total": out.Total, "total_is_lower_bound": out.TotalCapped, "offset": in.Offset, "events": out.Items}, nil
+		})
+
+	add(s, "stack_values", "Valeurs rares d'un champ d'artefact entre les machines d'un dossier (stacking) : par exemple les services, tâches planifiées ou exécutables présents sur une seule machine. Sans artefact, liste les artefacts du dossier ; sans champ, utilise le champ suggéré.",
+		ro("Valeurs rares entre machines"), func(ctx context.Context, in stackInput) (any, error) {
+			base := fmt.Sprintf("/cases/%d", in.CaseID)
+			if in.Artifact == "" {
+				var arts []map[string]any
+				if err := t.c.JSON(ctx, "GET", base+"/artifacts", nil, nil, &arts); err != nil {
+					return nil, err
+				}
+				return map[string]any{"artifacts": arts, "hint": "rappeler stack_values avec un artefact"}, nil
+			}
+			var fl struct {
+				Fields []struct {
+					Field string   `json:"field"`
+					Path  []string `json:"path"`
+				} `json:"fields"`
+			}
+			if err := t.c.JSON(ctx, "GET", base+"/stack/fields", url.Values{"artifact": {in.Artifact}}, nil, &fl); err != nil {
+				return nil, err
+			}
+			var path []string
+			var names []string
+			for i, f := range fl.Fields {
+				names = append(names, f.Field)
+				if (in.Field == "" && i == 0) || f.Field == in.Field {
+					path = f.Path
+				}
+			}
+			if path == nil {
+				return nil, fmt.Errorf("champ %q absent de %s ; champs disponibles : %s", in.Field, in.Artifact, strings.Join(names, ", "))
+			}
+			q := url.Values{"artifact": {in.Artifact}, "field": path}
+			q.Set("max_hosts", strconv.Itoa(max(in.MaxHosts, 1)))
+			q.Set("limit", strconv.Itoa(clamp(in.Limit, 100, 1000)))
+			if !in.Exact {
+				q.Set("normalize", "1")
+			}
+			set(q, "q", in.Query)
+			var out map[string]any
+			if err := t.c.JSON(ctx, "GET", base+"/stack", q, nil, &out); err != nil {
+				return nil, err
+			}
+			out["available_fields"] = names
+			return out, nil
 		})
 
 	add(s, "pivot", "Pour un indicateur (IP, domaine, hash, compte...), indique sur chaque machine du dossier le nombre d'événements et de détections qui le contiennent, avec la première et la dernière apparition. Les types ip/domain/hash/user respectent les frontières (10.1.2.3 ne trouve pas 10.1.2.30).",

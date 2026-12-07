@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -305,6 +306,72 @@ func TestIntegrationCaseInvestigation(t *testing.T) {
 	}
 	if code := call("POST", up, pw, nil); code != 409 {
 		t.Fatalf("second unlock while extracting: %d", code)
+	}
+
+	// Stacking (ADR 0015): rare values of a field across the machines.
+	svcRows := map[int][]string{
+		0: {`C:\Windows\system32\svchost.exe -k netsvcs`, `C:\Users\alice\AppData\upd.exe`},
+		1: {`C:\Windows\system32\svchost.exe -k netsvcs`, `C:\Users\bob\AppData\upd.exe`, `C:\ProgramData\x\evil.exe`, `C:\ProgramData\x\evil.exe`},
+	}
+	for i, paths := range svcRows {
+		sr := exec(`INSERT INTO analysis_runs (collection_id, engine, status) VALUES ($1,'timeline','done') RETURNING id`, colls[i])
+		for _, pth := range paths {
+			d, _ := json.Marshal(map[string]any{"Name": "svc", "PathName": pth, "Created": "2026-11-13T14:00:00Z"})
+			exec(`INSERT INTO events (collection_id, run_id, ts, artifact, message, data) VALUES ($1,$2,$3,'Windows.System.Services','svc',$4) RETURNING id`, colls[i], sr, base, d)
+		}
+		d, _ := json.Marshal(map[string]any{"fields": map[string]any{"cmdline": fmt.Sprintf("curl http://203.0.113.%d/x", i)}})
+		exec(`INSERT INTO events (collection_id, run_id, ts, artifact, message, data) VALUES ($1,$2,$3,'LinuxLogs.Audit','x',$4) RETURNING id`, colls[i], sr, base, d)
+	}
+	var sf struct {
+		Fields []struct {
+			Field     string   `json:"field"`
+			Path      []string `json:"path"`
+			Suggested bool     `json:"suggested"`
+		} `json:"fields"`
+	}
+	if code := call("GET", cp+"/stack/fields?artifact=Windows.System.Services", nil, &sf); code != 200 || len(sf.Fields) == 0 ||
+		sf.Fields[0].Field != "PathName" || !sf.Fields[0].Suggested {
+		t.Fatalf("stack fields: %d %+v", code, sf)
+	}
+	call("GET", cp+"/stack/fields?artifact=LinuxLogs.Audit", nil, &sf)
+	if len(sf.Fields) != 1 || sf.Fields[0].Field != "fields.cmdline" || len(sf.Fields[0].Path) != 2 {
+		t.Fatalf("nested stack fields: %+v", sf)
+	}
+	type stackOut struct {
+		Machines   int   `json:"machines"`
+		RareValues int64 `json:"rare_values"`
+		Items      []struct {
+			Value    string   `json:"value"`
+			Example  string   `json:"example"`
+			Count    int64    `json:"count"`
+			Machines []string `json:"machines"`
+		} `json:"items"`
+	}
+	var so stackOut
+	if code := call("GET", cp+"/stack?artifact=Windows.System.Services&field=PathName", nil, &so); code != 200 || so.Machines != 2 ||
+		so.RareValues != 3 || len(so.Items) != 3 || so.Items[0].Count != 1 {
+		t.Fatalf("stack: %d %+v", code, so)
+	}
+	if last := so.Items[2]; !strings.Contains(last.Example, "evil.exe") || last.Count != 2 || len(last.Machines) != 1 || last.Machines[0] != "s75" {
+		t.Fatalf("stack order (rarest, then fewest rows): %+v", so.Items)
+	}
+	so = stackOut{}
+	call("GET", cp+"/stack?artifact=Windows.System.Services&field=PathName&normalize=1", nil, &so)
+	if len(so.Items) != 1 || !strings.Contains(so.Items[0].Value, "evil.exe") {
+		t.Fatalf("normalized stack (profile dirs collapsed): %+v", so.Items)
+	}
+	so = stackOut{}
+	call("GET", cp+"/stack?artifact=Windows.System.Services&field=PathName&max_hosts=2&q=svchost", nil, &so)
+	if len(so.Items) != 1 || len(so.Items[0].Machines) != 2 || so.Items[0].Count != 2 {
+		t.Fatalf("stack max_hosts/q: %+v", so.Items)
+	}
+	so = stackOut{}
+	call("GET", cp+"/stack?artifact=LinuxLogs.Audit&field=fields&field=cmdline", nil, &so)
+	if len(so.Items) != 2 {
+		t.Fatalf("nested stack: %+v", so.Items)
+	}
+	if code := call("GET", cp+"/stack?artifact=x", nil, nil); code != 400 {
+		t.Fatalf("stack without field: %d", code)
 	}
 }
 
