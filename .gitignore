@@ -3,3 +3,6 @@ node_modules/
 frontend/dist/
 /data/
 /dist/
+
+# Rapports d'incident (données sensibles, hors dépôt)
+/investigations/

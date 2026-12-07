@@ -203,10 +203,31 @@ func Builtins() []Source {
 				Subpaths: []string{"rules", "rules-emerging-threats"}},
 		},
 		{
+			ID: "joe-security-sigma", Name: "Joe Security Sigma rules",
+			Description: "Règles Sigma communautaires Joe Security pour le threat hunting sandbox et endpoint.",
+			Category:    CategoryDetection, Role: RoleSigmaRules,
+			Spec: Spec{Type: TypeGitHubRepo, Repo: "joesecurity/sigma-rules", Ref: "master",
+				Subpaths: []string{"rules"}},
+		},
+		{
+			ID: "loldrivers-sigma", Name: "LOLDrivers Sigma rules",
+			Description: "Détection du chargement de pilotes vulnérables ou malveillants connus par LOLDrivers.",
+			Category:    CategoryDetection, Role: RoleSigmaRules,
+			Spec: Spec{Type: TypeGitHubRepo, Repo: "magicsword-io/LOLDrivers", Ref: "main",
+				Subpaths: []string{"detections/sigma"}},
+		},
+		{
 			ID: "signature-base", Name: "signature-base (YARA)",
 			Description: "Règles YARA de Florian Roth / Nextron (signature-base).",
 			Category:    CategoryDetection, Role: RoleYaraRules,
 			Spec: Spec{Type: TypeGitHubRepo, Repo: "Neo23x0/signature-base", Ref: "master", Subpaths: []string{"yara"}},
+		},
+		{
+			ID: "loldrivers-yara", Name: "LOLDrivers YARA rules",
+			Description: "Signatures YARA de pilotes vulnérables ou malveillants connus par LOLDrivers.",
+			Category:    CategoryDetection, Role: RoleYaraRules,
+			Spec: Spec{Type: TypeGitHubRepo, Repo: "magicsword-io/LOLDrivers", Ref: "main",
+				Subpaths: []string{"detections/yara"}},
 		},
 	}
 }

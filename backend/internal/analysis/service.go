@@ -231,12 +231,21 @@ func (s *Service) Run(ctx context.Context, raw json.RawMessage) error {
 		if !hasEVTX(dir) {
 			return s.finishSkipped(ctx, p.RunID, versions, "aucun journal EVTX dans la collecte")
 		}
+		evtxDir := filepath.Join(work, "evtx")
+		evtxFiles, prepErr := prepareEVTXView(dir, evtxDir)
+		if prepErr != nil {
+			return s.finish(ctx, p.RunID, collID, engine, versions, nil, log.String(), prepErr)
+		}
 		sink := newFindingWriter(ctx, s.DB, collID, p.RunID, engine)
 		if engine == EngineHayabusa {
-			stats, err = runHayabusa(ctx, s.Reg, dir, work, sink, &log)
+			stats, err = runHayabusa(ctx, s.Reg, evtxDir, work, sink, &log)
 		} else {
-			stats, err = runChainsaw(ctx, s.Reg, dir, work, sink, &log)
+			stats, err = runChainsaw(ctx, s.Reg, evtxDir, work, sink, &log)
 		}
+		if stats == nil {
+			stats = map[string]any{}
+		}
+		stats["evtx_files"] = evtxFiles
 		if ferr := sink.flush(); err == nil {
 			err = ferr
 		}
