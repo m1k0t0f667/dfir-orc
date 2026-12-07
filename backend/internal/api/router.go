@@ -87,6 +87,7 @@ func (s *Server) Handler() http.Handler {
 	h("GET /api/collectors/{id}", V, s.getCollector)
 	h("GET /api/collectors/{id}/download", R, s.downloadCollector)
 	h("POST /api/collectors/{id}/rebuild", R, s.rebuildCollector)
+	h("GET /api/collectors/{id}/velociraptor-export", R, s.exportCollectorVelociraptor)
 	h("DELETE /api/collectors/{id}", R, s.deleteCollector)
 
 	h("GET /api/collections", V, s.listCollections)
@@ -106,6 +107,9 @@ func (s *Server) Handler() http.Handler {
 
 	h("GET /api/collector-profiles", V, s.listProfiles)
 	h("POST /api/collector-profiles", R, s.createProfile)
+	h("GET /api/collector-profiles/export", R, s.exportProfiles)
+	h("POST /api/collector-profiles/import", R, s.importProfiles)
+	h("GET /api/collector-profiles/{id}/velociraptor-export", R, s.exportProfileVelociraptor)
 	h("PUT /api/collector-profiles/{id}", R, s.updateProfile)
 	h("DELETE /api/collector-profiles/{id}", R, s.deleteProfile)
 

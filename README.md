@@ -48,6 +48,8 @@ Pour déployer l'image publiée : `docker login ghcr.io`, puis `DFIRLAB_IMAGE=gh
 - Catalogue Velociraptor = artefacts intégrés au binaire **+** artefacts des sources activées (Artifact Exchange par défaut, vos dépôts en plus). Paramètres éditables, chiffrement par mot de passe de l'archive.
 - Profil ORC lu depuis la source de configuration active (`DFIR-ORC/dfir-orc-config`) : archives et commandes sélectionnables ; les commandes dont l'outil manque sont retirées automatiquement.
 - Chaque collecteur enregistre les versions embarquées ; il est signalé « outils mis à jour depuis » quand une source évolue, et se regénère en un clic.
+- **Export des profils** : en JSON, pour une autre instance DFIR Lab (Bibliothèque > Profils > Importer). Le fichier transporte les certificats publics, les artefacts maison et les règles YARA utilisés, mais jamais de clé privée. Un certificat déjà présent est réutilisé (même empreinte), et un profil dont le nom est pris est renommé.
+- **Export pour un serveur Velociraptor** (profil ou collecteur Velociraptor) : un ZIP qui contient `spec.yaml` (CLI `velociraptor collector`), `server.vql` (notebook : même collecteur via `Server.Utils.CreateCollector`, ou hunt équivalente), les artefacts non intégrés (`artifacts/`, `artifact-pack.zip`), le certificat public et un README.
 
 ### Analyse
 

@@ -7,10 +7,29 @@ import { CollectorProfile, CustomArtifact, SealingKey } from "../types";
 
 type Tab = "profiles" | "keys" | "artifacts";
 
+type ImportReport = {
+  profiles: string[];
+  certificates: string[];
+  custom_artifacts: string[];
+  yara_rules: string[];
+  warnings: string[];
+};
+
 function Profiles() {
   const { can } = useAuth();
   const { data, error, reload } = useLoad(() => api.get<CollectorProfile[]>("/collector-profiles"), []);
   const act = useAction();
+  const [report, setReport] = useState<ImportReport | null>(null);
+  const importFile = async (file: File) => {
+    let bundle: unknown;
+    try {
+      bundle = JSON.parse(await file.text());
+    } catch {
+      throw new Error("Fichier JSON illisible");
+    }
+    setReport(await api.post<ImportReport>("/collector-profiles/import", bundle));
+    reload();
+  };
   return (
     <section className="panel">
       <div className="panel-head">
@@ -18,10 +37,52 @@ function Profiles() {
           <h2>Profils de collecte</h2>
           <div className="muted small">
             Une configuration enregistrée (artefacts, paramètres, chiffrement) qu'on décline pour chaque cible depuis le constructeur.
+            L'export JSON se réimporte dans une autre instance DFIR Lab (certificats publics, artefacts maison et règles YARA inclus, jamais
+            de clé privée) ; l'export Velociraptor rejoue le profil sur un serveur Velociraptor.
           </div>
         </div>
+        {can("analyst") && (
+          <div className="spacer row">
+            {!!data?.length && (
+              <a className="btn small" href="/api/collector-profiles/export" download>
+                Exporter tous les profils
+              </a>
+            )}
+            <label className="btn small">
+              Importer…
+              <input
+                type="file"
+                accept=".json,application/json"
+                hidden
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = "";
+                  if (f) act.run(() => importFile(f));
+                }}
+              />
+            </label>
+          </div>
+        )}
       </div>
       <ErrorNote error={error || act.error} />
+      {report && (
+        <div className={report.warnings.length ? "notice warn" : "notice ok"}>
+          <b>Import terminé :</b> {report.profiles.length} profil(s) ({report.profiles.join(", ")})
+          {report.certificates.length > 0 && `, ${report.certificates.length} certificat(s)`}
+          {report.custom_artifacts.length > 0 && `, ${report.custom_artifacts.length} artefact(s) maison`}
+          {report.yara_rules.length > 0 && `, ${report.yara_rules.length} règle(s) YARA`}.
+          {report.warnings.length > 0 && (
+            <ul className="small">
+              {report.warnings.map((w) => (
+                <li key={w}>{w}</li>
+              ))}
+            </ul>
+          )}{" "}
+          <button className="small ghost" onClick={() => setReport(null)}>
+            Fermer
+          </button>
+        </div>
+      )}
       {data && data.length === 0 ? (
         <Empty title="Aucun profil">
           Composez un collecteur dans le <Link to="/collectors/new">constructeur</Link> puis enregistrez-le comme profil.
@@ -65,6 +126,25 @@ function Profiles() {
                       <Link className="btn small primary" to={`/collectors/new?profile=${p.id}`}>
                         Générer
                       </Link>{" "}
+                      {can("analyst") && (
+                        <>
+                          <a className="btn small ghost" href={`/api/collector-profiles/export?id=${p.id}`} download title="Profil DFIR Lab (JSON)">
+                            JSON
+                          </a>{" "}
+                          {v && (
+                            <>
+                              <a
+                                className="btn small ghost"
+                                href={`/api/collector-profiles/${p.id}/velociraptor-export`}
+                                download
+                                title="Spec, VQL de notebook et artefacts pour un serveur Velociraptor (ZIP)"
+                              >
+                                Velociraptor
+                              </a>{" "}
+                            </>
+                          )}
+                        </>
+                      )}
                       {can("analyst") && (
                         <button
                           className="small ghost danger"

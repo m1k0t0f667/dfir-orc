@@ -66,14 +66,22 @@ func (s *Server) decodeProfile(r *http.Request) (*profile, error) {
 	if err := httpx.Decode(r, &p); err != nil {
 		return nil, err
 	}
+	if err := validateProfile(&p); err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
+// validateProfile normalises a profile and checks it is usable.
+func validateProfile(p *profile) error {
 	p.Name = strings.TrimSpace(p.Name)
 	if p.Name == "" {
-		return nil, httpx.Errorf(http.StatusBadRequest, "nom requis")
+		return httpx.Errorf(http.StatusBadRequest, "nom requis")
 	}
 	switch p.Tool {
 	case "velociraptor":
 		if p.Options.Velociraptor == nil || len(p.Options.Velociraptor.Artifacts) == 0 {
-			return nil, httpx.Errorf(http.StatusBadRequest, "un profil Velociraptor doit contenir des artefacts")
+			return httpx.Errorf(http.StatusBadRequest, "un profil Velociraptor doit contenir des artefacts")
 		}
 		p.Options.Orc = nil
 	case "orc":
@@ -82,9 +90,9 @@ func (s *Server) decodeProfile(r *http.Request) (*profile, error) {
 		}
 		p.Options.Velociraptor = nil
 	default:
-		return nil, httpx.Errorf(http.StatusBadRequest, "outil inconnu")
+		return httpx.Errorf(http.StatusBadRequest, "outil inconnu")
 	}
-	return &p, nil
+	return nil
 }
 
 func (s *Server) createProfile(w http.ResponseWriter, r *http.Request) error {
