@@ -470,7 +470,7 @@ func (s *Server) exportCollectorVelociraptor(w http.ResponseWriter, r *http.Requ
 
 func (s *Server) writeVeloExport(w http.ResponseWriter, r *http.Request, name, desc string, v *velo.BuildRequest) error {
 	if v == nil {
-		return httpx.Errorf(http.StatusBadRequest, "export serveur réservé aux collecteurs Velociraptor (DFIR-ORC n'a pas de serveur)")
+		return httpx.Errorf(http.StatusBadRequest, "export serveur réservé aux collecteurs Velociraptor (DFIR-ORC et UAC n'ont pas de serveur)")
 	}
 	ctx := r.Context()
 	req := *v
