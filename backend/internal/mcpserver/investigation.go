@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -74,9 +75,16 @@ type listIOCsInput struct {
 	CaseID int64 `json:"case_id,omitempty" jsonschema:"IOC du dossier et IOC globaux (vide : tous)"`
 }
 
+type exportIOCsInput struct {
+	CaseID int64  `json:"case_id"`
+	Format string `json:"format" jsonschema:"misp (événement MISP) ou stix (bundle STIX 2.1)"`
+	TLP    string `json:"tlp,omitempty" jsonschema:"clear, green, amber (défaut), amber+strict ou red"`
+	Seen   bool   `json:"seen,omitempty" jsonschema:"seulement les IOC retrouvés dans le dossier"`
+}
+
 type addIOCsInput struct {
 	CaseID   int64    `json:"case_id" jsonschema:"dossier dans lequel chasser (les IOC globaux sont réservés aux administrateurs, via l'interface)"`
-	Values   []string `json:"values" jsonschema:"indicateurs, un par élément : valeur seule (type deviné) ou « type,valeur,description »"`
+	Values   []string `json:"values" jsonschema:"indicateurs, un par élément : valeur seule (type deviné) ou « type,valeur,description » ; ou un seul élément contenant un événement MISP ou un bundle STIX (JSON)"`
 	Severity string   `json:"severity,omitempty" jsonschema:"sévérité des correspondances (défaut high)"`
 	Source   string   `json:"source,omitempty" jsonschema:"provenance (rapport, CERT, analyse...)"`
 }
@@ -263,6 +271,22 @@ func (t *tools) registerInvestigation(s *mcp.Server) {
 				q.Set("case_id", strconv.FormatInt(in.CaseID, 10))
 			}
 			return t.list(ctx, "/iocs", q, "iocs", nil)
+		})
+
+	add(s, "export_iocs", "Exporte les IOC du dossier (et les IOC globaux qui y ont été retrouvés) en événement MISP ou en bundle STIX 2.1, avec marquage TLP. Seuls les indicateurs sortent : ni machines, ni événements, ni comptes utilisateurs. Pour importer un document MISP ou STIX reçu, le passer tel quel en unique valeur de add_iocs.",
+		ro("Exporter les IOC (MISP/STIX)"), func(ctx context.Context, in exportIOCsInput) (any, error) {
+			q := url.Values{"format": {in.Format}}
+			if in.TLP != "" {
+				q.Set("tlp", in.TLP)
+			}
+			if in.Seen {
+				q.Set("scope", "seen")
+			}
+			doc, err := t.c.Text(ctx, fmt.Sprintf("/cases/%d/export", in.CaseID), q, 8<<20)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"case_id": in.CaseID, "format": in.Format, "document": json.RawMessage(doc)}, nil
 		})
 
 	add(s, "add_iocs", "Ajoute des IOC à un dossier. Ils sont aussitôt cherchés dans toutes ses collectes, puis dans chaque nouvelle collecte ; les correspondances deviennent des détections du moteur « ioc » (suivre avec wait_for_collection puis list_case_findings engine=ioc).",

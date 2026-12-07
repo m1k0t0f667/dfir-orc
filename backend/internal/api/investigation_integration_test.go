@@ -274,6 +274,63 @@ func TestIntegrationCaseInvestigation(t *testing.T) {
 		t.Fatalf("report audit entries: %d", n)
 	}
 
+	// MISP / STIX export and import (ADR 0016). The case holds three IOCs,
+	// plus the global one that matched; accounts are left out by default.
+	exec(`INSERT INTO iocs (case_id, type, value) VALUES ($1,'user','support_388945a0') RETURNING id`, caseID)
+	code, body, hdr := get(cp + "/export?format=misp")
+	if code != 200 || !strings.HasPrefix(hdr.Get("Content-Disposition"), `attachment; filename="ioc-cmnsms-misp-`) {
+		t.Fatalf("export misp: %d %v %s", code, hdr, body)
+	}
+	var misp struct {
+		Event struct {
+			Info          string
+			ThreatLevelID string `json:"threat_level_id"`
+			Tag           []struct{ Name string }
+			Attribute     []struct{ Type, Value string }
+		}
+	}
+	if err := json.Unmarshal([]byte(body), &misp); err != nil {
+		t.Fatal(err)
+	}
+	if len(misp.Event.Attribute) != 4 || misp.Event.ThreatLevelID != "1" || misp.Event.Tag[0].Name != "tlp:amber" || strings.Contains(body, "unused") ||
+		strings.Contains(body, "support_388945a0") || strings.Contains(body, "s92") {
+		t.Fatalf("export misp: %s", body)
+	}
+	if _, body, _ = get(cp + "/export?format=misp&scope=seen&users=1"); !strings.Contains(body, "c2.example.net") || strings.Contains(body, "evil.example.com") {
+		t.Fatalf("export misp scope=seen: %s", body)
+	}
+	if _, body, _ = get(cp + "/export?format=misp&users=1"); !strings.Contains(body, `"target-user"`) {
+		t.Fatalf("export misp users=1: %s", body)
+	}
+	code, stix, hdr := get(cp + "/export?format=stix&tlp=green")
+	if code != 200 || hdr.Get("X-Exported-Indicators") != "4" || !strings.Contains(stix, "marking-definition--34098fce-860f-48ae-8e50-ebd3cc5e41da") {
+		t.Fatalf("export stix: %d %v %s", code, hdr, stix)
+	}
+	for _, bad := range []string{"?format=csv", "?format=stix&tlp=pink", "?format=misp&scope=x"} {
+		if code, _, _ := get(cp + "/export" + bad); code != 400 {
+			t.Fatalf("export %s: %d", bad, code)
+		}
+	}
+	other := exec(`INSERT INTO cases (name) VALUES ('Autre') RETURNING id`)
+	var cimp struct {
+		Format          string
+		Added, Existing int
+		Errors          []map[string]any
+	}
+	if code := call("POST", "/api/iocs/import", map[string]any{"case_id": other, "text": stix, "severity": "medium"}, &cimp); code != 200 ||
+		cimp.Format != "stix" || cimp.Added != 4 || len(cimp.Errors) != 0 {
+		t.Fatalf("import stix: %d %+v", code, cimp)
+	}
+	if src := exec(`SELECT count(*) FROM iocs WHERE case_id=$1 AND source='STIX : CMNSMS' AND severity='medium'`, other); src != 4 {
+		t.Fatalf("imported IOCs: %d", src)
+	}
+	if code := call("POST", "/api/iocs/import", map[string]any{"case_id": other, "text": `{"foo":1}`}, nil); code != 400 {
+		t.Fatalf("import unknown JSON: %d", code)
+	}
+	if n := exec(`SELECT count(*) FROM audit_log WHERE action='case.export'`); n != 4 {
+		t.Fatalf("export audit entries: %d", n)
+	}
+
 	// Unlocking a protected archive (ADR 0014): the password only transits
 	// through a 0600 file, never through the job queue or the audit log.
 	up := "/api/collections/" + itoa(colls[1]) + "/unlock"

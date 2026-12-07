@@ -63,6 +63,7 @@ func (s *Server) Handler() http.Handler {
 	h("GET /api/cases/{case}/stack", V, s.stack)
 	h("GET /api/cases/{case}/stack/fields", V, s.stackFields)
 	h("GET /api/cases/{case}/report", V, s.caseReport)
+	h("GET /api/cases/{case}/export", V, s.exportCase)
 
 	h("POST /api/findings/triage", R, s.triageFindings)
 	h("GET /api/suppressions", V, s.listSuppressions)
