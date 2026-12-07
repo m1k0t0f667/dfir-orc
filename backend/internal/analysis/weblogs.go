@@ -5,9 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,12 +30,8 @@ func (e webEvent) Field(n string) (string, bool) {
 func (e webEvent) Raw() string { return e.raw }
 
 type webRuleSet struct {
+	*sigmaSet
 	access, errors []*sigma.Rule
-	correlations   []*sigma.Rule
-	suppressed     map[*sigma.Rule]bool // only used through correlations
-	correlated     map[*sigma.Rule]bool // hits must be kept for correlations
-	loaded         int
-	unsupported    []string
 }
 
 func isAccessRule(r *sigma.Rule) bool {
@@ -56,105 +49,33 @@ func isErrorRule(r *sigma.Rule) bool {
 // loadWebRules gathers the embedded platform rules and the web server rules
 // of every enabled Sigma source.
 func loadWebRules(ctx context.Context, reg *sources.Registry) (*webRuleSet, error) {
-	var srcs []sources.Installed
-	if reg != nil {
-		var err error
-		if srcs, err = reg.ByRole(ctx, sources.RoleSigmaRules); err != nil {
-			return nil, err
-		}
+	srcs, err := sigmaSources(ctx, reg)
+	if err != nil {
+		return nil, err
 	}
 	return loadWebRulesFrom(srcs)
 }
 
 // loadWebRulesFromDirs is loadWebRules for plain directories (tests).
 func loadWebRulesFromDirs(dirs ...string) (*webRuleSet, error) {
-	var srcs []sources.Installed
-	for _, d := range dirs {
-		srcs = append(srcs, sources.Installed{ID: filepath.Base(d), Dir: d})
-	}
-	return loadWebRulesFrom(srcs)
+	return loadWebRulesFrom(dirSources(dirs...))
 }
 
 func loadWebRulesFrom(srcs []sources.Installed) (*webRuleSet, error) {
-	rs := &webRuleSet{suppressed: map[*sigma.Rule]bool{}, correlated: map[*sigma.Rule]bool{}}
-	var all []*sigma.Rule
-	add := func(name string, data []byte, strict bool) error {
-		rules, err := sigma.Parse(data, name)
-		if err != nil {
-			if strict {
-				return fmt.Errorf("règle plateforme %s : %w", name, err)
-			}
-			rs.unsupported = append(rs.unsupported, name+" : "+firstLine(err.Error()))
-			return nil
-		}
-		for _, r := range rules {
-			st := strings.ToLower(r.Status)
-			if st == "deprecated" || st == "unsupported" {
-				continue
-			}
-			all = append(all, r)
-		}
-		return nil
+	set, err := loadSigmaSet(srcs, weblogs.PlatformRules(),
+		func(s string) bool {
+			return strings.Contains(s, "webserver") || strings.Contains(s, "service: apache") || strings.Contains(s, "service: nginx")
+		},
+		func(r *sigma.Rule) bool { return isAccessRule(r) || isErrorRule(r) })
+	if err != nil {
+		return nil, err
 	}
-	for _, f := range weblogs.PlatformRules() {
-		if err := add(f.Name, f.Data, true); err != nil {
-			return nil, err
-		}
-	}
-	for _, src := range srcs {
-		_ = filepath.WalkDir(src.Dir, func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !strings.HasSuffix(strings.ToLower(p), ".yml") {
-				return nil
-			}
-			b, err := os.ReadFile(p)
-			if err != nil {
-				return nil
-			}
-			// Cheap pre-filter before parsing ~4000 Sigma files.
-			s := string(b)
-			if !strings.Contains(s, "webserver") && !strings.Contains(s, "service: apache") && !strings.Contains(s, "service: nginx") {
-				return nil
-			}
-			rel, _ := filepath.Rel(src.Dir, p)
-			return add(src.ID+"/"+filepath.ToSlash(rel), b, false)
-		})
-	}
-
-	refs := map[string]*sigma.Rule{}
-	for _, r := range all {
-		if r.IsCorrelation() {
-			continue
-		}
-		for _, k := range r.Ref() {
-			refs[k] = r
-		}
-	}
-	for _, r := range all {
-		switch {
-		case r.IsCorrelation():
-			ok := true
-			for _, ref := range r.Correlation.Rules {
-				base, found := refs[ref]
-				if !found {
-					ok = false
-					rs.unsupported = append(rs.unsupported, r.Source+" : règle référencée introuvable "+ref)
-					break
-				}
-				rs.correlated[base] = true
-				if !r.Correlation.Generate {
-					rs.suppressed[base] = true
-				}
-			}
-			if ok {
-				rs.correlations = append(rs.correlations, r)
-				rs.loaded++
-			}
-		case isAccessRule(r):
+	rs := &webRuleSet{sigmaSet: set}
+	for _, r := range set.rules {
+		if isAccessRule(r) {
 			rs.access = append(rs.access, r)
-			rs.loaded++
-		case isErrorRule(r):
+		} else {
 			rs.errors = append(rs.errors, r)
-			rs.loaded++
 		}
 	}
 	return rs, nil
@@ -179,7 +100,7 @@ func runWebLogs(ctx context.Context, reg *sources.Registry, dir, host string, ev
 		return nil, "", err
 	}
 	fmt.Fprintf(log, "%d journaux web, %d règles chargées (%d accès, %d erreurs, %d corrélations), %d ignorées\n",
-		len(files), rules.loaded, len(rules.access), len(rules.errors), len(rules.correlations), len(rules.unsupported))
+		len(files), rules.loaded(), len(rules.access), len(rules.errors), len(rules.correlations), len(rules.unsupported))
 	for _, u := range rules.unsupported {
 		fmt.Fprintf(log, "  règle ignorée : %s\n", u)
 	}
@@ -329,7 +250,7 @@ func runWebLogs(ctx context.Context, reg *sources.Registry, dir, host string, ev
 		"access_lines":   lines[weblogs.KindAccess],
 		"error_lines":    lines[weblogs.KindError],
 		"unparsed_lines": skipped,
-		"rules":          rules.loaded,
+		"rules":          rules.loaded(),
 		"rules_ignored":  len(rules.unsupported),
 		"error_log_time": offsetNote,
 		"events":         nEvents,

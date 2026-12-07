@@ -1,11 +1,9 @@
 package weblogs
 
 import (
-	"crypto/sha256"
 	"embed"
-	"encoding/hex"
-	"io/fs"
-	"sort"
+
+	"github.com/hbriffaux/dfir-orc/backend/internal/logfiles"
 )
 
 // Platform rules ship with the binary (versioned with the code); upstream
@@ -14,28 +12,9 @@ import (
 //go:embed rules/*.yml
 var platformRules embed.FS
 
-type RuleFile struct {
-	Name string
-	Data []byte
-}
+type RuleFile = logfiles.RuleFile
 
-func PlatformRules() []RuleFile {
-	names, _ := fs.Glob(platformRules, "rules/*.yml")
-	sort.Strings(names)
-	var out []RuleFile
-	for _, n := range names {
-		b, _ := platformRules.ReadFile(n)
-		out = append(out, RuleFile{Name: "plateforme/" + n[len("rules/"):], Data: b})
-	}
-	return out
-}
+func PlatformRules() []RuleFile { return logfiles.EmbeddedRules(platformRules) }
 
 // PlatformRulesVersion fingerprints the embedded rules.
-func PlatformRulesVersion() string {
-	h := sha256.New()
-	for _, r := range PlatformRules() {
-		h.Write([]byte(r.Name))
-		h.Write(r.Data)
-	}
-	return hex.EncodeToString(h.Sum(nil))[:12]
-}
+func PlatformRulesVersion() string { return logfiles.RulesVersion(PlatformRules()) }

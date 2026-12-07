@@ -173,6 +173,22 @@ function Summary({ c, reload }: { c: Collection; reload: () => void }) {
                         {r.stats?.duplicates ? `, ${r.stats.duplicates} journaux en double ignorés` : ""}
                       </div>
                     )}
+                    {r.status === "done" && r.engine === "linuxlogs" && (
+                      <div className="muted">
+                        {r.stats?.files} journaux,{" "}
+                        {Object.values((r.stats?.lines ?? {}) as Record<string, number>)
+                          .reduce((a, b) => a + b, 0)
+                          .toLocaleString("fr-FR")}{" "}
+                        lignes, {r.stats?.rules} règles — heure syslog : {r.stats?.syslog_time}
+                        <br />
+                        {(r.stats?.events ?? 0).toLocaleString("fr-FR")} lignes dans la timeline
+                        {r.stats?.audit_not_copied
+                          ? `, ${r.stats.audit_not_copied.toLocaleString("fr-FR")} enregistrements auditd analysés mais non copiés`
+                          : ""}
+                        {r.stats?.duplicates ? `, ${r.stats.duplicates} journaux en double ignorés` : ""}
+                        {r.stats?.timeline_full ? " — timeline pleine, lignes suivantes non copiées" : ""}
+                      </div>
+                    )}
                     {r.status === "done" && r.engine !== "timeline" && `${(r.stats?.detections ?? 0).toLocaleString("fr-FR")} détections`}
                     {r.status === "done" && r.engine === "ioc" && (
                       <div className="muted">

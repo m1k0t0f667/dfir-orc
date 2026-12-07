@@ -29,6 +29,33 @@ type Event interface {
 	Raw() string
 }
 
+// LowerRawer is optionally implemented by events that cache their
+// lowercased raw line, so keyword rules do not lowercase it once per rule.
+type LowerRawer interface {
+	LowerRaw() string
+}
+
+// text is a value under evaluation; its lowercase form is computed once,
+// on first use, and shared by every matcher of the same field.
+type text struct {
+	s, l string
+	lowered bool
+}
+
+func (t *text) lower() string {
+	if !t.lowered {
+		t.l, t.lowered = strings.ToLower(t.s), true
+	}
+	return t.l
+}
+
+func rawText(ev Event) *text {
+	if lr, ok := ev.(LowerRawer); ok {
+		return &text{s: ev.Raw(), l: lr.LowerRaw(), lowered: true}
+	}
+	return &text{s: ev.Raw()}
+}
+
 type Logsource struct {
 	Category string `yaml:"category"`
 	Product  string `yaml:"product"`
@@ -192,14 +219,15 @@ type search struct {
 }
 
 type fieldMatcher struct {
-	field  string
-	all    bool
-	values []valueMatcher
-	exists *bool
-	null   bool
+	field   string
+	keyword bool // no field name: matched against the raw line
+	all     bool
+	values  []valueMatcher
+	exists  *bool
+	null    bool
 }
 
-type valueMatcher func(string) bool
+type valueMatcher func(*text) bool
 
 func compileSearch(n *yaml.Node) (*search, error) {
 	s := &search{}
@@ -263,6 +291,14 @@ func compileMap(n *yaml.Node) ([]fieldMatcher, error) {
 			out = append(out, fm)
 			continue
 		}
+		// A key without field name ('|all': [...]) is a keyword list with
+		// modifiers, searched in the raw line (contains by default).
+		if fm.field == "" {
+			fm.keyword = true
+			if len(valueMods) == 0 {
+				valueMods = []string{"contains"}
+			}
+		}
 		val := n.Content[i+1]
 		var raws []*yaml.Node
 		if val.Kind == yaml.SequenceNode {
@@ -314,14 +350,14 @@ func valueFor(v string, mods []string) (valueMatcher, error) {
 		if err != nil {
 			return nil, fmt.Errorf("regex invalide : %w", err)
 		}
-		return re.MatchString, nil
+		return func(t *text) bool { return re.MatchString(t.s) }, nil
 	case "cidr":
 		_, nw, err := net.ParseCIDR(v)
 		if err != nil {
 			return nil, err
 		}
-		return func(s string) bool {
-			ip := net.ParseIP(strings.Trim(s, "[]"))
+		return func(t *text) bool {
+			ip := net.ParseIP(strings.Trim(t.s, "[]"))
 			return ip != nil && nw.Contains(ip)
 		}, nil
 	}
@@ -337,45 +373,76 @@ func valueFor(v string, mods []string) (valueMatcher, error) {
 	return globMatcher(pattern), nil
 }
 
-// globMatcher implements Sigma wildcards (* and ?, escaped with \).
+// globMatcher implements Sigma wildcards (* and ?, escaped with \),
+// case-insensitively. Patterns made only of literals and * (nearly all
+// Sigma values) are matched by ordered substring search on the lowercased
+// value; ? falls back to an anchored regex.
 func globMatcher(p string) valueMatcher {
 	var b strings.Builder
 	b.WriteString("(?is)^")
-	plain := true
+	var segs []string
+	var cur strings.Builder
+	question := false
 	for i := 0; i < len(p); i++ {
 		c := p[i]
 		switch {
 		case c == '\\' && i+1 < len(p) && (p[i+1] == '*' || p[i+1] == '?' || p[i+1] == '\\'):
 			b.WriteString(regexp.QuoteMeta(string(p[i+1])))
+			cur.WriteByte(p[i+1])
 			i++
 		case c == '*':
 			b.WriteString(".*")
-			plain = false
+			segs = append(segs, strings.ToLower(cur.String()))
+			cur.Reset()
 		case c == '?':
 			b.WriteString(".")
-			plain = false
+			question = true
 		default:
 			b.WriteString(regexp.QuoteMeta(string(c)))
+			cur.WriteByte(c)
 		}
 	}
-	if plain {
-		lp := strings.ToLower(strings.ReplaceAll(p, `\\`, `\`))
-		return func(s string) bool { return strings.ToLower(s) == lp }
+	segs = append(segs, strings.ToLower(cur.String()))
+	if question {
+		b.WriteString("$")
+		re := regexp.MustCompile(b.String())
+		return func(t *text) bool { return re.MatchString(t.s) }
 	}
-	// Fast path for *literal*.
-	if strings.HasPrefix(p, "*") && strings.HasSuffix(p, "*") && len(p) > 2 &&
-		!strings.ContainsAny(p[1:len(p)-1], `*?\`) {
-		lit := strings.ToLower(p[1 : len(p)-1])
-		return func(s string) bool { return strings.Contains(strings.ToLower(s), lit) }
+	return func(t *text) bool { return globSegments(t.lower(), segs) }
+}
+
+// globSegments reports whether s matches segs joined by "*": the first
+// segment is a prefix, the last a suffix, the middle ones appear in order.
+func globSegments(s string, segs []string) bool {
+	n := len(segs)
+	if n == 1 {
+		return s == segs[0]
 	}
-	b.WriteString("$")
-	re := regexp.MustCompile(b.String())
-	return re.MatchString
+	if !strings.HasPrefix(s, segs[0]) {
+		return false
+	}
+	s = s[len(segs[0]):]
+	last := segs[n-1]
+	if !strings.HasSuffix(s, last) {
+		return false
+	}
+	s = s[:len(s)-len(last)]
+	for _, seg := range segs[1 : n-1] {
+		if seg == "" {
+			continue
+		}
+		i := strings.Index(s, seg)
+		if i < 0 {
+			return false
+		}
+		s = s[i+len(seg):]
+	}
+	return true
 }
 
 func (s *search) eval(ev Event) bool {
 	if len(s.keywords) > 0 {
-		raw := ev.Raw()
+		raw := rawText(ev)
 		for _, k := range s.keywords {
 			if k(raw) {
 				return true
@@ -393,7 +460,16 @@ func (s *search) eval(ev Event) bool {
 
 func matchAll(m []fieldMatcher, ev Event) bool {
 	for _, fm := range m {
-		v, ok := ev.Field(fm.field)
+		var v string
+		var ok bool
+		var t *text
+		if fm.keyword {
+			t, ok = rawText(ev), true
+			v = t.s
+		} else {
+			v, ok = ev.Field(fm.field)
+			t = &text{s: v}
+		}
 		if fm.exists != nil {
 			if ok != *fm.exists {
 				return false
@@ -415,14 +491,14 @@ func matchAll(m []fieldMatcher, ev Event) bool {
 		}
 		if fm.all {
 			for _, vm := range fm.values {
-				if !vm(v) {
+				if !vm(t) {
 					return false
 				}
 			}
 		} else {
 			hit := false
 			for _, vm := range fm.values {
-				if vm(v) {
+				if vm(t) {
 					hit = true
 					break
 				}

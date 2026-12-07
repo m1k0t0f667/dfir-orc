@@ -1,0 +1,328 @@
+package analysis
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/hbriffaux/dfir-orc/backend/internal/linuxlogs"
+	"github.com/hbriffaux/dfir-orc/backend/internal/sigma"
+	"github.com/hbriffaux/dfir-orc/backend/internal/sources"
+)
+
+// linuxEvent adapts a parsed Linux log line to the Sigma evaluator.
+// Keyword rules search the raw line plus the values decoded from auditd
+// hexadecimal encoding.
+type linuxEvent struct {
+	fields map[string]string // lower-cased names
+	search string
+	lower  string // search, lowercased once for every keyword rule
+}
+
+func (e linuxEvent) Field(n string) (string, bool) {
+	v, ok := e.fields[strings.ToLower(n)]
+	return v, ok
+}
+func (e linuxEvent) Raw() string { return e.search }
+func (e linuxEvent) LowerRaw() string { return e.lower }
+
+// linuxServices are the "product: linux" log sources the engine feeds;
+// "" is a rule without service (any Linux log, shell histories included).
+// Rules with a category (process_creation, file_event...) need an EDR
+// telemetry the collections do not contain.
+var linuxServices = map[string]bool{
+	"": true, "auth": true, "sshd": true, "sudo": true, "cron": true, "syslog": true,
+	"vsftpd": true, "clamav": true, "guacamole": true, "auditd": true,
+}
+
+func linuxRuleService(r *sigma.Rule) (string, bool) {
+	ls := r.Logsource
+	if !strings.EqualFold(ls.Product, "linux") || ls.Category != "" {
+		return "", false
+	}
+	s := strings.ToLower(ls.Service)
+	return s, linuxServices[s]
+}
+
+type linuxRuleSet struct {
+	*sigmaSet
+	byService map[string][]*sigma.Rule
+}
+
+func loadLinuxRules(ctx context.Context, reg *sources.Registry) (*linuxRuleSet, error) {
+	srcs, err := sigmaSources(ctx, reg)
+	if err != nil {
+		return nil, err
+	}
+	return loadLinuxRulesFrom(srcs)
+}
+
+func loadLinuxRulesFrom(srcs []sources.Installed) (*linuxRuleSet, error) {
+	set, err := loadSigmaSet(srcs, linuxlogs.PlatformRules(),
+		func(s string) bool { return strings.Contains(s, "product: linux") },
+		func(r *sigma.Rule) bool { _, ok := linuxRuleService(r); return ok })
+	if err != nil {
+		return nil, err
+	}
+	rs := &linuxRuleSet{sigmaSet: set, byService: map[string][]*sigma.Rule{}}
+	for _, r := range set.rules {
+		s, _ := linuxRuleService(r)
+		rs.byService[s] = append(rs.byService[s], r)
+	}
+	return rs, nil
+}
+
+// services lists the rule services that apply to an event.
+func linuxEventServices(ev *linuxlogs.Event) []string {
+	out := []string{""}
+	switch ev.Kind {
+	case linuxlogs.KindAudit:
+		return append(out, "auditd")
+	case linuxlogs.KindVsftpd:
+		return append(out, "vsftpd")
+	case linuxlogs.KindHistory:
+		return out
+	}
+	out = append(out, "syslog")
+	switch ev.Kind {
+	case linuxlogs.KindAuth:
+		out = append(out, "auth")
+	case linuxlogs.KindCron:
+		if ev.Program != "cron" {
+			out = append(out, "cron")
+		}
+	}
+	switch ev.Program {
+	case "sshd", "sudo", "cron", "vsftpd", "clamav", "guacamole":
+		out = append(out, ev.Program)
+	}
+	return out
+}
+
+// Audit records worth reading in the timeline. The others (SYSCALL, PATH,
+// CWD, PROCTITLE... millions on a busy host) are evaluated by the rules but
+// only copied when a rule matched them.
+var auditTimelineTypes = map[string]bool{
+	"EXECVE": true, "USER_AUTH": true, "USER_LOGIN": true, "USER_LOGOUT": true, "USER_START": true,
+	"USER_END": true, "USER_CMD": true, "USER_TTY": true, "TTY": true, "USER_CHAUTHTOK": true,
+	"USER_ACCT": true, "USER_ERR": true, "USER_MGMT": true, "ADD_USER": true, "DEL_USER": true,
+	"ADD_GROUP": true, "DEL_GROUP": true, "GRP_MGMT": true, "LOGIN": true, "SERVICE_START": true,
+	"SERVICE_STOP": true, "SYSTEM_BOOT": true, "SYSTEM_SHUTDOWN": true, "SYSTEM_RUNLEVEL": true,
+	"CONFIG_CHANGE": true, "DAEMON_START": true, "DAEMON_END": true, "DAEMON_ABORT": true,
+	"AVC": true, "SELINUX_ERR": true,
+}
+
+func auditInTimeline(typ string) bool {
+	return auditTimelineTypes[typ] || strings.HasPrefix(typ, "ANOM_")
+}
+
+// linuxFileOrder reads the most valuable logs first: the timeline has a
+// global row limit that a large messages file could otherwise exhaust.
+var linuxFileOrder = map[string]int{
+	linuxlogs.KindAuth: 0, linuxlogs.KindAudit: 1, linuxlogs.KindHistory: 2,
+	linuxlogs.KindCron: 3, linuxlogs.KindVsftpd: 4, linuxlogs.KindSyslog: 5,
+}
+
+// runLinuxLogs parses Linux system logs into the timeline and evaluates the
+// "product: linux" Sigma rules. It returns a skip reason when the
+// collection holds no Linux log.
+func runLinuxLogs(ctx context.Context, reg *sources.Registry, dir, host string, events eventSink, findings findingSink, log io.Writer) (map[string]any, string, error) {
+	return runLinuxLogsWith(ctx, func() (*linuxRuleSet, error) { return loadLinuxRules(ctx, reg) }, dir, host, events, findings, log)
+}
+
+// runLinuxLogsWith is runLinuxLogs with its rule loader, called only when
+// the collection holds Linux logs (tests pass a prepared set).
+func runLinuxLogsWith(ctx context.Context, load func() (*linuxRuleSet, error), dir, host string, events eventSink, findings findingSink, log io.Writer) (map[string]any, string, error) {
+	files, dups, err := linuxlogs.Discover(dir)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(files) == 0 {
+		return nil, "aucun journal Linux (auth/secure, syslog/messages, cron, auditd, vsftpd, historique shell) dans la collecte", nil
+	}
+	for _, d := range dups {
+		fmt.Fprintf(log, "doublon ignoré : %s (identique à %s)\n", d.Rel, d.SameAs)
+	}
+	rules, err := load()
+	if err != nil {
+		return nil, "", err
+	}
+	loc, zoneNote := linuxlogs.Location(dir)
+	fmt.Fprintf(log, "%d journaux Linux, %d règles chargées (%d corrélations), %d ignorées ; heure syslog : %s\n",
+		len(files), rules.loaded(), len(rules.correlations), len(rules.unsupported), zoneNote)
+	for _, u := range rules.unsupported {
+		fmt.Fprintf(log, "  règle ignorée : %s\n", u)
+	}
+	sort.SliceStable(files, func(i, j int) bool { return linuxFileOrder[files[i].Kind] < linuxFileOrder[files[j].Kind] })
+
+	var (
+		hits        []sigma.Hit
+		perRule     = map[*sigma.Rule]int{}
+		capped      = map[string]int{}
+		levels      = map[string]int{}
+		lines       = map[string]int{}
+		skipped     = 0
+		nFindings   = 0
+		nEvents     = 0
+		notInTL     = 0
+		timelineCap = false
+	)
+	for _, lf := range files {
+		parsed, bad, err := linuxlogs.Parse(ctx, lf, loc, zoneNote, func(ev linuxlogs.Event) error {
+			search := ev.Search()
+			le := linuxEvent{fields: ev.Fields, search: search, lower: strings.ToLower(search)}
+			var ts *time.Time
+			if ev.HasTS {
+				t := ev.TS
+				ts = &t
+			}
+			matched := false
+			for _, svc := range linuxEventServices(&ev) {
+				for _, r := range rules.byService[svc] {
+					if !r.Match(le) {
+						continue
+					}
+					matched = true
+					if rules.correlated[r] && ts != nil {
+						hits = append(hits, sigma.Hit{Rule: r, TS: *ts, Event: le})
+					}
+					if rules.suppressed[r] {
+						continue
+					}
+					if perRule[r] >= maxFindingsPerRule {
+						capped[r.Title]++
+						continue
+					}
+					perRule[r]++
+					sev := normSeverity(r.Level)
+					levels[sev]++
+					nFindings++
+					data, _ := json.Marshal(map[string]any{"rule": ruleMeta(r), "file": ev.File, "line": ev.Line,
+						"raw": ev.Raw, "fields": ev.Fields, "tz": ev.TZNote})
+					if err := findings.add(Finding{TS: ts, Severity: sev, RuleTitle: r.Title, RuleID: firstNonEmpty(r.ID, r.Name),
+						Host: host, Target: fmt.Sprintf("%s:%d", ev.File, ev.Line), Data: data}); err != nil {
+						return err
+					}
+				}
+			}
+			if ev.Kind == linuxlogs.KindAudit && !matched && !auditInTimeline(ev.Fields["type"]) {
+				notInTL++
+				return nil
+			}
+			if events.full() {
+				timelineCap = true
+				return nil
+			}
+			data, _ := json.Marshal(map[string]any{"file": ev.File, "line": ev.Line, "raw": ev.Raw, "fields": ev.Fields, "tz": ev.TZNote})
+			if err := events.add(ts, linuxArtifact(lf), linuxMessage(&ev), data); err != nil {
+				return err
+			}
+			nEvents++
+			return nil
+		})
+		if err != nil {
+			return nil, "", fmt.Errorf("%s : %w", lf.Rel, err)
+		}
+		lines[lf.Kind] += parsed
+		skipped += bad
+		fmt.Fprintf(log, "%s (%s) : %d lignes, %d non reconnues\n", lf.Rel, lf.Kind, parsed, bad)
+	}
+
+	for _, c := range rules.correlations {
+		for _, m := range c.Correlate(hits) {
+			sev := normSeverity(c.Level)
+			levels[sev]++
+			nFindings++
+			var evs []map[string]any
+			for i, h := range m.Hits {
+				if i >= 20 {
+					break
+				}
+				evs = append(evs, map[string]any{"rule": h.Rule.Title, "ts": h.TS, "raw": h.Event.(linuxEvent).search})
+			}
+			data, _ := json.Marshal(map[string]any{"rule": ruleMeta(c), "window_start": m.Start, "window_end": m.End,
+				"group": m.Group, "events": evs})
+			t := m.Start
+			if err := findings.add(Finding{TS: &t, Severity: sev, RuleTitle: c.Title, RuleID: firstNonEmpty(c.ID, c.Name), Host: host,
+				Target: fmt.Sprintf("%d événements corrélés entre %s et %s UTC%s", len(m.Hits),
+					m.Start.Format("2006-01-02 15:04:05"), m.End.Format("15:04:05"), groupSuffix(m.Group)),
+				Data: data}); err != nil {
+				return nil, "", err
+			}
+		}
+	}
+	for title, n := range capped {
+		fmt.Fprintf(log, "règle « %s » : %d détections supplémentaires non enregistrées (plafond %d)\n", title, n, maxFindingsPerRule)
+	}
+	if timelineCap {
+		fmt.Fprintf(log, "timeline pleine : les lignes suivantes ont été analysées mais non copiées\n")
+	}
+	return map[string]any{
+		"detections":       nFindings,
+		"levels":           levels,
+		"files":            len(files),
+		"lines":            lines,
+		"unparsed_lines":   skipped,
+		"rules":            rules.loaded(),
+		"rules_ignored":    len(rules.unsupported),
+		"syslog_time":      zoneNote,
+		"events":           nEvents,
+		"audit_not_copied": notInTL,
+		"timeline_full":    timelineCap,
+		"duplicates":       len(dups),
+	}, "", nil
+}
+
+func groupSuffix(g map[string]string) string {
+	if len(g) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(g))
+	for k := range g {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, k+"="+g[k])
+	}
+	return " (" + strings.Join(parts, ", ") + ")"
+}
+
+func linuxArtifact(lf linuxlogs.LogFile) string {
+	name := map[string]string{
+		linuxlogs.KindAuth: "Auth", linuxlogs.KindSyslog: "Syslog", linuxlogs.KindCron: "Cron",
+		linuxlogs.KindAudit: "Auditd", linuxlogs.KindVsftpd: "Vsftpd", linuxlogs.KindHistory: "ShellHistory",
+	}[lf.Kind]
+	return "LinuxLogs." + name + "/" + lf.Rel
+}
+
+func linuxMessage(ev *linuxlogs.Event) string {
+	f := ev.Fields
+	switch ev.Kind {
+	case linuxlogs.KindHistory:
+		return clip("$ "+f["command"], maxMessageChars)
+	case linuxlogs.KindAudit:
+		typ := f["type"]
+		if typ == "EXECVE" {
+			return clip("EXECVE: "+f["cmdline"], maxMessageChars)
+		}
+		msg := typ
+		for _, k := range []string{"op", "acct", "exe", "addr", "terminal", "key", "syscall", "name", "res", "success"} {
+			if v := f[k]; v != "" && v != "?" && v != "(null)" {
+				msg += " " + k + "=" + v
+			}
+		}
+		return clip(msg, maxMessageChars)
+	case linuxlogs.KindVsftpd:
+		return clip("vsftpd: "+f["message"], maxMessageChars)
+	}
+	if p := f["program"]; p != "" {
+		return clip(p+": "+f["message"], maxMessageChars)
+	}
+	return clip(f["message"], maxMessageChars)
+}

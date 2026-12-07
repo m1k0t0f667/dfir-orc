@@ -61,8 +61,11 @@ Import d'une collecte (ZIP Velociraptor, chiffré ou non ; archives `ORC_*.7z` ;
 | YARA | fichiers collectés | correspondances (signature-base + vos règles) |
 | IOC | timeline et détections des autres moteurs | correspondances avec les indicateurs du dossier et les IOC globaux ; relancé automatiquement après chaque autre moteur et à chaque modification des IOC |
 | Logs web | journaux Apache (2.2/2.4), nginx et PHP : access, ssl_access, ssl_request, error, ssl_error, rotations `.gz` | événements dans la timeline + détections Sigma : règles `webserver`/`apache`/`nginx` de SigmaHQ, règles plateforme (ex. PHP2Shell) et corrélations temporelles Sigma v2 |
+| Journaux Linux | `auth.log`/`secure`, `syslog`/`messages`, `kern.log`, `cron`, `audit.log` (auditd), `vsftpd.log`, historiques shell, rotations `.gz` | événements dans la timeline + détections Sigma : règles `product: linux` de SigmaHQ (auditd, sshd, sudo, cron, syslog…), règles plateforme (force brute SSH, connexion root) |
 
 Le moteur « Logs web » évalue les règles Sigma lui-même (sélections, modificateurs `contains`/`startswith`/`endswith`/`all`/`re`/`cidr`/`exists`, mots-clés, conditions complètes, corrélations `temporal`, `temporal_ordered` et `event_count`). Les journaux d'erreurs Apache 2.4 et nginx n'ayant pas de fuseau horaire, leur heure est recalée sur le décalage observé dans les journaux d'accès de la même machine (indiqué dans chaque événement). Les règles propres à la plateforme sont dans `backend/internal/weblogs/rules/`.
+
+Le moteur « Journaux Linux » place l'heure syslog (locale, sans année) avec le fuseau de la machine lu dans la collecte (`etc/localtime`, `etc/timezone`, `etc/sysconfig/clock`, sinon UTC) et l'année déduite de la date du fichier. Il découpe les messages sshd (`user`, `source_ip`, `outcome`…) et sudo (`USER`, `COMMAND`…), décode les valeurs hexadécimales d'auditd et donne le nom des appels système. Les enregistrements auditd de bas niveau (`SYSCALL`, `PATH`…) sont analysés mais ne vont dans la timeline que s'ils sont détectés. Les règles propres à la plateforme sont dans `backend/internal/linuxlogs/rules/`.
 
 Les journaux GetThis nommés `*.evtx_{GUID}.data` sont présentés aux moteurs
 dans une vue temporaire en liens physiques, sans modifier l'arbre de preuves.
@@ -171,4 +174,4 @@ make test
 - Le collecteur Velociraptor Linux ARM64 requiert glibc ≥ 2.38 sur la cible.
 - Sur macOS, un binaire repacké doit être signé ad hoc (`codesign --force -s -`) avant exécution ; les instructions sont rappelées sur la page du collecteur.
 - Modifier les ressources de `DFIR-ORC.exe` invalide sa signature Authenticode, exactement comme le `ToolEmbed` officiel.
-- Hayabusa et Chainsaw n'analysent que les EVTX : pour Linux et macOS, l'analyse repose sur la timeline des artefacts, YARA et le moteur « Logs web » (pas encore de Sigma sur journald/syslog).
+- Hayabusa et Chainsaw n'analysent que les EVTX. Pour Linux, le moteur « Journaux Linux » applique Sigma aux journaux texte ; journald (binaire) n'est pas lu, et les règles `process_creation`/`file_event` restent sans effet faute de télémétrie EDR. Pour macOS, l'analyse repose sur la timeline des artefacts et YARA.

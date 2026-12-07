@@ -188,3 +188,57 @@ func TestCorrelations(t *testing.T) {
 		t.Fatalf("event_count: %d", len(got))
 	}
 }
+
+func TestKeywordAllModifier(t *testing.T) {
+	r := one(t, `
+title: all keywords
+logsource: {product: linux, service: auditd}
+detection:
+  selection:
+    type: EXECVE
+  keywords_dd:
+    '|all':
+      - 'dd'
+      - 'if='
+  keywords_filter:
+    - 'of='
+  condition: selection and keywords_dd and not keywords_filter
+`)
+	if !r.Match(ev{f: map[string]string{"type": "EXECVE"}, raw: `type=EXECVE a0="dd" a1="if=/dev/sda"`}) {
+		t.Fatal("all keywords present must match")
+	}
+	if r.Match(ev{f: map[string]string{"type": "EXECVE"}, raw: `type=EXECVE a0="dd" a1="bs=1"`}) {
+		t.Fatal("one keyword missing must not match")
+	}
+	if r.Match(ev{f: map[string]string{"type": "EXECVE"}, raw: `type=EXECVE a0="dd" a1="if=/a" a2="of=/b"`}) {
+		t.Fatal("filter keyword must exclude")
+	}
+}
+
+func TestGlobSegments(t *testing.T) {
+	cases := []struct {
+		pat, in string
+		want    bool
+	}{
+		{"abc", "ABC", true},
+		{"abc", "abcd", false},
+		{"ab*", "ABxyz", true},
+		{"*yz", "abXYZ", true},
+		{"*b*", "abc", true},
+		{"a*c*e", "aXcYe", true},
+		{"a*c*e", "aXeYc", false},
+		{"ab*b", "ab", false},
+		{"ab*ba", "aba", false},
+		{"**", "", true},
+		{`a\*b*`, "a*bc", true},
+		{`a\*b*`, "axbc", false},
+		{`c:\\windows\\*`, `C:\Windows\x`, true},
+		{"a?c", "ABC", true},
+		{"a?c", "ac", false},
+	}
+	for _, c := range cases {
+		if got := globMatcher(c.pat)(&text{s: c.in}); got != c.want {
+			t.Errorf("glob %q sur %q = %v, attendu %v", c.pat, c.in, got, c.want)
+		}
+	}
+}

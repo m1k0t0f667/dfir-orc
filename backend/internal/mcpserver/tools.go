@@ -98,7 +98,7 @@ type updateCollectionInput struct {
 
 type analyzeInput struct {
 	ID       int64    `json:"id" jsonschema:"identifiant de la collecte"`
-	Engines  []string `json:"engines,omitempty" jsonschema:"moteurs : timeline, hayabusa, chainsaw, yara, weblogs, ioc (vide = tous sauf ioc, qui suit automatiquement les autres)"`
+	Engines  []string `json:"engines,omitempty" jsonschema:"moteurs : timeline, hayabusa, chainsaw, yara, weblogs, linuxlogs, ioc (vide = tous sauf ioc, qui suit automatiquement les autres)"`
 	Reingest bool     `json:"reingest,omitempty" jsonschema:"ré-extraire l'archive puis relancer toutes les analyses"`
 }
 
@@ -110,7 +110,7 @@ type waitInput struct {
 type findingsInput struct {
 	ID          int64    `json:"id" jsonschema:"identifiant de la collecte"`
 	Severity    []string `json:"severity,omitempty" jsonschema:"filtrer : critical, high, medium, low, informational"`
-	Engine      string   `json:"engine,omitempty" jsonschema:"filtrer par moteur : hayabusa, chainsaw, yara, weblogs, ioc"`
+	Engine      string   `json:"engine,omitempty" jsonschema:"filtrer par moteur : hayabusa, chainsaw, yara, weblogs, linuxlogs, ioc"`
 	Status      []string `json:"status,omitempty" jsonschema:"statuts de tri : new, in_progress, true_positive, false_positive, benign, suppressed, ou all (défaut : ouvertes)"`
 	Query       string   `json:"query,omitempty" jsonschema:"recherche texte (règle, cible, contenu)"`
 	Rule        string   `json:"rule,omitempty" jsonschema:"titre exact de règle"`

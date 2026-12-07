@@ -36,3 +36,4 @@ d'implémentation n'en a pas besoin.
 | [0009](0009-recherche-transverse-dossier.md) | Recherche transverse à l'échelle du dossier | Acceptée |
 | [0010](0010-tri-des-detections.md) | Tri des détections indépendant des passages d'analyse | Acceptée |
 | [0011](0011-ioc-et-chasse-retroactive.md) | Base d'IOC et chasse rétroactive comme moteur d'analyse | Acceptée |
+| [0012](0012-moteur-sigma-journaux-linux.md) | Moteur Sigma pour les journaux système Linux | Acceptée |
