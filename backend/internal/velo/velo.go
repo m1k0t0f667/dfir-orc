@@ -362,6 +362,48 @@ func specOS(os_, arch string) (string, string) {
 	return "", ""
 }
 
+// Spec returns the offline collector specification read by
+// `velociraptor collector`. collectorTemplate names the generated binary.
+func (r *BuildRequest) Spec(collectorTemplate string) map[string]any {
+	osName, _ := specOS(r.OS, r.Arch)
+	encScheme, encArgs := r.Encryption()
+	return map[string]any{
+		"OS": osName, "Artifacts": r.ArtifactParams(), "Target": "ZIP",
+		"EncryptionScheme": encScheme, "EncryptionArgs": encArgs,
+		// The spec schema requires real booleans (the CLI sample shows Y/N).
+		"OptVerbose": true, "OptBanner": true, "OptPrompt": false, "OptAdmin": true, "OptTempdir": "",
+		"OptLevel": r.Level, "OptConcurrency": r.Concurrency,
+		"OptFilenameTemplate": r.FilenameTemplate, "OptCollectorTemplate": collectorTemplate,
+		"OptFormat": r.Format, "OptOutputDirectory": r.OutputDirectory,
+		"OptCpuLimit": r.CPULimit, "OptProgressTimeout": r.ProgressTimeout, "OptTimeout": r.Timeout,
+		"OptVersion": "", "OptDeleteAtExit": false,
+	}
+}
+
+// ArtifactParams maps each selected artifact to its parameters.
+func (r *BuildRequest) ArtifactParams() map[string]map[string]string {
+	out := map[string]map[string]string{}
+	for _, a := range r.Artifacts {
+		p := a.Params
+		if p == nil {
+			p = map[string]string{}
+		}
+		out[a.Name] = p
+	}
+	return out
+}
+
+// Encryption returns the collection encryption scheme and its arguments.
+func (r *BuildRequest) Encryption() (string, map[string]string) {
+	switch {
+	case r.Certificate != "":
+		return "X509", map[string]string{"public_key": r.Certificate}
+	case r.Password != "":
+		return "Password", map[string]string{"password": r.Password}
+	}
+	return "None", map[string]string{}
+}
+
 type BuildResult struct {
 	Path     string
 	FileName string
@@ -386,39 +428,13 @@ func (s *Service) Build(ctx context.Context, req BuildRequest, outDir, baseName 
 	if err != nil {
 		return nil, err
 	}
-	osName, repack := specOS(req.OS, req.Arch)
+	_, repack := specOS(req.OS, req.Arch)
 	ext := ""
 	if req.OS == "windows" {
 		ext = ".exe"
 	}
 	tmpl := "dfirlab_" + fmt.Sprint(time.Now().UnixNano())
-	artifacts := map[string]map[string]string{}
-	for _, a := range req.Artifacts {
-		p := a.Params
-		if p == nil {
-			p = map[string]string{}
-		}
-		artifacts[a.Name] = p
-	}
-	encScheme, encArgs := "None", map[string]string{}
-	switch {
-	case req.Certificate != "":
-		encScheme, encArgs = "X509", map[string]string{"public_key": req.Certificate}
-	case req.Password != "":
-		encScheme, encArgs = "Password", map[string]string{"password": req.Password}
-	}
-	spec := map[string]any{
-		"OS": osName, "Artifacts": artifacts, "Target": "ZIP",
-		"EncryptionScheme": encScheme, "EncryptionArgs": encArgs,
-		// The spec schema requires real booleans (the CLI sample shows Y/N).
-		"OptVerbose": true, "OptBanner": true, "OptPrompt": false, "OptAdmin": true, "OptTempdir": "",
-		"OptLevel": req.Level, "OptConcurrency": req.Concurrency,
-		"OptFilenameTemplate": req.FilenameTemplate, "OptCollectorTemplate": tmpl,
-		"OptFormat": req.Format, "OptOutputDirectory": req.OutputDirectory,
-		"OptCpuLimit": req.CPULimit, "OptProgressTimeout": req.ProgressTimeout, "OptTimeout": req.Timeout,
-		"OptVersion": "", "OptDeleteAtExit": false,
-	}
-	specBytes, err := yaml.Marshal(spec)
+	specBytes, err := yaml.Marshal(req.Spec(tmpl))
 	if err != nil {
 		return nil, err
 	}

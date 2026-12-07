@@ -194,6 +194,16 @@ export function CollectorDetail() {
               Télécharger
             </a>
           )}
+          {can("analyst") && c.tool === "velociraptor" && (
+            <a
+              className="btn"
+              href={`/api/collectors/${c.id}/velociraptor-export`}
+              download
+              title="Spec, VQL de notebook et artefacts pour un serveur Velociraptor (ZIP)"
+            >
+              Export serveur Velociraptor
+            </a>
+          )}
           {can("analyst") && !busy(c.status) && (
             <button onClick={() => act.run(() => api.post(`/collectors/${c.id}/rebuild`)).then(reload)}>
               Regénérer avec les versions actuelles
