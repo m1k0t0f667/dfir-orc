@@ -377,8 +377,7 @@ export default function SourcesPage() {
         <div>
           <h1>Sources et mises à jour</h1>
           <p>
-            Tout ce dont dépendent la collecte et la détection est versionné ici : binaires, règles et définitions. Les nouvelles versions
-            sont installées sans redémarrage et utilisées dès la prochaine génération ou analyse.
+            Binaires, règles et définitions, versionnés. Une nouvelle version sert dès la prochaine génération ou analyse, sans redémarrage.
           </p>
         </div>
         {can("admin") && (

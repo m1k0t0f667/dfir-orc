@@ -77,7 +77,6 @@ export default function UsersPage() {
       <div className="page-head">
         <div>
           <h1>Utilisateurs</h1>
-          <p>Comptes et journal d'audit des actions sensibles.</p>
         </div>
         <button className="primary spacer" onClick={() => setEditing("new")}>
           Nouvel utilisateur

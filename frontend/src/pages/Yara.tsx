@@ -97,8 +97,7 @@ export default function YaraPage() {
         <div>
           <h1>Règles YARA</h1>
           <p>
-            Vos règles s'ajoutent à celles des <Link to="/sources">sources YARA</Link>. Le tout est compilé en un seul jeu, recompilé
-            automatiquement à chaque changement, et appliqué aux fichiers des collectes. Elles peuvent aussi être embarquées dans un
+            Compilées avec les <Link to="/sources">sources YARA</Link> en un seul jeu, appliqué aux fichiers des collectes. Embarquables dans un
             collecteur DFIR-ORC.
           </p>
         </div>

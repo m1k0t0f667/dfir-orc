@@ -37,7 +37,6 @@ export default function JobsPage() {
       <div className="page-head">
         <div>
           <h1>Tâches</h1>
-          <p>Traitements en arrière-plan : générations, extractions, analyses et mises à jour.</p>
         </div>
       </div>
       <ErrorNote error={error} />

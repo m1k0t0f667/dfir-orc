@@ -77,8 +77,7 @@ export default function Collectors() {
         <div>
           <h1>Collecteurs</h1>
           <p>
-            Binaires autonomes à exécuter sur les machines à investiguer. Ils produisent une archive à importer dans{" "}
-            <Link to="/collections">Collectes</Link>.
+            À lancer sur les machines à investiguer. L'archive produite s'importe dans <Link to="/collections">Collectes</Link>.
           </p>
         </div>
         {can("analyst") && (

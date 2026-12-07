@@ -478,8 +478,7 @@ export default function LibraryPage() {
     <div className="stack">
       <div className="page-head">
         <div>
-          <h1>Bibliothèque de collecte</h1>
-          <p>Profils réutilisables, certificats de scellement et artefacts maison utilisés par le constructeur de collecteurs.</p>
+          <h1>Bibliothèque</h1>
         </div>
       </div>
       <div className="tabs">

@@ -29,7 +29,7 @@ function Login() {
     <div className="login">
       <form className="panel" onSubmit={submit}>
         <div className="panel-head">
-          <img src="/icon.svg" alt="" width={28} height={28} />
+          <img src="/icon.svg" alt="" width={22} height={22} />
           <h2>DFIR Lab</h2>
         </div>
         <div className="panel-body stack">
