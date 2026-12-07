@@ -22,6 +22,8 @@ interface Dash {
   last_auto_update: string | null;
 }
 
+const plural = (n: number, one: string, many: string) => `${n.toLocaleString("fr-FR")} ${n > 1 ? many : one}`;
+
 export default function Dashboard() {
   const { data, error } = useLoad(() => api.get<Dash>("/dashboard"), [], { pollMs: 15000 });
   if (!data) return <ErrorNote error={error} />;
@@ -31,7 +33,6 @@ export default function Dashboard() {
       <div className="page-head">
         <div>
           <h1>Tableau de bord</h1>
-          <p>Vue d'ensemble des collectes analysées et de l'état des outils et règles de détection.</p>
         </div>
         <div className="spacer row">
           <Link className="btn" to="/collections">
@@ -44,21 +45,21 @@ export default function Dashboard() {
       </div>
 
       <div className="stats-row">
-        <Link to="/cases" className="panel stat">
+        <Link to="/cases" className="stat">
+          <span>Dossiers ouverts</span>
           <b>{data.open_cases}</b>
-          <span className="muted">dossiers ouverts</span>
         </Link>
-        <Link to="/collections" className="panel stat">
+        <Link to="/collections" className="stat">
+          <span>Collectes</span>
           <b>{data.collections}</b>
-          <span className="muted">collectes</span>
         </Link>
-        <Link to="/collectors" className="panel stat">
+        <Link to="/collectors" className="stat">
+          <span>Collecteurs</span>
           <b>{data.collectors}</b>
-          <span className="muted">collecteurs générés</span>
         </Link>
-        <Link to="/jobs" className="panel stat">
+        <Link to="/jobs" className="stat">
+          <span>Tâches en cours</span>
           <b>{data.active_jobs}</b>
-          <span className="muted">tâches en cours</span>
         </Link>
       </div>
 
@@ -89,18 +90,24 @@ export default function Dashboard() {
           </div>
           <div className="panel-body stack-s">
             {s.not_installed > 0 && (
-              <div className="notice warn">
-                {s.not_installed} source(s) pas encore installée(s) — l'installation se fait en arrière-plan.
+              <div className="status-line warn">
+                {plural(s.not_installed, "source en cours d'installation", "sources en cours d'installation")}
               </div>
             )}
-            {s.errors > 0 && <div className="notice err">{s.errors} source(s) en erreur lors de la dernière mise à jour.</div>}
+            {s.errors > 0 && (
+              <div className="status-line err">
+                {plural(s.errors, "source en échec à la dernière mise à jour", "sources en échec à la dernière mise à jour")}
+              </div>
+            )}
             {s.updates_available > 0 ? (
-              <div className="notice warn">{s.updates_available} mise(s) à jour disponible(s).</div>
+              <div className="status-line warn">
+                <Link to="/sources">{plural(s.updates_available, "mise à jour disponible", "mises à jour disponibles")}</Link>
+              </div>
             ) : (
-              <div className="notice ok">Toutes les sources actives sont à jour.</div>
+              <div className="status-line ok">Sources à jour</div>
             )}
             <span className="muted small">
-              {s.total} sources · dernière mise à jour automatique {fmtAgo(data.last_auto_update)}
+              {s.total} sources, vérifiées automatiquement {fmtAgo(data.last_auto_update)}
             </span>
           </div>
         </section>
@@ -111,7 +118,7 @@ export default function Dashboard() {
           <h2>Détections critiques et élevées</h2>
         </div>
         {data.top_findings.length === 0 ? (
-          <Empty title="Aucune détection critique ou élevée">Importez une collecte pour lancer les analyses.</Empty>
+          <Empty title="Rien de critique ni d'élevé">Les détections apparaissent ici après l'import d'une collecte.</Empty>
         ) : (
           <div className="table-wrap">
             <table>

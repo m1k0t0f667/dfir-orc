@@ -57,7 +57,6 @@ export default function Cases() {
       <div className="page-head">
         <div>
           <h1>Dossiers</h1>
-          <p>Regroupez collecteurs et collectes par incident.</p>
         </div>
         {can("analyst") && (
           <button className="primary spacer" onClick={() => setCreating(true)}>
