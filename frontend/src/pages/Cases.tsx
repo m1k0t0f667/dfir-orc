@@ -7,6 +7,7 @@ import { Drawer, Empty, ErrorNote, JsonView, Modal, Pager, fmtDate, iocTypeLabel
 import { Case, CaseEvent, Collection, IOC_TYPES, PivotHost } from "../types";
 import { CollectionsTable } from "./Collections";
 import { CollectorsTable } from "./Collectors";
+import { CaseStack } from "./CaseStack";
 import { IocPanel } from "./Iocs";
 
 function CaseDialog({ initial, onClose, onSaved }: { initial?: Case; onClose: () => void; onSaved: (c: Case) => void }) {
@@ -224,6 +225,7 @@ export function CaseDetail() {
           }}
         />
       )}
+      {tab === "rare" && <CaseStack caseId={Number(id)} onPivot={(q) => pivot(q, "")} />}
       {tab === "iocs" && <IocPanel caseId={Number(id)} onPivot={pivot} />}
       {editing && (
         <CaseDialog
@@ -239,12 +241,13 @@ export function CaseDetail() {
   );
 }
 
-type CaseTab = "overview" | "findings" | "timeline" | "pivot" | "iocs";
+type CaseTab = "overview" | "findings" | "timeline" | "pivot" | "rare" | "iocs";
 const caseTabs: Record<CaseTab, string> = {
   overview: "Vue d'ensemble",
   findings: "Détections",
   timeline: "Timeline du dossier",
   pivot: "Pivot",
+  rare: "Valeurs rares",
   iocs: "IOC",
 };
 

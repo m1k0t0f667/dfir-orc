@@ -67,6 +67,16 @@ func (f *fakeAPI) handler(t *testing.T) http.Handler {
 		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 		_, _ = w.Write([]byte("# Rapport d'incident : X\n"))
 	}))
+	mux.HandleFunc("GET /api/cases/4/stack/fields", auth(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"fields": []map[string]any{
+			{"field": "fields.cmdline", "path": []string{"fields", "cmdline"}},
+			{"field": "file", "path": []string{"file"}},
+		}})
+	}))
+	mux.HandleFunc("GET /api/cases/4/stack", auth(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"field": r.URL.Query()["field"], "normalize": r.URL.Query().Get("normalize"),
+			"max_hosts": r.URL.Query().Get("max_hosts")})
+	}))
 	mux.HandleFunc("GET /api/cases", auth(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`[{"id":3,"name":"CMNSMS","collections":4}]`))
 	}))
@@ -174,7 +184,7 @@ func TestToolsListed(t *testing.T) {
 	}
 	for _, n := range []string{"list_cases", "create_case", "upload_collection", "wait_for_collection", "analyze_collection",
 		"findings_summary", "list_findings", "search_timeline", "list_files", "download_file", "build_collector",
-		"download_collector", "list_sources", "dashboard", "case_report"} {
+		"download_collector", "list_sources", "dashboard", "case_report", "stack_values"} {
 		if !names[n] {
 			t.Errorf("missing tool %s", n)
 		}
@@ -261,5 +271,17 @@ func TestCaseReport(t *testing.T) {
 	r := call(t, cs, "case_report", map[string]any{"id": 4})
 	if r["markdown"] != "# Rapport d'incident : X\n" {
 		t.Fatalf("report: %v", r)
+	}
+}
+
+func TestStackValues(t *testing.T) {
+	cs := session(t, &fakeAPI{}, t.TempDir())
+	r := call(t, cs, "stack_values", map[string]any{"case_id": 4, "artifact": "LinuxLogs.Audit"})
+	if f, _ := r["field"].([]any); len(f) != 2 || f[0] != "fields" || f[1] != "cmdline" || r["normalize"] != "1" || r["max_hosts"] != "1" {
+		t.Fatalf("champ suggéré : %v", r)
+	}
+	r = call(t, cs, "stack_values", map[string]any{"case_id": 4, "artifact": "LinuxLogs.Audit", "field": "file", "exact": true, "max_hosts": 2})
+	if f, _ := r["field"].([]any); len(f) != 1 || f[0] != "file" || r["normalize"] != "" || r["max_hosts"] != "2" {
+		t.Fatalf("champ explicite : %v", r)
 	}
 }

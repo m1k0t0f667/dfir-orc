@@ -39,3 +39,4 @@ d'implémentation n'en a pas besoin.
 | [0012](0012-moteur-sigma-journaux-linux.md) | Moteur Sigma pour les journaux système Linux | Acceptée |
 | [0013](0013-rapport-d-incident.md) | Rapport d'incident généré à partir du tri | Acceptée |
 | [0014](0014-deverrouillage-archive-protegee.md) | Déverrouillage des archives protégées après l'import | Acceptée |
+| [0015](0015-valeurs-rares-entre-machines.md) | Valeurs rares entre machines (stacking) | Acceptée |

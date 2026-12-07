@@ -86,6 +86,7 @@ Un dossier regroupe les collectes de plusieurs machines ; ses onglets travaillen
 - **Détections** de toutes les machines, regroupées par règle avec le nombre de machines touchées.
 - **Timeline du dossier** : les timelines fusionnées, chaque événement marqué de sa machine.
 - **Pivot** : pour une IP, un domaine, un hash ou un compte, où et quand il apparaît, machine par machine (en respectant les frontières : `10.1.2.3` ne trouve pas `10.1.2.30`).
+- **Valeurs rares** (*stacking*) : pour un artefact (services, tâches planifiées, exécutables, commandes…) et un champ suggéré automatiquement, les valeurs présentes sur une seule machine (ou sur N au plus), les plus rares d'abord. L'option « normaliser » regroupe les chemins de profils (`C:\Users\alice\…`, `/home/bob/…`), les GUID et les identifiants hexadécimaux. Chaque valeur se pivote en un clic.
 - **IOC** : indicateurs saisis ou importés (liste, CSV, valeurs « défanguées »), cherchés dans toutes les collectes existantes puis dans chaque nouvelle collecte, automatiquement. Les correspondances sont des détections du moteur « IOC ».
 
 **Tri des détections** : statut (à traiter, en cours, vrai positif, faux positif, bénin), analyste assigné et commentaire, par détection, par sélection ou pour toute une règle. Une règle bruyante peut être *supprimée* pour un dossier (ou toute la plateforme, par un administrateur) : ses détections présentes et futures sont masquées. Le tri est rattaché à une empreinte stable de la détection : il survit aux relances d'analyse et aux mises à jour de règles. Les compteurs n'affichent que les détections ouvertes.
@@ -164,7 +165,7 @@ Claude Desktop (`claude_desktop_config.json`, Windows) :
              "DFIRLAB_USERNAME": "analyste", "DFIRLAB_PASSWORD": "..." } } } }
 ```
 
-Outils : `dashboard`, `list_cases`, `create_case`, `list_collections`, `get_collection`, `upload_collection` (fichier local), `update_collection`, `analyze_collection`, `wait_for_collection`, `findings_summary`, `list_findings`, `list_artifacts`, `search_timeline`, `list_files`, `download_file`, `list_profiles`, `list_collectors`, `build_collector`, `download_collector`, `list_sources`, ainsi que les outils d'enquête de dossier dont `case_report` (rapport d'incident en Markdown). Aucun outil de suppression n'est exposé ; les résultats sont paginés et les détails bruts (`include_data`) ne sont renvoyés qu'à la demande.
+Outils : `dashboard`, `list_cases`, `create_case`, `list_collections`, `get_collection`, `upload_collection` (fichier local), `update_collection`, `analyze_collection`, `wait_for_collection`, `findings_summary`, `list_findings`, `list_artifacts`, `search_timeline`, `list_files`, `download_file`, `list_profiles`, `list_collectors`, `build_collector`, `download_collector`, `list_sources`, ainsi que les outils d'enquête de dossier dont `case_report` (rapport d'incident en Markdown), `stack_values` (valeurs rares entre machines). Aucun outil de suppression n'est exposé ; les résultats sont paginés et les détails bruts (`include_data`) ne sont renvoyés qu'à la demande.
 
 ## Développement
 

@@ -24,7 +24,7 @@ type Options struct {
 
 const instructions = `DFIR Lab : plateforme de collecte et d'analyse forensique (collecteurs Velociraptor / DFIR-ORC, analyses Hayabusa, Chainsaw, YARA, logs web Sigma, timeline).
 Flux habituel : list_cases / create_case -> upload_collection (fichier local) -> wait_for_collection -> findings_summary puis list_findings -> search_timeline pour le contexte.
-Enquête multi-machines : case_findings_summary, search_case_timeline et pivot travaillent sur toutes les collectes d'un dossier ; add_iocs chasse des indicateurs partout ; triage_findings qualifie les détections (les listes masquent par défaut faux positifs et règles supprimées). case_report produit le rapport d'incident à partir des détections confirmées.
+Enquête multi-machines : case_findings_summary, search_case_timeline et pivot travaillent sur toutes les collectes d'un dossier ; add_iocs chasse des indicateurs partout ; triage_findings qualifie les détections (les listes masquent par défaut faux positifs et règles supprimées). case_report produit le rapport d'incident à partir des détections confirmées. stack_values fait ressortir ce qui n'existe que sur une ou deux machines.
 Les horodatages sont en UTC. Les analyses se lancent automatiquement à l'import ; analyze_collection sert à les relancer (par exemple après mise à jour des règles : champ "outdated" de get_collection).
 Aucune suppression n'est possible via ce serveur.`
 
