@@ -113,11 +113,76 @@ export default function Cases() {
   );
 }
 
+const TLPS = [
+  ["clear", "TLP:CLEAR — diffusion libre"],
+  ["green", "TLP:GREEN — communauté"],
+  ["amber", "TLP:AMBER — organisation et ses clients"],
+  ["amber+strict", "TLP:AMBER+STRICT — organisation seulement"],
+  ["red", "TLP:RED — destinataires nommés"],
+] as const;
+
+// Export of the case's indicators for MISP or a STIX 2.1 consumer (ADR 0016).
+function ExportDialog({ caseId, onClose }: { caseId: string; onClose: () => void }) {
+  const [format, setFormat] = useState<"misp" | "stix">("misp");
+  const [tlp, setTlp] = useState("amber");
+  const [seen, setSeen] = useState(false);
+  const [users, setUsers] = useState(false);
+  const q = new URLSearchParams({ format, tlp });
+  if (seen) q.set("scope", "seen");
+  if (users) q.set("users", "1");
+  return (
+    <Modal
+      title="Exporter les IOC"
+      onClose={onClose}
+      footer={
+        <a className="btn primary" href={`/api/cases/${caseId}/export?${q}`} onClick={onClose}>
+          Télécharger
+        </a>
+      }
+    >
+      <div className="stack">
+        <p className="muted small">
+          Seuls les indicateurs sortent : IOC du dossier et IOC globaux retrouvés dans ses collectes. Ni machines, ni événements, ni détections.
+          Les IOC désactivés ne sont pas exportés.
+        </p>
+        <div className="segmented">
+          <button className={format === "misp" ? "on" : ""} onClick={() => setFormat("misp")}>
+            Événement MISP
+          </button>
+          <button className={format === "stix" ? "on" : ""} onClick={() => setFormat("stix")}>
+            Bundle STIX 2.1
+          </button>
+        </div>
+        <label className="field">
+          Marquage
+          <select value={tlp} onChange={(e) => setTlp(e.target.value)}>
+            {TLPS.map(([v, l]) => (
+              <option key={v} value={v}>
+                {l}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={seen} onChange={(e) => setSeen(e.target.checked)} /> Seulement les IOC retrouvés dans le dossier
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={users} onChange={(e) => setUsers(e.target.checked)} /> Inclure les comptes utilisateurs (souvent des
+          noms de salariés)
+        </label>
+        {format === "stix" && <p className="muted small">Les chaînes libres n'ont pas d'équivalent STIX et sont omises.</p>}
+        {format === "misp" && <p className="muted small">Distribution « votre organisation seulement » ; à importer via « Add event from JSON ».</p>}
+      </div>
+    </Modal>
+  );
+}
+
 export function CaseDetail() {
   const { id } = useParams();
   const { can } = useAuth();
   const nav = useNavigate();
   const [editing, setEditing] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [params, setParams] = useSearchParams();
   const tab = (params.get("tab") as CaseTab) || "overview";
   const setTab = (t: CaseTab) => {
@@ -155,6 +220,9 @@ export function CaseDetail() {
           <a className="btn" href={`/api/cases/${id}/report?format=md`} title="Rapport au format Markdown">
             Markdown
           </a>
+          <button onClick={() => setExporting(true)} title="IOC du dossier pour MISP ou STIX 2.1">
+            Exporter les IOC
+          </button>
           {can("analyst") && (
             <>
               <button onClick={() => setEditing(true)}>Modifier</button>
@@ -227,6 +295,7 @@ export function CaseDetail() {
       )}
       {tab === "rare" && <CaseStack caseId={Number(id)} onPivot={(q) => pivot(q, "")} />}
       {tab === "iocs" && <IocPanel caseId={Number(id)} onPivot={pivot} />}
+      {exporting && <ExportDialog caseId={id!} onClose={() => setExporting(false)} />}
       {editing && (
         <CaseDialog
           initial={data}

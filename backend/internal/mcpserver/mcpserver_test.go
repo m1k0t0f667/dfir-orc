@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -66,6 +67,11 @@ func (f *fakeAPI) handler(t *testing.T) http.Handler {
 		}
 		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 		_, _ = w.Write([]byte("# Rapport d'incident : X\n"))
+	}))
+	mux.HandleFunc("GET /api/cases/4/export", auth(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"type":"bundle","format":%q,"tlp":%q,"scope":%q}`, q.Get("format"), q.Get("tlp"), q.Get("scope"))
 	}))
 	mux.HandleFunc("GET /api/cases/4/stack/fields", auth(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"fields": []map[string]any{
@@ -184,7 +190,7 @@ func TestToolsListed(t *testing.T) {
 	}
 	for _, n := range []string{"list_cases", "create_case", "upload_collection", "wait_for_collection", "analyze_collection",
 		"findings_summary", "list_findings", "search_timeline", "list_files", "download_file", "build_collector",
-		"download_collector", "list_sources", "dashboard", "case_report", "stack_values"} {
+		"download_collector", "list_sources", "dashboard", "case_report", "stack_values", "export_iocs"} {
 		if !names[n] {
 			t.Errorf("missing tool %s", n)
 		}
@@ -283,5 +289,14 @@ func TestStackValues(t *testing.T) {
 	r = call(t, cs, "stack_values", map[string]any{"case_id": 4, "artifact": "LinuxLogs.Audit", "field": "file", "exact": true, "max_hosts": 2})
 	if f, _ := r["field"].([]any); len(f) != 1 || f[0] != "file" || r["normalize"] != "" || r["max_hosts"] != "2" {
 		t.Fatalf("champ explicite : %v", r)
+	}
+}
+
+func TestExportIOCs(t *testing.T) {
+	cs := session(t, &fakeAPI{}, t.TempDir())
+	r := call(t, cs, "export_iocs", map[string]any{"case_id": 4, "format": "stix", "tlp": "green", "seen": true})
+	doc, _ := r["document"].(map[string]any)
+	if doc["type"] != "bundle" || doc["format"] != "stix" || doc["tlp"] != "green" || doc["scope"] != "seen" {
+		t.Fatalf("export : %v", r)
 	}
 }

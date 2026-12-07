@@ -153,7 +153,13 @@ function IocDialog({ caseId, onClose, onDone }: { caseId?: number; onClose: () =
   const [severity, setSeverity] = useState("high");
   const [source, setSource] = useState("");
   const [global, setGlobal] = useState(!caseId);
-  const [result, setResult] = useState<{ added: number; existing: number; errors: { line: number; value: string; error: string }[] } | null>(null);
+  const [result, setResult] = useState<{
+    format: string;
+    added: number;
+    existing: number;
+    errors: { line?: number; ref?: string; value: string; error: string }[];
+    skipped: Record<string, number>;
+  } | null>(null);
   const act = useAction();
   const scope = global ? null : caseId ?? null;
   const submit = () =>
@@ -163,7 +169,7 @@ function IocDialog({ caseId, onClose, onDone }: { caseId?: number; onClose: () =
           .run(() => api.post<typeof result>("/iocs/import", { case_id: scope, text, severity, source }))
           .then((r) => {
             if (!r) return;
-            if (r.errors.length === 0) onDone();
+            if (r.errors.length === 0 && Object.keys(r.skipped ?? {}).length === 0) onDone();
             else setResult(r);
           });
   return (
@@ -188,18 +194,29 @@ function IocDialog({ caseId, onClose, onDone }: { caseId?: number; onClose: () =
       {result ? (
         <div className="stack">
           <div className="notice ok">
+            {result.format !== "text" && `Document ${result.format.toUpperCase()} : `}
             {result.added} IOC ajoutés, {result.existing} déjà présents.
           </div>
-          <div className="notice err">
-            {result.errors.length} ligne(s) ignorée(s) :
-            <ul>
-              {result.errors.slice(0, 50).map((e, i) => (
-                <li key={i}>
-                  ligne {e.line} {e.value && <span className="mono">{e.value}</span>} — {e.error}
-                </li>
-              ))}
-            </ul>
-          </div>
+          {Object.keys(result.skipped ?? {}).length > 0 && (
+            <div className="notice">
+              Types non pris en charge, ignorés :{" "}
+              {Object.entries(result.skipped)
+                .map(([t, n]) => `${t} (${n})`)
+                .join(", ")}
+            </div>
+          )}
+          {result.errors.length > 0 && (
+            <div className="notice err">
+              {result.errors.length} entrée(s) rejetée(s) :
+              <ul>
+                {result.errors.slice(0, 50).map((e, i) => (
+                  <li key={i}>
+                    {e.ref ?? (e.line ? `ligne ${e.line}` : "")} {e.value && <span className="mono">{e.value}</span>} — {e.error}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       ) : (
         <div className="stack">
@@ -208,7 +225,7 @@ function IocDialog({ caseId, onClose, onDone }: { caseId?: number; onClose: () =
               Un IOC
             </button>
             <button className={mode === "bulk" ? "on" : ""} onClick={() => setMode("bulk")}>
-              Liste ou CSV
+              Liste, CSV, MISP ou STIX
             </button>
           </div>
           {mode === "one" ? (
@@ -236,17 +253,30 @@ function IocDialog({ caseId, onClose, onDone }: { caseId?: number; onClose: () =
               </label>
             </>
           ) : (
-            <label className="field">
-              Une valeur par ligne, ou CSV « type,valeur,description ». Les valeurs « défanguées » (hxxp, [.]) sont acceptées ; le type est deviné
-              quand il manque.
-              <textarea
-                className="mono"
-                style={{ minHeight: 200 }}
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                placeholder={"203.0.113.66\nevil[.]example.com\nhash,d41d8cd98f00b204e9800998ecf8427e,dropper\npath,/var/www/html/93/model/x.php,webshell"}
-              />
-            </label>
+            <>
+              <label className="field">
+                Une valeur par ligne, ou CSV « type,valeur,description ». Les valeurs « défanguées » (hxxp, [.]) sont acceptées ; le type est deviné
+                quand il manque. Un événement MISP ou un bundle STIX 2.x (JSON) est aussi accepté, collé ou chargé depuis un fichier.
+                <textarea
+                  className="mono"
+                  style={{ minHeight: 200 }}
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                  placeholder={"203.0.113.66\nevil[.]example.com\nhash,d41d8cd98f00b204e9800998ecf8427e,dropper\npath,/var/www/html/93/model/x.php,webshell"}
+                />
+              </label>
+              <label className="field">
+                Charger un fichier (liste, CSV, MISP ou STIX)
+                <input
+                  type="file"
+                  accept=".json,.txt,.csv,application/json,text/plain,text/csv"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) f.text().then(setText);
+                  }}
+                />
+              </label>
+            </>
           )}
           <div className="row">
             <label className="field">

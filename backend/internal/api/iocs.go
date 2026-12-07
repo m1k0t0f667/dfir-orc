@@ -14,6 +14,7 @@ import (
 
 	"github.com/hbriffaux/dfir-orc/backend/internal/analysis"
 	"github.com/hbriffaux/dfir-orc/backend/internal/auth"
+	"github.com/hbriffaux/dfir-orc/backend/internal/cti"
 	"github.com/hbriffaux/dfir-orc/backend/internal/httpx"
 )
 
@@ -37,6 +38,9 @@ type iocRow struct {
 	Hosts       int        `json:"hosts"`
 	LastSeen    *time.Time `json:"last_seen"`
 }
+
+// maxIOCImport bounds the IOCs added by one import.
+const maxIOCImport = 10000
 
 var validSeverities = map[string]bool{"critical": true, "high": true, "medium": true, "low": true, "informational": true}
 
@@ -165,6 +169,7 @@ func (s *Server) createIOC(w http.ResponseWriter, r *http.Request) error {
 //	type,value[,description]
 //
 // Blank lines and lines starting with # are ignored; existing IOCs are skipped.
+// A JSON text is read as a MISP event or a STIX bundle instead (ADR 0016).
 func (s *Server) importIOCs(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
 		CaseID   *int64 `json:"case_id"`
@@ -182,69 +187,107 @@ func (s *Server) importIOCs(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	type lineErr struct {
-		Line  int    `json:"line"`
+		Line  int    `json:"line,omitempty"`
+		Ref   string `json:"ref,omitempty"`
 		Value string `json:"value"`
 		Error string `json:"error"`
 	}
 	var added, existing int
 	errs := []lineErr{}
-	cr := csv.NewReader(strings.NewReader(in.Text))
-	cr.FieldsPerRecord = -1
-	cr.LazyQuotes = true
-	cr.Comment = '#'
-	cr.TrimLeadingSpace = true
 	uid := auth.FromContext(r.Context()).ID
-	for line := 1; ; line++ {
-		rec, err := cr.Read()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			errs = append(errs, lineErr{Line: line, Error: err.Error()})
-			continue
-		}
-		if len(rec) == 0 || strings.TrimSpace(strings.Join(rec, "")) == "" {
-			continue
-		}
-		it := iocInput{CaseID: in.CaseID, Severity: in.Severity, Source: in.Source}
-		if len(rec) >= 2 && (validIOCType(strings.ToLower(strings.TrimSpace(rec[0]))) || strings.EqualFold(strings.TrimSpace(rec[0]), "auto")) {
-			it.Type, it.Value = strings.ToLower(strings.TrimSpace(rec[0])), rec[1]
-			if len(rec) >= 3 {
-				it.Description = rec[2]
-			}
-		} else if len(rec) >= 2 && strings.EqualFold(strings.TrimSpace(rec[0]), "type") {
-			continue // header
-		} else {
-			it.Value = rec[0]
-			if len(rec) >= 2 {
-				it.Description = rec[1]
-			}
-		}
+	// insert adds one IOC; false stops the import at the limit.
+	insert := func(le lineErr, it iocInput) bool {
 		if err := it.prepare(); err != nil {
-			errs = append(errs, lineErr{Line: line, Value: it.Value, Error: err.Error()})
-			continue
+			le.Value, le.Error = it.Value, err.Error()
+			errs = append(errs, le)
+			return true
 		}
 		tag, err := s.DB.Exec(r.Context(), `INSERT INTO iocs (case_id, type, value, description, severity, source, created_by)
 			VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`, it.CaseID, it.Type, it.Value, it.Description, it.Severity, it.Source, uid)
 		if err != nil {
-			errs = append(errs, lineErr{Line: line, Value: it.Value, Error: err.Error()})
-			continue
+			le.Value, le.Error = it.Value, err.Error()
+			errs = append(errs, le)
+			return true
 		}
 		if tag.RowsAffected() == 0 {
 			existing++
 		} else {
 			added++
 		}
-		if added+existing > 10000 {
-			errs = append(errs, lineErr{Line: line, Error: "import limité à 10 000 IOC"})
-			break
+		if added+existing >= maxIOCImport {
+			errs = append(errs, lineErr{Error: "import limité à 10 000 IOC"})
+			return false
+		}
+		return true
+	}
+
+	format := "text"
+	var skipped map[string]int
+	if cti.LooksLikeJSON(in.Text) {
+		// MISP event or STIX bundle (ADR 0016).
+		p, err := cti.Parse([]byte(in.Text))
+		if err != nil {
+			return httpx.Errorf(http.StatusBadRequest, "document JSON non reconnu : "+err.Error())
+		}
+		format, skipped = p.Format, p.Skipped
+		source := in.Source
+		if source == "" {
+			source = strings.ToUpper(p.Format)
+			if p.Title != "" {
+				source += " : " + p.Title
+			}
+		}
+		for _, c := range p.Candidates {
+			it := iocInput{CaseID: in.CaseID, Type: c.Type, Value: c.Value, Description: c.Description, Severity: in.Severity, Source: source}
+			if !insert(lineErr{Ref: c.Ref}, it) {
+				break
+			}
+		}
+	} else {
+		cr := csv.NewReader(strings.NewReader(in.Text))
+		cr.FieldsPerRecord = -1
+		cr.LazyQuotes = true
+		cr.Comment = '#'
+		cr.TrimLeadingSpace = true
+		for line := 1; ; line++ {
+			rec, err := cr.Read()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				errs = append(errs, lineErr{Line: line, Error: err.Error()})
+				continue
+			}
+			if len(rec) == 0 || strings.TrimSpace(strings.Join(rec, "")) == "" {
+				continue
+			}
+			it := iocInput{CaseID: in.CaseID, Severity: in.Severity, Source: in.Source}
+			if len(rec) >= 2 && (validIOCType(strings.ToLower(strings.TrimSpace(rec[0]))) || strings.EqualFold(strings.TrimSpace(rec[0]), "auto")) {
+				it.Type, it.Value = strings.ToLower(strings.TrimSpace(rec[0])), rec[1]
+				if len(rec) >= 3 {
+					it.Description = rec[2]
+				}
+			} else if len(rec) >= 2 && strings.EqualFold(strings.TrimSpace(rec[0]), "type") {
+				continue // header
+			} else {
+				it.Value = rec[0]
+				if len(rec) >= 2 {
+					it.Description = rec[1]
+				}
+			}
+			if !insert(lineErr{Line: line}, it) {
+				break
+			}
 		}
 	}
-	auth.Audit(r.Context(), s.DB, "ioc.import", "", map[string]any{"case_id": in.CaseID, "added": added, "existing": existing, "errors": len(errs)})
+	auth.Audit(r.Context(), s.DB, "ioc.import", "", map[string]any{"case_id": in.CaseID, "format": format, "added": added, "existing": existing, "errors": len(errs)})
 	if added > 0 {
 		s.huntAfterIOCChange(r.Context(), in.CaseID)
 	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"added": added, "existing": existing, "errors": errs})
+	if skipped == nil {
+		skipped = map[string]int{}
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"format": format, "added": added, "existing": existing, "errors": errs, "skipped": skipped})
 	return nil
 }
 
