@@ -35,6 +35,7 @@ const (
 	RoleOrcCapsule            = "orc-capsule"
 	RoleOrcConfig             = "orc-config"
 	RoleOrcTools              = "orc-tools"
+	RoleUAC                   = "uac"
 	RoleHayabusaBin           = "hayabusa-bin"
 	RoleHayabusaRules         = "hayabusa-rules"
 	RoleChainsawBin           = "chainsaw-bin"
@@ -51,6 +52,7 @@ var Roles = map[string]string{
 	RoleOrcCapsule:            CategoryTool,
 	RoleOrcConfig:             CategoryCollection,
 	RoleOrcTools:              CategoryCollection,
+	RoleUAC:                   CategoryTool,
 	RoleHayabusaBin:           CategoryTool,
 	RoleHayabusaRules:         CategoryDetection,
 	RoleChainsawBin:           CategoryTool,
@@ -167,6 +169,12 @@ func Builtins() []Source {
 			Description: "Module PowerShell de détection de persistance utilisé par la configuration ORC.",
 			Category:    CategoryCollection, Role: RoleOrcTools,
 			Spec: Spec{Type: TypeGitHubRepo, Repo: "last-byte/PersistenceSniper", Ref: "main", Subpaths: []string{"PersistenceSniper"}},
+		},
+		{
+			ID: "uac", Name: "UAC",
+			Description: "Unix-like Artifacts Collector : collecteur en shell pour Linux, macOS, ESXi, AIX, Solaris et BSD.",
+			Category:    CategoryTool, Role: RoleUAC,
+			Spec: Spec{Type: TypeGitHubRelease, Repo: "tclahr/uac", Assets: []string{"uac-{version}.tar.gz"}, Entry: "uac"},
 		},
 		{
 			ID: "hayabusa", Name: "Hayabusa",

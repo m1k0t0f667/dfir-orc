@@ -169,7 +169,15 @@ func unpack(ctx context.Context, upload, dir, password string, keys []sealing.Ke
 		pass = password
 	}
 	st := &extractStats{}
-	if err := extract(ctx, upload, dir, pass, st); err != nil {
+	if isGzip(upload) || isTar(upload) {
+		// UAC output (uac-<host>-<os>-<timestamp>.tar.gz) or another tarball.
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, err
+		}
+		if err := extractTar(ctx, upload, dir, st); err != nil {
+			return nil, fmt.Errorf("extraction : %w", err)
+		}
+	} else if err := extract(ctx, upload, dir, pass, st); err != nil {
 		return nil, fmt.Errorf("extraction : %w", err)
 	}
 	// Encrypted containers hold the real collection in data.zip.
@@ -179,6 +187,20 @@ func unpack(ctx context.Context, upload, dir, password string, keys []sealing.Ke
 		}
 		_ = os.Remove(dz)
 		_ = os.Remove(filepath.Join(dir, "metadata.json"))
+	}
+	uacMeta := map[string]any{}
+	if err := unwrapUAC(ctx, dir, st, uacMeta); err != nil {
+		return nil, err
+	}
+	if isUAC(dir) {
+		// Checked before the DFIR-ORC pass, which would unpack every .7z
+		// collected from the system.
+		det := detectUAC(dir, upload)
+		for k, v := range uacMeta {
+			det.Meta[k] = v
+		}
+		st.record(det.Meta)
+		return det, nil
 	}
 	if isVelociraptor(dir) {
 		det := detectVelociraptor(dir)

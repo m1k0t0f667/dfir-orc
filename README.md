@@ -2,7 +2,7 @@
 
 # DFIR Lab
 
-Plateforme web (Go + React, PostgreSQL, Docker) pour **générer des collecteurs forensiques** Velociraptor et DFIR-ORC et **analyser les artefacts** qu'ils produisent (Windows, Linux, macOS), sur les architectures **amd64 et arm64**.
+Plateforme web (Go + React, PostgreSQL, Docker) pour **générer des collecteurs forensiques** Velociraptor, DFIR-ORC et UAC et **analyser les artefacts** qu'ils produisent (Windows, Linux, macOS), sur les architectures **amd64 et arm64**.
 
 Tout ce dont dépendent la collecte et la détection (binaires, règles, définitions de collecte) est géré comme des **sources versionnées mises à jour automatiquement** : une nouvelle règle Sigma, une nouvelle version de Hayabusa ou un nouvel artefact Velociraptor est pris en compte sans reconstruire l'image ni redémarrer.
 
@@ -44,8 +44,10 @@ Pour déployer l'image publiée : `docker login ghcr.io`, puis `DFIRLAB_IMAGE=gh
 |---|---|---|
 | Velociraptor (offline collector) | Windows x64 / ARM64, Linux x64 / ARM64, macOS Intel / Apple Silicon | `velociraptor collector` ; pour Linux ARM64 (non supporté nativement par le générateur), la configuration est extraite puis réinjectée dans le binaire ARM64 officiel (`config repack`). |
 | DFIR-ORC | Windows x86 / x64 (ARM64 via émulation x64) | Équivalent Go de `ToolEmbed` : la configuration (élaguée selon votre sélection), les fichiers GetThis/NTFSInfo…, l'archive 7z des outils Sysinternals et les règles YARA sont ajoutés comme ressources PE `BINARY`/`VALUES` dans la capsule officielle `DFIR-ORC.exe`. Fonctionne depuis Linux, sans Windows. |
+| UAC (Unix-like Artifacts Collector) | Linux (y compris anciens ou minimaux), macOS, ESXi, AIX, Solaris, FreeBSD, NetBSD, OpenBSD, NetScaler ; toute architecture | Archive tar.gz contenant la version UAC active et un lanceur `collect.sh` qui applique le profil (`ir_triage`, `full`, `offline`…), le filtre de dates, le calcul d'empreintes et, si demandé, une sortie zip chiffrée. Seul un shell POSIX est requis sur la cible. |
 
 - Catalogue Velociraptor = artefacts intégrés au binaire **+** artefacts des sources activées (Artifact Exchange par défaut, vos dépôts en plus). Paramètres éditables, chiffrement par mot de passe de l'archive.
+- Profils UAC lus depuis la version installée de la source `tclahr/uac`.
 - Profil ORC lu depuis la source de configuration active (`DFIR-ORC/dfir-orc-config`) : archives et commandes sélectionnables ; les commandes dont l'outil manque sont retirées automatiquement.
 - Chaque collecteur enregistre les versions embarquées ; il est signalé « outils mis à jour depuis » quand une source évolue, et se regénère en un clic.
 - **Export des profils** : en JSON, pour une autre instance DFIR Lab (Bibliothèque > Profils > Importer). Le fichier transporte les certificats publics, les artefacts maison et les règles YARA utilisés, mais jamais de clé privée. Un certificat déjà présent est réutilisé (même empreinte), et un profil dont le nom est pris est renommé.
@@ -53,11 +55,11 @@ Pour déployer l'image publiée : `docker login ghcr.io`, puis `DFIRLAB_IMAGE=gh
 
 ### Analyse
 
-Import d'une collecte (ZIP Velociraptor, chiffré ou non ; archives `ORC_*.7z` ; ou toute archive d'EVTX), extraction, identification de la machine, puis analyses en parallèle :
+Import d'une collecte (ZIP Velociraptor, chiffré ou non ; archives `ORC_*.7z` ; archive UAC `uac-*.tar.gz` ou `.zip`, seule ou dans un zip avec son journal d'acquisition ; ou toute archive d'EVTX), extraction, identification de la machine, puis analyses en parallèle :
 
 | Moteur | Entrée | Résultat |
 |---|---|---|
-| Timeline | résultats Velociraptor (JSONL/CSV), CSV DFIR-ORC (NTFSInfo, USNInfo…) | événements horodatés, filtrables et recherchables |
+| Timeline | résultats Velociraptor (JSONL/CSV), CSV DFIR-ORC (NTFSInfo, USNInfo…), bodyfile et empreintes des exécutables UAC | événements horodatés, filtrables et recherchables |
 | Hayabusa | EVTX | détections Hayabusa + Sigma |
 | Chainsaw | EVTX | détections Sigma (SigmaHQ) + règles Chainsaw |
 | YARA | fichiers collectés | correspondances (signature-base + vos règles) |
@@ -103,7 +105,7 @@ Les choix d'architecture sont consignés dans [`docs/adr/`](docs/adr/README.md).
 
 Page **Sources et mises à jour** :
 
-- sources intégrées : Velociraptor, Artifact Exchange, DFIR-ORC, dfir-orc-config, Sysinternals, PersistenceSniper, Hayabusa, hayabusa-rules, Chainsaw, règles Chainsaw, SigmaHQ, règles Sigma Joe Security, LOLDrivers (Sigma + YARA), signature-base ;
+- sources intégrées : Velociraptor, Artifact Exchange, DFIR-ORC, UAC, dfir-orc-config, Sysinternals, PersistenceSniper, Hayabusa, hayabusa-rules, Chainsaw, règles Chainsaw, SigmaHQ, règles Sigma Joe Security, LOLDrivers (Sigma + YARA), signature-base ;
 - types : release GitHub (binaire adapté à l'architecture du conteneur), dépôt GitHub (suit une branche), URL HTTP (suivie via ETag/Last-Modified) ;
 - vérification et installation planifiées (intervalle réglable), mise à jour manuelle, épinglage, retour à l'une des 3 versions conservées ;
 - ajout de vos propres sources pour n'importe quel rôle (dépôt de règles YARA interne, fork Sigma, artefacts Velociraptor maison…).
@@ -123,6 +125,7 @@ backend/
   internal/sources    registre de sources versionnées (installation, rollback, seed)
   internal/velo       catalogue d'artefacts et génération des collecteurs Velociraptor
   internal/orc        profil ORC, élagage de configuration, embarquement PE
+  internal/uac        profils UAC et génération des collecteurs UAC
   internal/analysis   extraction, timeline, Hayabusa, Chainsaw, YARA
   internal/api        API REST
 ```

@@ -274,6 +274,21 @@ func TestIntegrationCaseInvestigation(t *testing.T) {
 		t.Fatalf("report audit entries: %d", n)
 	}
 
+	// UAC collector (ADR 0017): options validated, stored, build queued.
+	var kc collectorRow
+	if code := call("POST", "/api/collectors", map[string]any{"name": "srv web", "case_id": caseID, "tool": "uac",
+		"options": map[string]any{"uac": map[string]any{"profile": "ir_triage", "start_date": "2026-11-01", "password": "pw"}}}, &kc); code != 201 ||
+		kc.OS != "unix" || kc.Arch != "any" || kc.Options.UAC == nil || kc.Options.UAC.StartDate != "2026-11-01" {
+		t.Fatalf("collecteur UAC : %d %+v", code, kc)
+	}
+	if code := call("POST", "/api/collectors", map[string]any{"name": "x", "tool": "uac",
+		"options": map[string]any{"uac": map[string]any{"profile": "../x"}}}, nil); code != 400 {
+		t.Fatalf("profil UAC invalide : %d", code)
+	}
+	if n := exec(`SELECT count(*) FROM jobs WHERE kind='collector.build'`); n != 1 {
+		t.Fatalf("génération UAC non mise en file : %d", n)
+	}
+
 	// MISP / STIX export and import (ADR 0016). The case holds three IOCs,
 	// plus the global one that matched; accounts are left out by default.
 	exec(`INSERT INTO iocs (case_id, type, value) VALUES ($1,'user','support_388945a0') RETURNING id`, caseID)

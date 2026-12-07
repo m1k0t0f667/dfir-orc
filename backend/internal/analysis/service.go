@@ -235,9 +235,12 @@ func (s *Service) Run(ctx context.Context, raw json.RawMessage) error {
 	case EngineTimeline:
 		sink := s.newEventWriter(ctx, collID, p.RunID)
 		var per map[string]int
-		if format == FormatVelociraptor {
+		switch format {
+		case FormatVelociraptor:
 			per, err = timelineVelociraptor(ctx, dir, sink, &log)
-		} else {
+		case FormatUAC:
+			per, err = timelineUAC(ctx, dir, sink, &log)
+		default:
 			per, err = timelineFiles(ctx, dir, sink, &log)
 		}
 		if ferr := sink.flush(); err == nil {
