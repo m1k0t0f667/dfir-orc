@@ -131,6 +131,7 @@ func serve(ctx context.Context) error {
 
 	queue.Handle(jobs.KindCollectorBuild, srv.BuildCollector)
 	queue.Handle(jobs.KindCollectionIngest, an.Ingest)
+	queue.Handle(jobs.KindCollectionUnlock, an.Unlock)
 	queue.Handle(jobs.KindAnalysisRun, an.Run)
 	queue.Handle(jobs.KindSourcesUpdate, srv.UpdateSources)
 	queue.Handle(jobs.KindSourcesCheck, srv.CheckSources)

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -538,5 +539,69 @@ func (s *Server) downloadFile(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename=%q`, st.Name()))
 	http.ServeContent(w, r, st.Name(), st.ModTime(), f)
+	return nil
+}
+
+// unlockCollection extracts the password-protected archives that ingestion
+// left aside (GetThis_Protected.7z), then reruns the analyses (ADR 0014).
+// The password only transits through a 0600 file read and removed by the
+// job; it is never stored nor written to the audit log.
+func (s *Server) unlockCollection(w http.ResponseWriter, r *http.Request) error {
+	id, err := httpx.PathID(r, "id")
+	if err != nil {
+		return err
+	}
+	var in struct {
+		Password string `json:"password"`
+	}
+	if err := httpx.Decode(r, &in); err != nil {
+		return err
+	}
+	if in.Password == "" {
+		return httpx.Errorf(http.StatusBadRequest, "mot de passe requis")
+	}
+	ctx := r.Context()
+	var status string
+	var metaRaw []byte
+	if err := s.DB.QueryRow(ctx, `SELECT status, meta FROM collections WHERE id=$1`, id).Scan(&status, &metaRaw); err != nil {
+		return err
+	}
+	meta := map[string]any{}
+	_ = json.Unmarshal(metaRaw, &meta)
+	archives := analysis.ProtectedArchives(meta)
+	if len(archives) == 0 {
+		return httpx.Errorf(http.StatusConflict, "aucune archive protégée dans cette collecte")
+	}
+	if status != "ready" {
+		return httpx.Errorf(http.StatusConflict, "la collecte n'est pas prête")
+	}
+	dir := s.Analysis.UploadDir(id)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	pwFile := filepath.Join(dir, analysis.UnlockPasswordFile)
+	if err := os.WriteFile(pwFile, []byte(in.Password), 0o600); err != nil {
+		return err
+	}
+	tag, err := s.DB.Exec(ctx, `UPDATE collections SET status='extracting' WHERE id=$1 AND status='ready'`, id)
+	if err != nil || tag.RowsAffected() == 0 {
+		_ = os.Remove(pwFile)
+		if err != nil {
+			return err
+		}
+		return httpx.Errorf(http.StatusConflict, "la collecte n'est pas prête")
+	}
+	uid := auth.FromContext(ctx).ID
+	if _, err := s.Q.Enqueue(ctx, jobs.KindCollectionUnlock, analysis.UnlockPayload{CollectionID: id, UserID: &uid}); err != nil {
+		_ = os.Remove(pwFile)
+		_, _ = s.DB.Exec(context.WithoutCancel(ctx), `UPDATE collections SET status='ready' WHERE id=$1`, id)
+		return err
+	}
+	auth.Audit(ctx, s.DB, "collection.unlock", "", map[string]any{"id": id, "archives": archives})
+	x, err := scanCollection(s.DB.QueryRow(ctx, collectionSelect+` WHERE x.id=$1`, id))
+	if err != nil {
+		return err
+	}
+	httpx.JSON(w, http.StatusAccepted, x)
 	return nil
 }

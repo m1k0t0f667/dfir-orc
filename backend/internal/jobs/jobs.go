@@ -17,6 +17,7 @@ import (
 const (
 	KindCollectorBuild   = "collector.build"
 	KindCollectionIngest = "collection.ingest"
+	KindCollectionUnlock = "collection.unlock"
 	KindAnalysisRun      = "analysis.run"
 	KindSourcesUpdate    = "sources.update"
 	KindSourcesCheck     = "sources.check"

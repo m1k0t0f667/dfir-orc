@@ -40,6 +40,65 @@ function RunLog({ cid, run, onClose }: { cid: number; run: Run; onClose: () => v
   );
 }
 
+/** Password-protected archives left aside at import (GetThis_Protected.7z), ADR 0014. */
+function ProtectedArchives({ c, reload }: { c: Collection; reload: () => void }) {
+  const { can } = useAuth();
+  const act = useAction();
+  const [password, setPassword] = useState("");
+  const locked: string[] = c.meta?.protected_archives ?? [];
+  const unlocked: string[] = c.meta?.unlocked_archives ?? [];
+  const failure: string | undefined = c.meta?.unlock_error;
+  if (c.status === "extracting" && locked.length > 0) {
+    return <div className="notice">Extraction des archives protégées en cours ; les analyses seront relancées ensuite.</div>;
+  }
+  if (locked.length === 0) {
+    return unlocked.length > 0 ? (
+      <div className="notice ok" title={unlocked.join("\n")}>
+        Archive{unlocked.length > 1 ? "s" : ""} protégée{unlocked.length > 1 ? "s" : ""} extraite{unlocked.length > 1 ? "s" : ""} et analysée
+        {unlocked.length > 1 ? "s" : ""} : {unlocked.map((a) => a.split("/").pop()).join(", ")}.
+      </div>
+    ) : null;
+  }
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    act.run(() => api.post(`/collections/${c.id}/unlock`, { password })).then((r) => {
+      if (r !== undefined) {
+        setPassword("");
+        reload();
+      }
+    });
+  };
+  return (
+    <div className={`notice ${failure ? "err" : "warn"} stack-s`}>
+      <div>
+        <b>Archive protégée non extraite</b> :{" "}
+        <span className="mono" title={locked.join("\n")}>
+          {locked.map((a) => a.split("/").pop()).join(", ")}
+        </span>
+        . Elle a son propre mot de passe (artefacts sensibles de GetThis) ; le reste de la collecte est analysé sans elle.
+      </div>
+      {failure && <div>Dernière tentative : {failure}.</div>}
+      {can("analyst") && c.status === "ready" && (
+        <form className="row" onSubmit={submit}>
+          <input
+            type="password"
+            autoComplete="off"
+            placeholder="Mot de passe de l'archive"
+            aria-label="Mot de passe de l'archive protégée"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+          <button className="primary" disabled={act.busy || password === ""}>
+            Extraire et analyser
+          </button>
+          <span className="small muted">Le mot de passe n'est pas conservé.</span>
+        </form>
+      )}
+      <ErrorNote error={act.error} />
+    </div>
+  );
+}
+
 function Summary({ c, reload }: { c: Collection; reload: () => void }) {
   const { can } = useAuth();
   const act = useAction();
@@ -50,6 +109,7 @@ function Summary({ c, reload }: { c: Collection; reload: () => void }) {
   const analyze = (engines: string[]) => act.run(() => api.post(`/collections/${c.id}/analyze`, { engines })).then(reload);
   return (
     <div className="stack">
+      <ProtectedArchives c={c} reload={reload} />
       {outdated.length > 0 && (
         <div className="notice warn row">
           <span className="grow">
