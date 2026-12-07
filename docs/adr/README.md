@@ -37,3 +37,4 @@ d'implémentation n'en a pas besoin.
 | [0010](0010-tri-des-detections.md) | Tri des détections indépendant des passages d'analyse | Acceptée |
 | [0011](0011-ioc-et-chasse-retroactive.md) | Base d'IOC et chasse rétroactive comme moteur d'analyse | Acceptée |
 | [0012](0012-moteur-sigma-journaux-linux.md) | Moteur Sigma pour les journaux système Linux | Acceptée |
+| [0013](0013-rapport-d-incident.md) | Rapport d'incident généré à partir du tri | Acceptée |

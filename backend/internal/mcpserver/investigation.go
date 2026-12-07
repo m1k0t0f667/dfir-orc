@@ -71,6 +71,15 @@ type addIOCsInput struct {
 }
 
 func (t *tools) registerInvestigation(s *mcp.Server) {
+	add(s, "case_report", "Rapport d'incident du dossier en Markdown : synthèse, machines, détections confirmées (vrai positif) avec notes d'analyse, chronologie, IOC neutralisés et versions des règles. Signale les détections encore à qualifier. Base pour rédiger le rapport final.",
+		ro("Rapport d'incident"), func(ctx context.Context, in idInput) (any, error) {
+			md, err := t.c.Text(ctx, fmt.Sprintf("/cases/%d/report", in.ID), url.Values{"format": {"md"}}, 4<<20)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"case_id": in.ID, "markdown": md}, nil
+		})
+
 	add(s, "case_findings_summary", "Détections de toutes les machines d'un dossier regroupées par règle, avec le nombre de machines touchées et le nombre de détections encore ouvertes. Point de départ d'une enquête multi-machines.",
 		ro("Synthèse des détections du dossier"), func(ctx context.Context, in caseSummaryInput) (any, error) {
 			q := url.Values{}

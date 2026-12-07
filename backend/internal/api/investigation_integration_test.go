@@ -8,6 +8,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -212,6 +213,62 @@ func TestIntegrationCaseInvestigation(t *testing.T) {
 	call("GET", "/api/iocs?case_id="+itoa(caseID), nil, &list)
 	if len(list) != 3 {
 		t.Fatalf("ioc list: %d", len(list))
+	}
+
+	// Incident report: confirmed findings, triage counters, case IOCs and
+	// the platform-wide IOCs that matched in the case (ADR 0013).
+	gid := exec(`INSERT INTO iocs (type, value, severity) VALUES ('domain','c2.example.net','critical') RETURNING id`)
+	exec(`INSERT INTO iocs (type, value) VALUES ('domain','unused.example.org') RETURNING id`)
+	ir := exec(`INSERT INTO analysis_runs (collection_id, engine, status, source_versions) VALUES ($1,'ioc','done','{"iocs":"v3"}') RETURNING id`, colls[0])
+	exec(`INSERT INTO findings (collection_id, run_id, engine, ts, severity, rule_title, rule_id, host, target, data)
+		VALUES ($1,$2,'ioc',$3,'critical','IOC domain : c2.example.net','ioc:'||$4::bigint,'s92','dns','{}') RETURNING 1`,
+		colls[0], ir, base, gid)
+	get := func(path string) (int, string, http.Header) {
+		t.Helper()
+		res, err := cl.Get(ts.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var b bytes.Buffer
+		_, _ = b.ReadFrom(res.Body)
+		return res.StatusCode, b.String(), res.Header
+	}
+	code, md, hdr := get(cp + "/report?format=md")
+	if code != 200 || !strings.HasPrefix(hdr.Get("Content-Disposition"), `attachment; filename="rapport-cmnsms-`) {
+		t.Fatalf("report md: %d %v", code, hdr)
+	}
+	for _, want := range []string{
+		"# Rapport d'incident : CMNSMS",
+		"Détections confirmées : 2 (Élevée : 2)",
+		"2 supprimées par règle",
+		"**Rapport provisoire** : 1 détections restent à qualifier (Critique : 1)",
+		"| Élevée | Webshell | Hayabusa | s75, s92 | 2 |",
+		"PHP2Shell",
+		"`c2[.]example[.]net`",
+		"(bibliothèque globale) | 1 |",
+		"`evil[.]example[.]com`",
+		"- IOC : done",
+	} {
+		if !strings.Contains(md, want) {
+			t.Errorf("report without %q:\n%s", want, md)
+		}
+	}
+	if strings.Contains(md, "unused") {
+		t.Error("unmatched global IOC in report")
+	}
+	if code, page, hdr := get(cp + "/report"); code != 200 || !strings.HasPrefix(hdr.Get("Content-Type"), "text/html") ||
+		!strings.Contains(page, "Rapport d'incident : CMNSMS") {
+		t.Fatalf("report html: %d %v", code, hdr)
+	}
+	if code, _, _ := get(cp + "/report?format=pdf"); code != 400 {
+		t.Fatalf("bad format: %d", code)
+	}
+	if code, _, _ := get("/api/cases/999/report"); code != 404 {
+		t.Fatalf("missing case: %d", code)
+	}
+	if n := exec(`SELECT count(*) FROM audit_log WHERE action='case.report'`); n != 2 {
+		t.Fatalf("report audit entries: %d", n)
 	}
 }
 
