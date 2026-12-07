@@ -4,7 +4,7 @@ import { api } from "../api";
 import { Empty, ErrorNote, Modal, Seal, osLabel, useAction, useLoad } from "../components/ui";
 import { Artifact, Case, Catalog, Collector, CollectorProfile, OrcProfile, SealingKey, Target, VeloOptions, YaraRule } from "../types";
 
-type Tool = "velociraptor" | "orc";
+type Tool = "velociraptor" | "orc" | "uac";
 
 // Starting points; artefacts missing from the current catalogue are skipped.
 const PRESETS: Record<string, { label: string; artifacts: string[] }[]> = {
@@ -541,6 +541,85 @@ function OrcBuilder({ onSubmit, busy }: { onSubmit: (opts: object) => void; busy
   );
 }
 
+interface UacInfo {
+  version: string;
+  profiles: { name: string; description: string; artifacts: number }[];
+}
+
+const uacProfileLabel: Record<string, string> = {
+  ir_triage: "Triage de réponse à incident (recommandé)",
+  full: "Collecte complète",
+  offline_ir_triage: "Triage hors ligne (disque monté)",
+  offline: "Hors ligne (disque monté)",
+};
+
+function UacBuilder({ onSubmit, busy }: { onSubmit: (opts: object) => void; busy: boolean }) {
+  const info = useLoad(() => api.get<UacInfo>("/uac/profiles"), []);
+  const [profile, setProfile] = useState("ir_triage");
+  const [start, setStart] = useState("");
+  const [end, setEnd] = useState("");
+  const [hash, setHash] = useState(false);
+  const [password, setPassword] = useState("");
+  if (!info.data) return <ErrorNote error={info.error} />;
+  return (
+    <div className="stack">
+      <section className="panel">
+        <div className="panel-head">
+          <h2>UAC {info.data.version}</h2>
+        </div>
+        <div className="panel-body stack">
+          <p className="muted small" style={{ margin: 0 }}>
+            Collecteur en shell POSIX, sans installation : Linux (y compris anciens ou minimaux), macOS, ESXi, AIX, Solaris, FreeBSD, NetBSD,
+            OpenBSD, NetScaler. Utile là où un binaire Velociraptor ne tourne pas. Les journaux, l'historique des commandes, le bodyfile et les
+            empreintes des exécutables sont analysés à l'import.
+          </p>
+          <div className="stack-s">
+            {info.data.profiles.map((p) => (
+              <label key={p.name} className="check">
+                <input type="radio" name="uac-profile" checked={profile === p.name} onChange={() => setProfile(p.name)} />
+                <span>
+                  <b>{uacProfileLabel[p.name] ?? p.name}</b> <span className="mono small muted">{p.name}</span>
+                  <span className="muted small"> — {p.description} {p.artifacts} artefacts.</span>
+                </span>
+              </label>
+            ))}
+          </div>
+          <div className="row">
+            <label className="field">
+              Fichiers modifiés depuis le
+              <input type="date" value={start} onChange={(e) => setStart(e.target.value)} />
+            </label>
+            <label className="field">
+              jusqu'au
+              <input type="date" value={end} onChange={(e) => setEnd(e.target.value)} />
+            </label>
+          </div>
+          <label className="check">
+            <input type="checkbox" checked={hash} onChange={(e) => setHash(e.target.checked)} /> Calculer l'empreinte de chaque fichier collecté
+          </label>
+          <label className="field">
+            Mot de passe de l'archive <span className="hint">facultatif : sortie zip chiffrée, la commande zip doit exister sur la machine</span>
+            <input type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+          </label>
+        </div>
+      </section>
+      <div className="row">
+        <span className="muted small">Lancer en root ; le collecteur est une archive tar.gz à décompresser sur la machine.</span>
+        <span className="spacer" />
+        <button
+          className="primary"
+          disabled={busy || (!!start && !!end && end < start)}
+          onClick={() =>
+            onSubmit({ uac: { profile, start_date: start || undefined, end_date: end || undefined, hash_collected: hash, password: password || undefined } })
+          }
+        >
+          Générer le collecteur
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export default function CollectorBuilder() {
   const [params] = useSearchParams();
   const nav = useNavigate();
@@ -590,7 +669,7 @@ export default function CollectorBuilder() {
     act
       .run(() =>
         api.post<Collector>("/collectors", {
-          name: name.trim() || `${tool === "orc" ? "orc" : "velociraptor"}-${os}-${new Date().toISOString().slice(0, 10)}`,
+          name: name.trim() || `${tool}-${tool === "uac" ? "unix" : tool === "orc" ? "windows" : os}-${new Date().toISOString().slice(0, 10)}`,
           case_id: caseId ? Number(caseId) : null,
           tool,
           options,
@@ -620,6 +699,9 @@ export default function CollectorBuilder() {
               </button>
               <button className={tool === "orc" ? "on" : ""} onClick={() => setTool("orc")}>
                 DFIR-ORC — Windows
+              </button>
+              <button className={tool === "uac" ? "on" : ""} onClick={() => setTool("uac")}>
+                UAC — Linux, macOS, ESXi, AIX, Solaris
               </button>
             </div>
           </div>
@@ -682,8 +764,10 @@ export default function CollectorBuilder() {
           onSubmit={submit}
           busy={act.busy}
         />
-      ) : (
+      ) : tool === "orc" ? (
         <OrcBuilder onSubmit={submit} busy={act.busy} />
+      ) : (
+        <UacBuilder onSubmit={submit} busy={act.busy} />
       )}
       {saveOpts && (
         <Modal

@@ -6,8 +6,11 @@ import { Collector } from "../types";
 
 const busy = (s: string) => s === "queued" || s === "building";
 
+export const toolLabel = (t: Collector["tool"]) => (t === "orc" ? "DFIR-ORC" : t === "uac" ? "UAC" : "Velociraptor");
+
 export function targetLabel(c: Pick<Collector, "tool" | "os" | "arch">) {
   if (c.tool === "orc") return "Windows x86/x64";
+  if (c.tool === "uac") return "Linux, macOS, ESXi, AIX, Solaris, BSD";
   return `${osLabel[c.os] ?? c.os} ${c.arch === "amd64" ? "x64" : "ARM64"}`;
 }
 
@@ -45,7 +48,7 @@ export function CollectorsTable({ caseId }: { caseId?: number }) {
                 <Link to={`/collectors/${c.id}`}>{c.name}</Link>
                 {c.case_name && !caseId && <div className="muted small">{c.case_name}</div>}
               </td>
-              <td>{c.tool === "orc" ? "DFIR-ORC" : "Velociraptor"}</td>
+              <td>{toolLabel(c.tool)}</td>
               <td className="nowrap">{targetLabel(c)}</td>
               <td>
                 <div className="row" style={{ gap: 6 }}>
@@ -109,6 +112,28 @@ function RunInstructions({ c }: { c: Collector }) {
         </p>
       </div>
     );
+  if (c.tool === "uac") {
+    const dir = f.replace(/\.tar\.gz$/, "");
+    const u = c.options.uac;
+    return (
+      <div className="stack-s">
+        <p style={{ margin: 0 }}>
+          Copiez l'archive sur la machine, décompressez-la et lancez la collecte en <b>root</b>, en écrivant le résultat hors des disques à
+          préserver (clé USB, partage monté) :
+        </p>
+        <div className="codebox">
+          <pre>{`tar xzf ${f}
+sudo sh ${dir}/collect.sh /mnt/usb`}</pre>
+        </div>
+        <p className="muted small" style={{ margin: 0 }}>
+          Il produit <code>uac-&lt;machine&gt;-&lt;os&gt;-&lt;date&gt;.{u?.password ? "zip" : "tar.gz"}</code> et son journal{" "}
+          <code>.log</code> : importez l'archive telle quelle, ou un zip contenant les deux pour conserver le journal d'acquisition.
+          {u?.password && " L'archive est chiffrée (la commande zip doit exister sur la machine) : indiquez le mot de passe lors de l'import."}
+          {" "}Seul un shell POSIX est requis : UAC embarque ses propres outils pour les systèmes qui en manquent.
+        </p>
+      </div>
+    );
+  }
   const pw = c.options.velociraptor?.password;
   let cmd = "";
   if (c.os === "windows") cmd = `.\\${f}`;
@@ -154,7 +179,7 @@ export function CollectorDetail() {
           </Link>
           <h1>{c.name}</h1>
           <p>
-            {c.tool === "orc" ? "DFIR-ORC" : "Velociraptor"} pour {targetLabel(c)}
+            {toolLabel(c.tool)} pour {targetLabel(c)}
             {c.case_name && (
               <>
                 {" "}
@@ -257,6 +282,22 @@ export function CollectorDetail() {
           <h2>Configuration</h2>
         </div>
         <div className="panel-body stack-s">
+          {c.options.uac && (
+            <dl className="facts">
+              <dt>Profil UAC</dt>
+              <dd className="mono">{c.options.uac.profile}</dd>
+              <dt>Fichiers modifiés</dt>
+              <dd>
+                {c.options.uac.start_date || c.options.uac.end_date
+                  ? `${c.options.uac.start_date ? `depuis le ${c.options.uac.start_date}` : ""} ${c.options.uac.end_date ? `jusqu'au ${c.options.uac.end_date}` : ""}`
+                  : "sans filtre de date"}
+              </dd>
+              <dt>Empreintes des fichiers collectés</dt>
+              <dd>{c.options.uac.hash_collected ? "oui" : "non"}</dd>
+              <dt>Sortie</dt>
+              <dd>{c.options.uac.password ? "zip chiffré" : "tar.gz"}</dd>
+            </dl>
+          )}
           {v && (
             <>
               <dl className="facts">

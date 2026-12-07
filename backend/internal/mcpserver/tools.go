@@ -146,12 +146,13 @@ type downloadFileInput struct {
 }
 
 type buildCollectorInput struct {
-	ProfileID int64  `json:"profile_id" jsonschema:"profil de collecte (voir list_profiles)"`
-	OS        string `json:"os,omitempty" jsonschema:"cible : windows, linux ou darwin (défaut : celle du profil)"`
-	Arch      string `json:"arch,omitempty" jsonschema:"amd64 ou arm64 (défaut : celle du profil)"`
-	Name      string `json:"name,omitempty" jsonschema:"nom du collecteur (défaut : nom du profil)"`
-	CaseID    int64  `json:"case_id,omitempty" jsonschema:"dossier de rattachement"`
-	Wait      bool   `json:"wait,omitempty" jsonschema:"attendre la fin de la génération (jusqu'à 10 minutes)"`
+	ProfileID  int64  `json:"profile_id,omitempty" jsonschema:"profil de collecte Velociraptor (voir list_profiles)"`
+	UACProfile string `json:"uac_profile,omitempty" jsonschema:"à la place d'un profil : collecteur UAC (Linux, macOS, ESXi, AIX, Solaris, BSD) avec ce profil UAC, par exemple ir_triage ou full"`
+	OS         string `json:"os,omitempty" jsonschema:"cible : windows, linux ou darwin (défaut : celle du profil)"`
+	Arch       string `json:"arch,omitempty" jsonschema:"amd64 ou arm64 (défaut : celle du profil)"`
+	Name       string `json:"name,omitempty" jsonschema:"nom du collecteur (défaut : nom du profil)"`
+	CaseID     int64  `json:"case_id,omitempty" jsonschema:"dossier de rattachement"`
+	Wait       bool   `json:"wait,omitempty" jsonschema:"attendre la fin de la génération (jusqu'à 10 minutes)"`
 }
 
 // ------------------------------------------------------------------ tools
@@ -411,7 +412,7 @@ func (t *tools) register(s *mcp.Server) {
 			return map[string]any{"collectors": out}, nil
 		})
 
-	add(s, "build_collector", "Génère un collecteur à partir d'un profil, pour la cible demandée (windows/linux/darwin, amd64/arm64).",
+	add(s, "build_collector", "Génère un collecteur à partir d'un profil, pour la cible demandée (windows/linux/darwin, amd64/arm64), ou un collecteur UAC en shell (uac_profile) pour les Unix où Velociraptor ne tourne pas : ESXi, AIX, Solaris, BSD, Linux anciens.",
 		write("Générer un collecteur", false), func(ctx context.Context, in buildCollectorInput) (any, error) {
 			return t.buildCollector(ctx, in)
 		})
@@ -470,6 +471,31 @@ func (t *tools) list(ctx context.Context, path string, q url.Values, key string,
 }
 
 func (t *tools) buildCollector(ctx context.Context, in buildCollectorInput) (any, error) {
+	var body map[string]any
+	if in.UACProfile != "" {
+		name := in.Name
+		if name == "" {
+			name = "uac-" + in.UACProfile
+		}
+		body = map[string]any{"name": name, "tool": "uac", "options": map[string]any{"uac": map[string]any{"profile": in.UACProfile}}}
+	} else {
+		b, err := t.profileCollector(ctx, in)
+		if err != nil {
+			return nil, err
+		}
+		body = b
+	}
+	if in.CaseID > 0 {
+		body["case_id"] = in.CaseID
+	}
+	return t.createCollector(ctx, body, in.Wait)
+}
+
+// profileCollector prepares a Velociraptor collector from a saved profile.
+func (t *tools) profileCollector(ctx context.Context, in buildCollectorInput) (map[string]any, error) {
+	if in.ProfileID == 0 {
+		return nil, fmt.Errorf("indiquer profile_id ou uac_profile")
+	}
 	var profiles []map[string]any
 	if err := t.c.JSON(ctx, "GET", "/collector-profiles", nil, nil, &profiles); err != nil {
 		return nil, err
@@ -496,16 +522,16 @@ func (t *tools) buildCollector(ctx context.Context, in buildCollectorInput) (any
 	if name == "" {
 		name, _ = profile["name"].(string)
 	}
-	body := map[string]any{"name": name, "tool": profile["tool"], "options": opts}
-	if in.CaseID > 0 {
-		body["case_id"] = in.CaseID
-	}
+	return map[string]any{"name": name, "tool": profile["tool"], "options": opts}, nil
+}
+
+func (t *tools) createCollector(ctx context.Context, body map[string]any, wait bool) (any, error) {
 	var created map[string]any
 	if err := t.c.JSON(ctx, "POST", "/collectors", nil, body, &created); err != nil {
 		return nil, err
 	}
 	id, _ := created["id"].(float64)
-	if in.Wait {
+	if wait {
 		deadline := time.Now().Add(10 * time.Minute)
 		for time.Now().Before(deadline) {
 			if err := t.c.JSON(ctx, "GET", fmt.Sprintf("/collectors/%d", int64(id)), nil, nil, &created); err != nil {

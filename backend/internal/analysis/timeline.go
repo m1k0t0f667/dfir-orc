@@ -218,8 +218,17 @@ func timelineVelociraptor(ctx context.Context, dir string, sink eventSink, log i
 
 // timelineFiles indexes the CSV outputs of a DFIR-ORC (or generic) collection.
 func timelineFiles(ctx context.Context, dir string, sink eventSink, log io.Writer) (map[string]int, error) {
+	return timelineCSV(ctx, dir, nil, sink, log)
+}
+
+// timelineCSV indexes every CSV under dir, except in the skipped top-level
+// directories.
+func timelineCSV(ctx context.Context, dir string, skip map[string]bool, sink eventSink, log io.Writer) (map[string]int, error) {
 	stats := map[string]int{}
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() && skip[d.Name()] && filepath.Dir(p) == dir {
+			return fs.SkipDir
+		}
 		if err != nil || d.IsDir() || ctx.Err() != nil {
 			return ctx.Err()
 		}
