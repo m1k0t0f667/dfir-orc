@@ -92,6 +92,7 @@ func (s *Server) Handler() http.Handler {
 	h("PATCH /api/collections/{id}", R, s.updateCollection)
 	h("DELETE /api/collections/{id}", R, s.deleteCollection)
 	h("POST /api/collections/{id}/analyze", R, s.analyzeCollection)
+	h("POST /api/collections/{id}/unlock", R, s.unlockCollection)
 	h("GET /api/collections/{id}/runs/{run}", V, s.getRun)
 	h("GET /api/collections/{id}/findings", V, s.listFindings)
 	h("GET /api/collections/{id}/findings/summary", V, s.findingsSummary)

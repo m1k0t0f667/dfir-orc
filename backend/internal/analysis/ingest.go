@@ -32,7 +32,7 @@ var reORCCapsule = regexp.MustCompile(`(?i)^Capsule#([^#]+)#([^#]+)#.*\.txt$`)
 type extractStats struct {
 	SkippedDirLinks []string
 	Renamed         []string
-	Protected       []string
+	Protected       []string // paths relative to the files directory
 }
 
 // record stores the workarounds in the collection metadata (shown in the UI).
@@ -223,7 +223,8 @@ func unpack(ctx context.Context, upload, dir, password string, keys []sealing.Ke
 			if err := extract(ctx, n, target, password, st); err != nil {
 				if protectedORCArchive(base, err) {
 					protected[n] = true
-					st.Protected = append(st.Protected, base)
+					rel, _ := filepath.Rel(dir, n)
+					st.Protected = append(st.Protected, filepath.ToSlash(rel))
 					_ = os.RemoveAll(target) // discard any partial output from 7-Zip
 					continue
 				}
