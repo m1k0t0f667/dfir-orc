@@ -86,6 +86,8 @@ Un dossier regroupe les collectes de plusieurs machines ; ses onglets travaillen
 
 **Tri des détections** : statut (à traiter, en cours, vrai positif, faux positif, bénin), analyste assigné et commentaire, par détection, par sélection ou pour toute une règle. Une règle bruyante peut être *supprimée* pour un dossier (ou toute la plateforme, par un administrateur) : ses détections présentes et futures sont masquées. Le tri est rattaché à une empreinte stable de la détection : il survit aux relances d'analyse et aux mises à jour de règles. Les compteurs n'affichent que les détections ouvertes.
 
+**Rapport d'incident** : le bouton « Rapport d'incident » d'un dossier produit une page imprimable (enregistrable en PDF depuis le navigateur), et « Markdown » le même rapport à éditer. Il reprend les détections triées *vrai positif* : synthèse par gravité et période d'activité, machines et empreintes SHA-256 des collectes, détections par règle avec les notes d'analyse, chronologie, IOC du dossier (et IOC globaux ayant trouvé une correspondance) neutralisés (`hxxp`, `[.]`), puis moteurs et versions de règles utilisés. Tant que des détections restent à qualifier, le rapport est marqué « provisoire ». Chaque génération est journalisée.
+
 Les choix d'architecture sont consignés dans [`docs/adr/`](docs/adr/README.md).
 
 ### Sources et mises à jour
@@ -158,7 +160,7 @@ Claude Desktop (`claude_desktop_config.json`, Windows) :
              "DFIRLAB_USERNAME": "analyste", "DFIRLAB_PASSWORD": "..." } } } }
 ```
 
-Outils : `dashboard`, `list_cases`, `create_case`, `list_collections`, `get_collection`, `upload_collection` (fichier local), `update_collection`, `analyze_collection`, `wait_for_collection`, `findings_summary`, `list_findings`, `list_artifacts`, `search_timeline`, `list_files`, `download_file`, `list_profiles`, `list_collectors`, `build_collector`, `download_collector`, `list_sources`. Aucun outil de suppression n'est exposé ; les résultats sont paginés et les détails bruts (`include_data`) ne sont renvoyés qu'à la demande.
+Outils : `dashboard`, `list_cases`, `create_case`, `list_collections`, `get_collection`, `upload_collection` (fichier local), `update_collection`, `analyze_collection`, `wait_for_collection`, `findings_summary`, `list_findings`, `list_artifacts`, `search_timeline`, `list_files`, `download_file`, `list_profiles`, `list_collectors`, `build_collector`, `download_collector`, `list_sources`, ainsi que les outils d'enquête de dossier dont `case_report` (rapport d'incident en Markdown). Aucun outil de suppression n'est exposé ; les résultats sont paginés et les détails bruts (`include_data`) ne sont renvoyés qu'à la demande.
 
 ## Développement
 

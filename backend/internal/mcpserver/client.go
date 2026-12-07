@@ -166,6 +166,25 @@ func (c *Client) JSON(ctx context.Context, method, path string, q url.Values, in
 	return json.Unmarshal(b, out)
 }
 
+// Text performs a GET and returns the body as text, up to max bytes.
+func (c *Client) Text(ctx context.Context, path string, q url.Values, max int64) (string, error) {
+	resp, err := c.do(ctx, func() (*http.Request, error) {
+		return http.NewRequestWithContext(ctx, "GET", c.url(path, q), nil)
+	})
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, max+1))
+	if err != nil {
+		return "", err
+	}
+	if int64(len(b)) > max {
+		return string(b[:max]) + "\n\n[… rapport tronqué]\n", nil
+	}
+	return string(b), nil
+}
+
 // Upload streams a local file to POST /api/collections. Text fields are
 // written before the file, as the API requires.
 func (c *Client) Upload(ctx context.Context, path string, fields map[string]string, out any) error {

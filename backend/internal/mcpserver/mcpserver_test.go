@@ -59,6 +59,14 @@ func (f *fakeAPI) handler(t *testing.T) http.Handler {
 		http.SetCookie(w, &http.Cookie{Name: "dfirlab_session", Value: "ok", Path: "/"})
 		_, _ = w.Write([]byte(`{"id":1}`))
 	})
+	mux.HandleFunc("GET /api/cases/4/report", auth(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("format") != "md" {
+			http.Error(w, "format", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+		_, _ = w.Write([]byte("# Rapport d'incident : X\n"))
+	}))
 	mux.HandleFunc("GET /api/cases", auth(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`[{"id":3,"name":"CMNSMS","collections":4}]`))
 	}))
@@ -166,7 +174,7 @@ func TestToolsListed(t *testing.T) {
 	}
 	for _, n := range []string{"list_cases", "create_case", "upload_collection", "wait_for_collection", "analyze_collection",
 		"findings_summary", "list_findings", "search_timeline", "list_files", "download_file", "build_collector",
-		"download_collector", "list_sources", "dashboard"} {
+		"download_collector", "list_sources", "dashboard", "case_report"} {
 		if !names[n] {
 			t.Errorf("missing tool %s", n)
 		}
@@ -245,5 +253,13 @@ func TestBadCredentialsReported(t *testing.T) {
 	err := c.JSON(context.Background(), "GET", "/cases", nil, nil, &out)
 	if err == nil || !strings.Contains(err.Error(), "identifiants invalides") {
 		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestCaseReport(t *testing.T) {
+	cs := session(t, &fakeAPI{}, t.TempDir())
+	r := call(t, cs, "case_report", map[string]any{"id": 4})
+	if r["markdown"] != "# Rapport d'incident : X\n" {
+		t.Fatalf("report: %v", r)
 	}
 }

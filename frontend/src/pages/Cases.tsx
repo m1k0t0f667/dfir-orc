@@ -148,6 +148,12 @@ export function CaseDetail() {
           {data.description && <p>{data.description}</p>}
         </div>
         <div className="spacer row">
+          <a className="btn" href={`/api/cases/${id}/report`} target="_blank" rel="noopener" title="Détections confirmées, chronologie, IOC et versions ; imprimable en PDF">
+            Rapport d'incident
+          </a>
+          <a className="btn" href={`/api/cases/${id}/report?format=md`} title="Rapport au format Markdown">
+            Markdown
+          </a>
           {can("analyst") && (
             <>
               <button onClick={() => setEditing(true)}>Modifier</button>
