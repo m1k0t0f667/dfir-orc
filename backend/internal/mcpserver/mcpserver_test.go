@@ -68,6 +68,13 @@ func (f *fakeAPI) handler(t *testing.T) http.Handler {
 		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 		_, _ = w.Write([]byte("# Rapport d'incident : X\n"))
 	}))
+	mux.HandleFunc("POST /api/collectors", auth(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		body["id"], body["status"] = 9, "queued"
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(body)
+	}))
 	mux.HandleFunc("GET /api/cases/4/export", auth(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		w.Header().Set("Content-Type", "application/json")
@@ -298,5 +305,13 @@ func TestExportIOCs(t *testing.T) {
 	doc, _ := r["document"].(map[string]any)
 	if doc["type"] != "bundle" || doc["format"] != "stix" || doc["tlp"] != "green" || doc["scope"] != "seen" {
 		t.Fatalf("export : %v", r)
+	}
+}
+
+func TestBuildUACCollector(t *testing.T) {
+	cs := session(t, &fakeAPI{}, t.TempDir())
+	r := call(t, cs, "build_collector", map[string]any{"uac_profile": "full", "case_id": 4})
+	if r["tool"] != "uac" || r["name"] != "uac-full" || r["case_id"] != float64(4) || r["options"] != nil {
+		t.Fatalf("collecteur UAC : %v", r)
 	}
 }

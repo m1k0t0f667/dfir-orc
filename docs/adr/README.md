@@ -41,3 +41,4 @@ d'implémentation n'en a pas besoin.
 | [0014](0014-deverrouillage-archive-protegee.md) | Déverrouillage des archives protégées après l'import | Acceptée |
 | [0015](0015-valeurs-rares-entre-machines.md) | Valeurs rares entre machines (stacking) | Acceptée |
 | [0016](0016-echange-misp-stix.md) | Échange d'IOC avec MISP et STIX 2.1 | Acceptée |
+| [0017](0017-collecteur-uac.md) | Collecteur UAC pour les systèmes Unix | Acceptée |

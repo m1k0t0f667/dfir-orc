@@ -17,6 +17,7 @@ import (
 	"github.com/hbriffaux/dfir-orc/backend/internal/orc"
 	"github.com/hbriffaux/dfir-orc/backend/internal/settings"
 	"github.com/hbriffaux/dfir-orc/backend/internal/sources"
+	"github.com/hbriffaux/dfir-orc/backend/internal/uac"
 	"github.com/hbriffaux/dfir-orc/backend/internal/velo"
 )
 
@@ -28,6 +29,7 @@ type Server struct {
 	Reg      *sources.Registry
 	Velo     *velo.Service
 	Orc      *orc.Service
+	UAC      *uac.Service
 	Analysis *analysis.Service
 	Settings *settings.Store
 }
@@ -81,6 +83,7 @@ func (s *Server) Handler() http.Handler {
 	h("GET /api/velociraptor/catalog", V, s.veloCatalog)
 	h("POST /api/velociraptor/catalog/refresh", R, s.veloCatalogRefresh)
 	h("GET /api/orc/profile", V, s.orcProfile)
+	h("GET /api/uac/profiles", V, s.uacProfiles)
 
 	h("GET /api/collectors", V, s.listCollectors)
 	h("POST /api/collectors", R, s.createCollector)

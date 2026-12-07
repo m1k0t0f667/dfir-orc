@@ -77,15 +77,23 @@ export interface OrcOptions {
   yara_rule_ids: number[];
 }
 
+export interface UacOptions {
+  profile: string;
+  start_date?: string;
+  end_date?: string;
+  hash_collected?: boolean;
+  password?: string;
+}
+
 export interface Collector {
   id: number;
   case_id: number | null;
   case_name: string;
   name: string;
-  tool: "velociraptor" | "orc";
+  tool: "velociraptor" | "orc" | "uac";
   os: string;
   arch: string;
-  options: { velociraptor?: VeloOptions; orc?: OrcOptions };
+  options: { velociraptor?: VeloOptions; orc?: OrcOptions; uac?: UacOptions };
   status: "queued" | "building" | "ready" | "failed";
   error: string;
   log?: string;

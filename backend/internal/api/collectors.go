@@ -18,6 +18,7 @@ import (
 	"github.com/hbriffaux/dfir-orc/backend/internal/httpx"
 	"github.com/hbriffaux/dfir-orc/backend/internal/jobs"
 	"github.com/hbriffaux/dfir-orc/backend/internal/orc"
+	"github.com/hbriffaux/dfir-orc/backend/internal/uac"
 	"github.com/hbriffaux/dfir-orc/backend/internal/velo"
 )
 
@@ -32,6 +33,7 @@ type orcOptions struct {
 type collectorOptions struct {
 	Velociraptor *velo.BuildRequest `json:"velociraptor,omitempty"`
 	Orc          *orcOptions        `json:"orc,omitempty"`
+	UAC          *uac.Options       `json:"uac,omitempty"`
 }
 
 type collectorRow struct {
@@ -144,6 +146,9 @@ func redactCollectors(r *http.Request, rows []collectorRow) {
 		if v := rows[i].Options.Velociraptor; v != nil && v.Password != "" {
 			v.Password = "********"
 		}
+		if u := rows[i].Options.UAC; u != nil && u.Password != "" {
+			u.Password = "********"
+		}
 	}
 }
 
@@ -169,7 +174,7 @@ func (s *Server) createCollector(w http.ResponseWriter, r *http.Request) error {
 		if in.Opts.Velociraptor == nil {
 			return httpx.Errorf(http.StatusBadRequest, "options Velociraptor manquantes")
 		}
-		in.Opts.Orc = nil
+		in.Opts.Orc, in.Opts.UAC = nil, nil
 		if err := in.Opts.Velociraptor.Normalize(); err != nil {
 			return httpx.Errorf(http.StatusBadRequest, err.Error())
 		}
@@ -178,8 +183,18 @@ func (s *Server) createCollector(w http.ResponseWriter, r *http.Request) error {
 		if in.Opts.Orc == nil {
 			in.Opts.Orc = &orcOptions{}
 		}
-		in.Opts.Velociraptor = nil
+		in.Opts.Velociraptor, in.Opts.UAC = nil, nil
 		osName, arch = "windows", "x86+x64"
+	case "uac":
+		if in.Opts.UAC == nil {
+			in.Opts.UAC = &uac.Options{}
+		}
+		in.Opts.Velociraptor, in.Opts.Orc = nil, nil
+		if err := in.Opts.UAC.Normalize(); err != nil {
+			return httpx.Errorf(http.StatusBadRequest, err.Error())
+		}
+		// A shell script: Linux, macOS, ESXi, AIX, Solaris, BSD, any architecture.
+		osName, arch = "unix", "any"
 	default:
 		return httpx.Errorf(http.StatusBadRequest, "outil inconnu")
 	}
@@ -320,6 +335,15 @@ func (s *Server) BuildCollector(ctx context.Context, raw json.RawMessage) error 
 			return fail(err)
 		}
 		path, fileName, log, versions = res.Path, res.FileName, res.Log, res.Versions
+	case "uac":
+		if k.Options.UAC == nil {
+			return fail(fmt.Errorf("options UAC manquantes"))
+		}
+		res, err := s.UAC.Build(ctx, *k.Options.UAC, dir, base+"_uac")
+		if err != nil {
+			return fail(err)
+		}
+		path, fileName, log, versions = res.Path, res.FileName, res.Log, res.Versions
 	default:
 		return fail(fmt.Errorf("outil inconnu %s", k.Tool))
 	}
@@ -387,6 +411,15 @@ func (s *Server) veloCatalogRefresh(w http.ResponseWriter, r *http.Request) erro
 
 func (s *Server) orcProfile(w http.ResponseWriter, r *http.Request) error {
 	info, err := s.Orc.Info(r.Context())
+	if err != nil {
+		return httpx.Errorf(http.StatusServiceUnavailable, err.Error())
+	}
+	httpx.JSON(w, http.StatusOK, info)
+	return nil
+}
+
+func (s *Server) uacProfiles(w http.ResponseWriter, r *http.Request) error {
+	info, err := s.UAC.Info(r.Context())
 	if err != nil {
 		return httpx.Errorf(http.StatusServiceUnavailable, err.Error())
 	}
