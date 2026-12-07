@@ -142,7 +142,7 @@ func TestSigmaHQWebRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("chargées : %d (accès %d, erreurs %d, corrélations %d) ; ignorées : %d",
-		rs.loaded, len(rs.access), len(rs.errors), len(rs.correlations), len(rs.unsupported))
+		rs.loaded(), len(rs.access), len(rs.errors), len(rs.correlations), len(rs.unsupported))
 	for _, u := range rs.unsupported {
 		t.Logf("  ignorée : %s", u)
 	}

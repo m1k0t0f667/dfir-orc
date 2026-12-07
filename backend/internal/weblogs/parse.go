@@ -3,21 +3,17 @@
 package weblogs
 
 import (
-	"bufio"
-	"compress/gzip"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"io"
+	"errors"
 	"io/fs"
 	"net/url"
-	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/hbriffaux/dfir-orc/backend/internal/logfiles"
 )
 
 const (
@@ -100,129 +96,19 @@ func Discover(root string) ([]LogFile, []Duplicate, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return dedupe(out)
+	return logfiles.Dedupe(out, func(f LogFile) string { return f.Path }, func(f LogFile) string { return f.Rel })
 }
 
 // Duplicate reports a log file skipped because an identical copy exists.
-type Duplicate struct {
-	Rel, SameAs string
-}
+type Duplicate = logfiles.Duplicate
 
-// dedupe drops files whose content is identical to another discovered file.
-// Collectors often store the same log under several paths: on RHEL,
-// /etc/httpd/logs is a symlink to /var/log/httpd and both are collected.
-// The copy under /var/log is kept.
-func dedupe(files []LogFile) ([]LogFile, []Duplicate, error) {
-	var dups []Duplicate
-	sort.SliceStable(files, func(i, j int) bool { return pathRank(files[i].Rel) < pathRank(files[j].Rel) })
-	// Only files of equal size can be identical: hash those alone.
-	bySize := map[int64][]int{}
-	for i, f := range files {
-		st, err := os.Stat(f.Path)
-		if err != nil {
-			return nil, nil, err
-		}
-		bySize[st.Size()] = append(bySize[st.Size()], i)
-	}
-	drop := map[int]bool{}
-	hashes := map[int]string{}
-	for _, idx := range bySize {
-		if len(idx) < 2 {
-			continue
-		}
-		seen := map[string]int{}
-		for _, i := range idx {
-			h, ok := hashes[i]
-			if !ok {
-				var err error
-				if h, err = fileHash(files[i].Path); err != nil {
-					return nil, nil, err
-				}
-				hashes[i] = h
-			}
-			if first, dup := seen[h]; dup {
-				drop[i] = true
-				dups = append(dups, Duplicate{Rel: files[i].Rel, SameAs: files[first].Rel})
-				continue
-			}
-			seen[h] = i
-		}
-	}
-	var out []LogFile
-	for i, f := range files {
-		if !drop[i] {
-			out = append(out, f)
-		}
-	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Rel < out[j].Rel })
-	sort.Slice(dups, func(i, j int) bool { return dups[i].Rel < dups[j].Rel })
-	return out, dups, nil
-}
-
-// pathRank prefers canonical log locations when choosing among copies.
-func pathRank(rel string) int {
-	switch {
-	case strings.Contains(rel, "/var/log/"):
-		return 0
-	case strings.Contains(rel, "/etc/"):
-		return 2
-	}
-	return 1
-}
-
-func fileHash(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-func open(path string) (io.ReadCloser, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	if strings.HasSuffix(strings.ToLower(path), ".gz") {
-		gz, err := gzip.NewReader(f)
-		if err != nil {
-			f.Close()
-			return nil, err
-		}
-		return struct {
-			io.Reader
-			io.Closer
-		}{gz, f}, nil
-	}
-	return f, nil
-}
+// errEnough stops reading once maxLines events were parsed.
+var errEnough = errors.New("enough lines")
 
 // Parse streams the events of one log file. Lines that do not parse are
 // skipped (counted in the returned number of skipped lines).
 func Parse(ctx context.Context, lf LogFile, maxLines int, fn func(Event) error) (parsed, skipped int, err error) {
-	rc, err := open(lf.Path)
-	if err != nil {
-		return 0, 0, err
-	}
-	defer rc.Close()
-	sc := bufio.NewScanner(rc)
-	sc.Buffer(make([]byte, 256<<10), 4<<20)
-	n := 0
-	for sc.Scan() {
-		n++
-		if n%5000 == 0 && ctx.Err() != nil {
-			return parsed, skipped, ctx.Err()
-		}
-		// PostgreSQL text cannot hold NUL bytes (seen in real ssl_access_log).
-		line := strings.ToValidUTF8(strings.ReplaceAll(strings.TrimRight(sc.Text(), "\r"), "\x00", ""), "?")
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
+	err = logfiles.Lines(ctx, lf.Path, func(n int, line string) error {
 		var ev *Event
 		if lf.Kind == KindAccess {
 			ev = ParseAccess(line)
@@ -231,18 +117,22 @@ func Parse(ctx context.Context, lf LogFile, maxLines int, fn func(Event) error) 
 		}
 		if ev == nil {
 			skipped++
-			continue
+			return nil
 		}
 		ev.Kind, ev.File, ev.Line, ev.Raw, ev.Server = lf.Kind, lf.Rel, n, line, lf.Server
 		if err := fn(*ev); err != nil {
-			return parsed, skipped, err
+			return err
 		}
 		parsed++
 		if maxLines > 0 && parsed >= maxLines {
-			break
+			return errEnough
 		}
+		return nil
+	})
+	if errors.Is(err, errEnough) {
+		err = nil
 	}
-	return parsed, skipped, sc.Err()
+	return parsed, skipped, err
 }
 
 // ------------------------------------------------------------------ access

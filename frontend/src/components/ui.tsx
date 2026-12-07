@@ -129,6 +129,7 @@ export const engineLabel: Record<string, string> = {
   chainsaw: "Chainsaw",
   yara: "YARA",
   weblogs: "Logs web",
+  linuxlogs: "Journaux Linux",
   ioc: "IOC",
 };
 

@@ -1,0 +1,67 @@
+# Règles plateforme — authentification SSH (journaux auth.log / secure).
+#
+# Le moteur « Journaux Linux » extrait des messages sshd les champs
+# user, source_ip, source_port, auth_method et outcome (success / failure).
+title: Échec d'authentification SSH (base de corrélation)
+id: 3b0f0c56-3f53-4c0e-9d0e-5a5b8b6f2a11
+name: dfirlab_sshd_auth_failure
+status: experimental
+description: Échec d'authentification SSH (mot de passe, clé ou utilisateur inexistant). Utilisée par la corrélation de force brute.
+author: DFIR Lab
+date: 2026-12-07
+logsource:
+  product: linux
+  service: sshd
+detection:
+  selection:
+    outcome: failure
+    source_ip|exists: true
+  condition: selection
+level: informational
+---
+title: Force brute SSH depuis une même adresse
+id: 9c4e2f8a-6d1b-4a57-b3c2-7e0d5f9a1c24
+name: dfirlab_sshd_bruteforce
+status: experimental
+description: |
+  Au moins 20 échecs d'authentification SSH depuis la même adresse en 10 minutes.
+  Vérifier si une connexion réussie depuis cette adresse suit (onglet Pivot du dossier).
+author: DFIR Lab
+date: 2026-12-07
+tags:
+  - attack.credential-access
+  - attack.t1110
+correlation:
+  type: event_count
+  rules:
+    - dfirlab_sshd_auth_failure
+  group-by:
+    - source_ip
+  timespan: 10m
+  condition:
+    gte: 20
+falsepositives:
+  - Scanner de vulnérabilités ou supervision mal configurée
+level: medium
+---
+title: Connexion SSH réussie en root
+id: 5e7a1d39-2c84-4f6b-9a1e-0b3d6c8f7e52
+name: dfirlab_sshd_root_login
+status: experimental
+description: Ouverture de session SSH directe sur le compte root (PermitRootLogin activé).
+author: DFIR Lab
+date: 2026-12-07
+tags:
+  - attack.initial-access
+  - attack.t1078.003
+logsource:
+  product: linux
+  service: sshd
+detection:
+  selection:
+    outcome: success
+    user: root
+  condition: selection
+falsepositives:
+  - Administration légitime par clé depuis un bastion
+level: low

@@ -16,7 +16,7 @@ type caseFindingsInput struct {
 	CollectionIDs []int64  `json:"collection_ids,omitempty" jsonschema:"limiter à ces collectes du dossier"`
 	Status        []string `json:"status,omitempty" jsonschema:"statuts de tri : new, in_progress, true_positive, false_positive, benign, suppressed, ou all (défaut : ouvertes = new, in_progress, true_positive)"`
 	Severity      []string `json:"severity,omitempty" jsonschema:"filtrer : critical, high, medium, low, informational"`
-	Engine        string   `json:"engine,omitempty" jsonschema:"filtrer par moteur : hayabusa, chainsaw, yara, weblogs, ioc"`
+	Engine        string   `json:"engine,omitempty" jsonschema:"filtrer par moteur : hayabusa, chainsaw, yara, weblogs, linuxlogs, ioc"`
 	Query         string   `json:"query,omitempty" jsonschema:"recherche texte (règle, cible, contenu)"`
 	Rule          string   `json:"rule,omitempty" jsonschema:"titre exact de règle"`
 	SortByTime    bool     `json:"sort_by_time,omitempty" jsonschema:"trier chronologiquement au lieu de par sévérité"`

@@ -19,6 +19,7 @@ import (
 	"github.com/hbriffaux/dfir-orc/backend/internal/jobs"
 	"github.com/hbriffaux/dfir-orc/backend/internal/sealing"
 	"github.com/hbriffaux/dfir-orc/backend/internal/sources"
+	"github.com/hbriffaux/dfir-orc/backend/internal/linuxlogs"
 	"github.com/hbriffaux/dfir-orc/backend/internal/weblogs"
 )
 
@@ -27,15 +28,16 @@ const (
 	EngineHayabusa = "hayabusa"
 	EngineChainsaw = "chainsaw"
 	EngineYara     = "yara"
-	EngineWebLogs  = "weblogs"
-	EngineIOC      = "ioc"
+	EngineWebLogs   = "weblogs"
+	EngineLinuxLogs = "linuxlogs"
+	EngineIOC       = "ioc"
 )
 
-var Engines = []string{EngineTimeline, EngineHayabusa, EngineChainsaw, EngineYara, EngineWebLogs, EngineIOC}
+var Engines = []string{EngineTimeline, EngineHayabusa, EngineChainsaw, EngineYara, EngineWebLogs, EngineLinuxLogs, EngineIOC}
 
 // PrimaryEngines run on the collection itself. The IOC engine reads their
 // output and is chained after each of them (ADR 0011).
-var PrimaryEngines = []string{EngineTimeline, EngineHayabusa, EngineChainsaw, EngineYara, EngineWebLogs}
+var PrimaryEngines = []string{EngineTimeline, EngineHayabusa, EngineChainsaw, EngineYara, EngineWebLogs, EngineLinuxLogs}
 
 // EngineRoles lists the sources an engine depends on: when one of them gets
 // a new version, results produced by that engine are outdated.
@@ -43,11 +45,27 @@ var EngineRoles = map[string][]string{
 	EngineHayabusa: {sources.RoleHayabusaBin, sources.RoleHayabusaRules},
 	EngineChainsaw: {sources.RoleChainsawBin, sources.RoleChainsawRules, sources.RoleSigmaRules},
 	EngineYara:     {sources.RoleYaraRules},
-	EngineWebLogs:  {sources.RoleSigmaRules},
+	EngineWebLogs:   {sources.RoleSigmaRules},
+	EngineLinuxLogs: {sources.RoleSigmaRules},
 }
 
-// platformRulesKey is the version entry of the rules embedded in the binary.
-const platformRulesKey = "platform-weblog-rules"
+// Version entries of the rules embedded in the binary.
+const (
+	platformRulesKey      = "platform-weblog-rules"
+	platformLinuxRulesKey = "platform-linux-rules"
+)
+
+// platformVersions returns the version entries of the rules an engine
+// embeds in the binary (none for most engines).
+func platformVersions(engine string) map[string]string {
+	switch engine {
+	case EngineWebLogs:
+		return map[string]string{platformRulesKey: weblogs.PlatformRulesVersion()}
+	case EngineLinuxLogs:
+		return map[string]string{platformLinuxRulesKey: linuxlogs.PlatformRulesVersion()}
+	}
+	return nil
+}
 
 func ValidEngine(e string) bool {
 	for _, x := range Engines {
@@ -264,18 +282,24 @@ func (s *Service) Run(ctx context.Context, raw json.RawMessage) error {
 			versions = yv
 		}
 		versions["ruleset"] = rsVersion
-	case EngineWebLogs:
+	case EngineWebLogs, EngineLinuxLogs:
 		events := s.newEventWriter(ctx, collID, p.RunID)
 		findings := newFindingWriter(ctx, s.DB, collID, p.RunID, engine)
+		run := runWebLogs
+		if engine == EngineLinuxLogs {
+			run = runLinuxLogs
+		}
 		var skip string
-		stats, skip, err = runWebLogs(ctx, s.Reg, dir, host, events, findings, &log)
+		stats, skip, err = run(ctx, s.Reg, dir, host, events, findings, &log)
 		if ferr := events.flush(); err == nil {
 			err = ferr
 		}
 		if ferr := findings.flush(); err == nil {
 			err = ferr
 		}
-		versions[platformRulesKey] = weblogs.PlatformRulesVersion()
+		for k, v := range platformVersions(engine) {
+			versions[k] = v
+		}
 		if err == nil && skip != "" {
 			return s.finishSkipped(ctx, p.RunID, versions, skip)
 		}
@@ -427,8 +451,10 @@ func (s *Service) Outdated(ctx context.Context, collectionID int64) (map[string]
 				continue
 			}
 			cur, err = s.Reg.VersionsFor(ctx, roles...)
-			if err == nil && l.engine == EngineWebLogs {
-				cur[platformRulesKey] = weblogs.PlatformRulesVersion()
+			if err == nil {
+				for k, v := range platformVersions(l.engine) {
+					cur[k] = v
+				}
 			}
 		}
 		if err != nil {
