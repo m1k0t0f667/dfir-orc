@@ -168,6 +168,9 @@ func unpack(ctx context.Context, upload, dir, password string, keys []sealing.Ke
 	if pass == "" {
 		pass = password
 	}
+	if kind := memoryKind(upload); kind != "" {
+		return importMemoryImage(upload, dir, kind)
+	}
 	st := &extractStats{}
 	if isGzip(upload) || isTar(upload) {
 		// UAC output (uac-<host>-<os>-<timestamp>.tar.gz) or another tarball.
@@ -345,4 +348,24 @@ func fileExists(p string) bool {
 func dirExists(p string) bool {
 	st, err := os.Stat(p)
 	return err == nil && st.IsDir()
+}
+
+// importMemoryImage makes a bare memory image (not an archive) the content
+// of a collection. A hard link avoids copying tens of gigabytes; the upload
+// stays in place so the collection can be re-imported.
+func importMemoryImage(upload, dir, kind string) (*detected, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	dst := filepath.Join(dir, filepath.Base(upload))
+	if err := os.Link(upload, dst); err != nil {
+		if err := copyFile(upload, dst); err != nil {
+			return nil, fmt.Errorf("copie de l'image mémoire : %w", err)
+		}
+	}
+	meta := map[string]any{"memory_image": filepath.Base(upload), "memory_format": kind}
+	if st, err := os.Stat(dst); err == nil {
+		meta["memory_size"] = st.Size()
+	}
+	return &detected{Format: FormatMemory, Meta: meta}, nil
 }

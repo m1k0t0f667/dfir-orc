@@ -10,6 +10,8 @@ const busy = (c: Collection) => ["uploading", "uploaded", "extracting"].includes
 export const formatLabel: Record<string, string> = {
   velociraptor: "Velociraptor",
   orc: "DFIR-ORC",
+  uac: "UAC",
+  memory: "Image mémoire",
   generic: "Archive",
   unknown: "—",
 };
@@ -118,10 +120,16 @@ function UploadDialog({ caseId, onClose, onDone }: { caseId?: string; onClose: (
     >
       <div className="stack">
         <label className="field">
-          Archive
-          <input type="file" accept=".zip,.7z" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+          Archive ou image mémoire
+          <input
+            type="file"
+            accept=".zip,.7z,.tar,.gz,.tgz,.raw,.mem,.vmem,.lime,.dmp,.core,.elf,.avml"
+            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+          />
           <span className="hint">
-            ZIP d'un collecteur Velociraptor, archive(s) <code>ORC_*.7z</code> de DFIR-ORC, ou ZIP/7z contenant des journaux EVTX.
+            ZIP d'un collecteur Velociraptor, archive(s) <code>ORC_*.7z</code> de DFIR-ORC, archive UAC, ZIP/7z contenant des
+            journaux EVTX, ou image mémoire (<code>.raw</code>, <code>.mem</code>, <code>.vmem</code>, <code>.lime</code>, vidage
+            sur incident <code>.dmp</code>…).
           </span>
         </label>
         <div className="form-grid">

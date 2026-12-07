@@ -30,6 +30,12 @@ type Config struct {
 	// Arch is the CPU architecture of the analysis host (container). It selects
 	// which Linux builds of Velociraptor / Hayabusa / Chainsaw are downloaded.
 	Arch string
+	// VolatilityISFURL is the remote index of Linux/macOS kernel symbols
+	// used by Volatility 3 ("off" disables it).
+	VolatilityISFURL string
+	// VolatilityOffline forbids Volatility from downloading symbols
+	// (Microsoft symbol server, remote ISF).
+	VolatilityOffline bool
 }
 
 func Load() (*Config, error) {
@@ -49,6 +55,12 @@ func Load() (*Config, error) {
 		MaxUploadBytes: int64(envInt("MAX_UPLOAD_GB", 50)) << 30,
 		MinFreeBytes:   uint64(envInt("MIN_FREE_GB", 5)) << 30,
 		Arch:           env("HOST_ARCH", runtime.GOARCH),
+		VolatilityISFURL: env("VOLATILITY_ISF_URL",
+			"https://github.com/Abyss-W4tcher/volatility3-symbols/raw/master/banners/banners.json"),
+		VolatilityOffline: envBool("VOLATILITY_OFFLINE", false),
+	}
+	if c.VolatilityISFURL == "off" {
+		c.VolatilityISFURL = ""
 	}
 	if c.Workers < 1 {
 		return nil, fmt.Errorf("WORKERS must be >= 1")

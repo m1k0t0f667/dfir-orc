@@ -130,6 +130,7 @@ export const engineLabel: Record<string, string> = {
   yara: "YARA",
   weblogs: "Logs web",
   linuxlogs: "Journaux Linux",
+  memory: "Mémoire",
   ioc: "IOC",
 };
 

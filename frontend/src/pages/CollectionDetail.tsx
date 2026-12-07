@@ -26,6 +26,9 @@ import { formatLabel } from "./Collections";
 
 type Tab = "summary" | "findings" | "timeline" | "files";
 
+type MemoryImage = { file: string; os: string; kernel?: string; plugins?: Record<string, number>; errors?: Record<string, string> };
+const memoryOS: Record<string, string> = { windows: "Windows", linux: "Linux", mac: "macOS" };
+
 function RunLog({ cid, run, onClose }: { cid: number; run: Run; onClose: () => void }) {
   const { data } = useLoad(() => api.get<Run>(`/collections/${cid}/runs/${run.id}`), [run.id]);
   return (
@@ -231,6 +234,26 @@ function Summary({ c, reload }: { c: Collection; reload: () => void }) {
                         {(r.stats?.events ?? 0).toLocaleString("fr-FR")} lignes dans la timeline,{" "}
                         {(r.stats?.routine_access ?? 0).toLocaleString("fr-FR")} requêtes GET/HEAD réussies analysées mais non copiées
                         {r.stats?.duplicates ? `, ${r.stats.duplicates} journaux en double ignorés` : ""}
+                      </div>
+                    )}
+                    {r.status === "done" && r.engine === "memory" && (
+                      <div className="muted">
+                        {((r.stats?.images ?? []) as MemoryImage[]).map((im) => (
+                          <div key={im.file}>
+                            <code>{im.file}</code> — {memoryOS[im.os] ?? im.os}
+                            {im.kernel ? ` (${im.kernel})` : ""} :{" "}
+                            {Object.values(im.plugins ?? {})
+                              .reduce((a, b) => a + b, 0)
+                              .toLocaleString("fr-FR")}{" "}
+                            lignes sur {Object.keys(im.plugins ?? {}).length} plugins
+                            {Object.entries(im.errors ?? {}).map(([p, e]) => (
+                              <div key={p} style={{ color: "var(--err)" }}>
+                                {p} : {e}
+                              </div>
+                            ))}
+                          </div>
+                        ))}
+                        {(r.stats?.events ?? 0).toLocaleString("fr-FR")} lignes dans la timeline, {r.stats?.detections ?? 0} détections
                       </div>
                     )}
                     {r.status === "done" && r.engine === "linuxlogs" && (

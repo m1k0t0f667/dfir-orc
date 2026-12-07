@@ -31,13 +31,14 @@ const (
 	EngineWebLogs   = "weblogs"
 	EngineLinuxLogs = "linuxlogs"
 	EngineIOC       = "ioc"
+	EngineMemory    = "memory"
 )
 
-var Engines = []string{EngineTimeline, EngineHayabusa, EngineChainsaw, EngineYara, EngineWebLogs, EngineLinuxLogs, EngineIOC}
+var Engines = []string{EngineTimeline, EngineHayabusa, EngineChainsaw, EngineYara, EngineWebLogs, EngineLinuxLogs, EngineMemory, EngineIOC}
 
 // PrimaryEngines run on the collection itself. The IOC engine reads their
 // output and is chained after each of them (ADR 0011).
-var PrimaryEngines = []string{EngineTimeline, EngineHayabusa, EngineChainsaw, EngineYara, EngineWebLogs, EngineLinuxLogs}
+var PrimaryEngines = []string{EngineTimeline, EngineHayabusa, EngineChainsaw, EngineYara, EngineWebLogs, EngineLinuxLogs, EngineMemory}
 
 // EngineRoles lists the sources an engine depends on: when one of them gets
 // a new version, results produced by that engine are outdated.
@@ -47,6 +48,7 @@ var EngineRoles = map[string][]string{
 	EngineYara:     {sources.RoleYaraRules},
 	EngineWebLogs:   {sources.RoleSigmaRules},
 	EngineLinuxLogs: {sources.RoleSigmaRules},
+	EngineMemory:    {sources.RoleVolatility, sources.RoleVolatilitySymbols},
 }
 
 // Version entries of the rules embedded in the binary.
@@ -85,6 +87,8 @@ type Service struct {
 	// MinFreeBytes: analyses and extractions stop below this free space on
 	// the data disk (0 disables the check).
 	MinFreeBytes uint64
+	// Vol configures the memory engine (Volatility 3).
+	Vol VolatilityConfig
 }
 
 func (s *Service) CollectionDir(id int64) string { return filepath.Join(s.Root, fmt.Sprint(id)) }
@@ -305,6 +309,42 @@ func (s *Service) Run(ctx context.Context, raw json.RawMessage) error {
 		}
 		if err == nil && skip != "" {
 			return s.finishSkipped(ctx, p.RunID, versions, skip)
+		}
+	case EngineMemory:
+		images := findMemoryImages(dir)
+		if len(images) == 0 {
+			return s.finishSkipped(ctx, p.RunID, versions, "aucune image mémoire dans la collecte")
+		}
+		vol, verr := s.Reg.Primary(ctx, sources.RoleVolatility)
+		if verr != nil {
+			return s.finish(ctx, p.RunID, collID, engine, versions, nil, "", verr)
+		}
+		var symbolDirs []string
+		if syms, _ := s.Reg.ByRole(ctx, sources.RoleVolatilitySymbols); len(syms) > 0 {
+			for _, x := range syms {
+				symbolDirs = append(symbolDirs, x.Dir)
+			}
+		}
+		if s.Vol.CacheDir != "" {
+			_ = os.MkdirAll(s.Vol.CacheDir, 0o755)
+		}
+		events := s.newEventWriter(ctx, collID, p.RunID)
+		findings := newFindingWriter(ctx, s.DB, collID, p.RunID, engine)
+		var results []imageResult
+		stats, results, err = runMemory(ctx, newVolRunner(vol, symbolDirs, s.Vol, work), dir, host, images, events, findings, &log)
+		if ferr := events.flush(); err == nil {
+			err = ferr
+		}
+		if ferr := findings.flush(); err == nil {
+			err = ferr
+		}
+		// A bare memory image has no OS until Volatility identifies it.
+		if err == nil && len(results) > 0 {
+			osName := results[0].OS
+			if osName == "mac" {
+				osName = "darwin"
+			}
+			_, _ = s.DB.Exec(ctx, `UPDATE collections SET os=$2 WHERE id=$1 AND os=''`, collID, osName)
 		}
 	case EngineIOC:
 		var list []IOC

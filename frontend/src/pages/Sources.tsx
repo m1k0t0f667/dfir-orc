@@ -31,6 +31,9 @@ const roleLabel: Record<string, string> = {
   "chainsaw-rules": "Règles Chainsaw",
   "sigma-rules": "Règles Sigma",
   "yara-rules": "Règles YARA",
+  uac: "Collecteur UAC",
+  volatility: "Volatility 3 (mémoire)",
+  "volatility-symbols": "Symboles Volatility",
 };
 
 function originOf(s: Source): string {
