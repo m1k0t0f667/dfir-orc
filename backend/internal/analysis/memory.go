@@ -3,6 +3,7 @@ package analysis
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -74,7 +75,9 @@ func memoryKind(p string) string {
 		return "" // process minidump, not a full memory image
 	case ext == ".dmp":
 		return "" // .dmp without a crash dump header
-	case memoryExts[ext]:
+	case memoryExts[ext], strings.EqualFold(filepath.Base(p), "PhysicalMemory.dd"):
+		// PhysicalMemory.dd: raw image uploaded by Velociraptor's
+		// Windows.Memory.Acquisition (WinPmem, no compression).
 		return "raw"
 	}
 	return ""
@@ -111,18 +114,29 @@ func findMemoryImages(dir string) []string {
 	return paths
 }
 
-// volRunner runs one Volatility plugin on an image and returns its JSON
-// output. stderr is returned for the log.
-type volRunner func(ctx context.Context, image, plugin string) (stdout []byte, stderr string, err error)
+// volRunner runs one Volatility plugin (with its options) on an image and
+// returns its JSON output. stderr is returned for the log.
+type volRunner func(ctx context.Context, image, plugin string, opts ...string) (stdout []byte, stderr string, err error)
+
+// Volatility plugins shipped with the platform, loaded with -p.
+//
+//go:embed volplugins/dfirlab_hostname.py
+var hostnamePlugin []byte
+
+const linuxHostnamePlugin = "dfirlab_hostname.Hostname"
 
 // newVolRunner runs Volatility from the installed wheel with the system
 // Python (dependencies come from the image's Debian packages).
 func newVolRunner(vol sources.Installed, symbolDirs []string, cfg VolatilityConfig, work string) volRunner {
-	return func(ctx context.Context, image, plugin string) ([]byte, string, error) {
+	pluginDir := filepath.Join(work, "volplugins")
+	if err := os.MkdirAll(pluginDir, 0o755); err == nil {
+		_ = os.WriteFile(filepath.Join(pluginDir, "dfirlab_hostname.py"), hostnamePlugin, 0o644)
+	}
+	return func(ctx context.Context, image, plugin string, opts ...string) ([]byte, string, error) {
 		ctx, cancel := context.WithTimeout(ctx, volPluginTimeout)
 		defer cancel()
 		args := []string{"-c", "import sys\nfrom volatility3.cli import main\nsys.argv[0] = 'vol'\nmain()",
-			"-q", "-r", "json", "-f", image}
+			"-q", "-r", "json", "-f", image, "-p", pluginDir}
 		if cfg.CacheDir != "" {
 			args = append(args, "--cache-path", cfg.CacheDir)
 		}
@@ -134,7 +148,7 @@ func newVolRunner(vol sources.Installed, symbolDirs []string, cfg VolatilityConf
 		} else if cfg.ISFURL != "" {
 			args = append(args, "-u", cfg.ISFURL)
 		}
-		args = append(args, plugin)
+		args = append(append(args, plugin), opts...)
 		var out bytes.Buffer
 		l, err := execx.Run(ctx, execx.Opts{Dir: work, Stdout: &out, Env: []string{"PYTHONPATH=" + vol.Dir}}, "python3", args...)
 		return out.Bytes(), l, err
@@ -196,11 +210,13 @@ var memPlugins = map[string][]memPlugin{
 
 // imageResult is what the engine learnt from one image.
 type imageResult struct {
-	File    string            `json:"file"`
-	OS      string            `json:"os"`
-	Kernel  string            `json:"kernel,omitempty"`
-	Plugins map[string]int    `json:"plugins"`
-	Errors  map[string]string `json:"errors,omitempty"`
+	File   string `json:"file"`
+	OS     string `json:"os"`
+	Kernel string `json:"kernel,omitempty"`
+	// Hostname read from the image (COMPUTERNAME, kernel UTS name).
+	Hostname string            `json:"hostname,omitempty"`
+	Plugins  map[string]int    `json:"plugins"`
+	Errors   map[string]string `json:"errors,omitempty"`
 }
 
 // memoryOS guesses the OS of an image from the kernel banners Volatility
@@ -301,7 +317,10 @@ func isInvalidPlugin(stderr string) bool {
 }
 
 // runMemory analyses every memory image of a collection.
-func runMemory(ctx context.Context, run volRunner, dir, host string, images []string, events memEventSink, findings findingSink, log io.Writer) (map[string]any, []imageResult, error) {
+//
+// yaraRules is the compiled YARA rule set scanned in process memory ("" to
+// skip the scan).
+func runMemory(ctx context.Context, run volRunner, dir, host string, images []string, yaraRules string, events memEventSink, findings findingSink, log io.Writer) (map[string]any, []imageResult, error) {
 	var results []imageResult
 	totalEvents, totalFindings := 0, 0
 	if len(images) > maxMemoryImages {
@@ -326,6 +345,14 @@ func runMemory(ctx context.Context, run volRunner, dir, host string, images []st
 		}
 		res.OS, res.Kernel = memoryOS(banners)
 		fmt.Fprintf(log, "système : %s %s\n", res.OS, res.Kernel)
+		res.Hostname = memoryHostname(ctx, run, img, res.OS, log)
+		if ctx.Err() != nil {
+			return nil, results, ctx.Err()
+		}
+		imgHost := host
+		if imgHost == "" {
+			imgHost = res.Hostname
+		}
 
 		per := map[string][]map[string]any{}
 		ok := 0
@@ -376,11 +403,19 @@ func runMemory(ctx context.Context, run volRunner, dir, host string, images []st
 			// Usually missing symbols: say so instead of failing silently.
 			res.Errors["symboles"] = symbolHint(res.OS)
 		}
-		n, err := memoryFindings(res, per, host, findings)
+		n, err := memoryFindings(res, per, imgHost, findings)
 		if err != nil {
 			return nil, results, err
 		}
 		totalFindings += n
+		if ok > 0 && yaraRules != "" {
+			ne, nf, err := memoryYara(ctx, run, img, yaraRules, &res, per, imgHost, events, findings, log)
+			if err != nil {
+				return nil, results, err
+			}
+			totalEvents += ne
+			totalFindings += nf
+		}
 		if len(res.Errors) == 0 {
 			res.Errors = nil
 		}
@@ -546,4 +581,186 @@ func memoryFindings(res imageResult, per map[string][]map[string]any, host strin
 		}
 	}
 	return n, nil
+}
+
+// memoryHostname reads the machine name from an image: the most common
+// COMPUTERNAME of the processes on Windows, the kernel UTS name on Linux.
+func memoryHostname(ctx context.Context, run volRunner, img, osName string, log io.Writer) string {
+	plugin := ""
+	switch osName {
+	case "windows":
+		plugin = "windows.envars.Envars"
+	case "linux":
+		plugin = linuxHostnamePlugin
+	default:
+		return ""
+	}
+	out, stderr, err := run(ctx, img, plugin)
+	if err != nil {
+		fmt.Fprintf(log, "nom de machine introuvable : %s\n", tail(strings.TrimSpace(stderr), 300))
+		return ""
+	}
+	rows, err := flattenRows(out)
+	if err != nil {
+		return ""
+	}
+	name := hostnameFromRows(osName, rows)
+	fmt.Fprintf(log, "nom de machine : %s\n", name)
+	return name
+}
+
+func hostnameFromRows(osName string, rows []map[string]any) string {
+	if osName == "linux" {
+		for _, r := range rows {
+			if h := strings.TrimSpace(colString(r, "Hostname")); h != "" && h != "(none)" {
+				return h
+			}
+		}
+		return ""
+	}
+	count := map[string]int{}
+	for _, r := range rows {
+		if strings.EqualFold(colString(r, "Variable"), "COMPUTERNAME") {
+			if v := strings.TrimSpace(colString(r, "Value")); v != "" {
+				count[v]++
+			}
+		}
+	}
+	best := ""
+	for v, n := range count {
+		if best == "" || n > count[best] || (n == count[best] && v < best) {
+			best = v
+		}
+	}
+	return best
+}
+
+// yaraPlugins scan the memory of every process with a YARA rule set.
+var yaraPlugins = map[string]string{
+	"windows": "windows.vadyarascan.VadYaraScan",
+	"linux":   "linux.vmayarascan.VmaYaraScan",
+}
+
+// maxYaraSamples caps the matched strings kept per rule and process.
+const maxYaraSamples = 10
+
+// memoryYara scans process memory with the platform's compiled YARA rule
+// set. Antivirus processes are left out: their memory holds the malware
+// signatures they look for (thousands of hits on a clean Windows).
+// Matches are grouped by rule and process.
+func memoryYara(ctx context.Context, run volRunner, img, rules string, res *imageResult, per map[string][]map[string]any,
+	host string, events memEventSink, findings findingSink, log io.Writer) (int, int, error) {
+	plugin, ok := yaraPlugins[res.OS]
+	if !ok {
+		return 0, 0, nil
+	}
+	opts := []string{"--yara-compiled-file", rules}
+	var pids []string
+	skipped := 0
+	names := map[string]string{} // vmayarascan has no process name column
+	for _, r := range per["Mémoire/Processus"] {
+		names[colString(r, "PID")] = procName(r)
+		if benignRWX[strings.ToLower(procName(r))] {
+			skipped++
+			continue
+		}
+		pids = append(pids, colString(r, "PID"))
+	}
+	if skipped > 0 && len(pids) > 0 {
+		opts = append(append(opts, "--pid"), pids...)
+	}
+	start := time.Now()
+	out, stderr, err := run(ctx, img, plugin, opts...)
+	if ctx.Err() != nil {
+		return 0, 0, ctx.Err()
+	}
+	var rows []map[string]any
+	if err == nil {
+		rows, err = flattenRows(out)
+	} else {
+		err = fmt.Errorf("%v : %s", err, tail(strings.TrimSpace(stderr), 400))
+	}
+	if err != nil {
+		res.Errors[plugin] = err.Error()
+		fmt.Fprintf(log, "%s : échec : %v\n", plugin, err)
+		return 0, 0, nil
+	}
+	res.Plugins[plugin] = len(rows)
+	excl := ""
+	if skipped > 0 {
+		excl = fmt.Sprintf(" (%d processus antivirus exclus)", skipped)
+	}
+	fmt.Fprintf(log, "%s : %d correspondances en %s%s\n", plugin, len(rows), time.Since(start).Round(time.Second), excl)
+
+	type hit struct {
+		rule, pid, proc string
+		n               int
+		samples         []map[string]any
+	}
+	var order []string
+	hits := map[string]*hit{}
+	for _, r := range rows {
+		proc := procName(r)
+		if proc == "" {
+			proc = names[colString(r, "PID")]
+		}
+		if benignRWX[strings.ToLower(proc)] {
+			continue
+		}
+		rule, pid := colString(r, "Rule"), colString(r, "PID")
+		k := rule + "|" + pid
+		h := hits[k]
+		if h == nil {
+			h = &hit{rule: rule, pid: pid, proc: proc}
+			hits[k] = h
+			order = append(order, k)
+		}
+		h.n++
+		if len(h.samples) < maxYaraSamples {
+			h.samples = append(h.samples, map[string]any{"offset": colString(r, "Offset"),
+				"string": colString(r, "Component"), "value": clip(colString(r, "Value"), 200)})
+		}
+	}
+	ne, nf := 0, 0
+	for _, k := range order {
+		h := hits[k]
+		data, _ := json.Marshal(map[string]any{"rule": h.rule, "pid": h.pid, "process": h.proc, "matches": h.n,
+			"image": res.File, "samples": h.samples})
+		if !events.full() {
+			msg := fmt.Sprintf("Rule=%s Process=%s PID=%s matches=%d", h.rule, h.proc, h.pid, h.n)
+			if err := events.add(nil, "Mémoire/YARA", msg, data); err != nil {
+				return ne, nf, err
+			}
+			ne++
+		}
+		if err := findings.add(Finding{Severity: yaraMemorySeverity(h.rule), RuleTitle: "YARA en mémoire : " + h.rule,
+			RuleID: "vol:yara:" + h.rule, Host: host,
+			Target: fmt.Sprintf("%s (PID %s) — %s : %d correspondance(s)", h.proc, h.pid, res.File, h.n), Data: data}); err != nil {
+			return ne, nf, err
+		}
+		nf++
+	}
+	return ne, nf, nil
+}
+
+// procName is the process name column of a Volatility row.
+func procName(r map[string]any) string {
+	for _, c := range []string{"ImageFileName", "Process", "COMM"} {
+		if v := colString(r, c); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// yaraMemorySeverity: a hit in live process memory is high, except for
+// generic "suspicious" rules (anomalies, potentially unwanted programs).
+func yaraMemorySeverity(rule string) string {
+	l := strings.ToLower(rule)
+	for _, p := range []string{"susp", "pua_", "anomaly", "generic"} {
+		if strings.Contains(l, p) {
+			return "medium"
+		}
+	}
+	return "high"
 }

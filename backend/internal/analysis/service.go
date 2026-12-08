@@ -328,10 +328,26 @@ func (s *Service) Run(ctx context.Context, raw json.RawMessage) error {
 		if s.Vol.CacheDir != "" {
 			_ = os.MkdirAll(s.Vol.CacheDir, 0o755)
 		}
+		// Process memory is scanned with the same YARA rule set as files;
+		// without it the rest of the analysis still runs.
+		yaraRules := ""
+		if s.Yara != nil {
+			if rs, yerr := s.Yara.Ensure(ctx); yerr == nil {
+				yaraRules = rs.Path
+				versions["ruleset"] = rs.Version
+				if yv, verr := s.Yara.Versions(ctx); verr == nil {
+					for k, v := range yv {
+						versions[k] = v
+					}
+				}
+			} else {
+				fmt.Fprintf(&log, "YARA en mémoire désactivé : %v\n", yerr)
+			}
+		}
 		events := s.newEventWriter(ctx, collID, p.RunID)
 		findings := newFindingWriter(ctx, s.DB, collID, p.RunID, engine)
 		var results []imageResult
-		stats, results, err = runMemory(ctx, newVolRunner(vol, symbolDirs, s.Vol, work), dir, host, images, events, findings, &log)
+		stats, results, err = runMemory(ctx, newVolRunner(vol, symbolDirs, s.Vol, work), dir, host, images, yaraRules, events, findings, &log)
 		if ferr := events.flush(); err == nil {
 			err = ferr
 		}
@@ -345,6 +361,9 @@ func (s *Service) Run(ctx context.Context, raw json.RawMessage) error {
 				osName = "darwin"
 			}
 			_, _ = s.DB.Exec(ctx, `UPDATE collections SET os=$2 WHERE id=$1 AND os=''`, collID, osName)
+			if h := results[0].Hostname; h != "" {
+				_, _ = s.DB.Exec(ctx, `UPDATE collections SET hostname=$2 WHERE id=$1 AND hostname=''`, collID, h)
+			}
 		}
 	case EngineIOC:
 		var list []IOC
@@ -483,6 +502,16 @@ func (s *Service) Outdated(ctx context.Context, collectionID int64) (map[string]
 		switch l.engine {
 		case EngineYara:
 			cur, err = s.Yara.Versions(ctx)
+		case EngineMemory:
+			// Volatility sources plus the YARA rules scanned in memory.
+			if cur, err = s.Reg.VersionsFor(ctx, EngineRoles[EngineMemory]...); err == nil && s.Yara != nil {
+				var yv map[string]string
+				if yv, err = s.Yara.Versions(ctx); err == nil {
+					for k, v := range yv {
+						cur[k] = v
+					}
+				}
+			}
 		case EngineIOC:
 			var list []IOC
 			if list, err = ApplicableIOCs(ctx, s.DB, collectionID); err == nil {

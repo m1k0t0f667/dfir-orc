@@ -43,3 +43,4 @@ d'implémentation n'en a pas besoin.
 | [0016](0016-echange-misp-stix.md) | Échange d'IOC avec MISP et STIX 2.1 | Acceptée |
 | [0017](0017-collecteur-uac.md) | Collecteur UAC pour les systèmes Unix | Acceptée |
 | [0018](0018-analyse-memoire-volatility.md) | Analyse des images mémoire avec Volatility 3 | Acceptée |
+| [0019](0019-capture-et-yara-memoire.md) | Capture de la mémoire et YARA en mémoire | Acceptée |

@@ -148,6 +148,7 @@ type downloadFileInput struct {
 type buildCollectorInput struct {
 	ProfileID  int64  `json:"profile_id,omitempty" jsonschema:"profil de collecte Velociraptor (voir list_profiles)"`
 	UACProfile string `json:"uac_profile,omitempty" jsonschema:"à la place d'un profil : collecteur UAC (Linux, macOS, ESXi, AIX, Solaris, BSD) avec ce profil UAC, par exemple ir_triage ou full"`
+	UACMemory  bool   `json:"uac_memory,omitempty" jsonschema:"collecteur UAC : capturer aussi la mémoire vive avec AVML (Linux x86_64), analysée par Volatility à l'import"`
 	OS         string `json:"os,omitempty" jsonschema:"cible : windows, linux ou darwin (défaut : celle du profil)"`
 	Arch       string `json:"arch,omitempty" jsonschema:"amd64 ou arm64 (défaut : celle du profil)"`
 	Name       string `json:"name,omitempty" jsonschema:"nom du collecteur (défaut : nom du profil)"`
@@ -477,7 +478,7 @@ func (t *tools) buildCollector(ctx context.Context, in buildCollectorInput) (any
 		if name == "" {
 			name = "uac-" + in.UACProfile
 		}
-		body = map[string]any{"name": name, "tool": "uac", "options": map[string]any{"uac": map[string]any{"profile": in.UACProfile}}}
+		body = map[string]any{"name": name, "tool": "uac", "options": map[string]any{"uac": map[string]any{"profile": in.UACProfile, "memory_dump": in.UACMemory}}}
 	} else {
 		b, err := t.profileCollector(ctx, in)
 		if err != nil {

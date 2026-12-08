@@ -76,6 +76,16 @@ func TestLauncherQuoting(t *testing.T) {
 	}
 }
 
+func TestLauncherMemory(t *testing.T) {
+	s := Launcher(Options{Profile: "ir_triage", MemoryDump: true}, "3.4.0")
+	if !strings.Contains(s, `exec ./uac -p 'ir_triage' -a memory_dump/avml.yaml "$out"`) {
+		t.Fatal(s)
+	}
+	if strings.Contains(Launcher(Options{Profile: "ir_triage"}, "3.4.0"), "avml") {
+		t.Fatal("pas de capture mémoire demandée")
+	}
+}
+
 func TestBundle(t *testing.T) {
 	root := fakeRelease(t)
 	out := filepath.Join(t.TempDir(), "c.tar.gz")
