@@ -336,7 +336,34 @@ func (r *BuildRequest) Normalize() error {
 	if r.FilenameTemplate == "" {
 		r.FilenameTemplate = "Collection-%Hostname%-%TIMESTAMP%"
 	}
+	if r.HasMemoryAcquisition() {
+		// Imaging memory takes longer than the default 10 minutes per
+		// artifact, and WinPmem logs no progress while it reads RAM.
+		if r.Timeout == 0 || r.Timeout < MemoryTimeout {
+			r.Timeout = MemoryTimeout
+		}
+		if r.ProgressTimeout < MemoryTimeout/2 {
+			r.ProgressTimeout = MemoryTimeout / 2
+		}
+	}
 	return nil
+}
+
+// MemoryAcquisitionArtifact images physical memory with WinPmem. The raw
+// image (PhysicalMemory.dd) is analysed by the memory engine on import.
+const MemoryAcquisitionArtifact = "Windows.Memory.Acquisition"
+
+// MemoryTimeout is the minimum collection timeout (seconds) when memory is imaged.
+const MemoryTimeout = 4 * 3600
+
+// HasMemoryAcquisition reports whether the collector images memory.
+func (r *BuildRequest) HasMemoryAcquisition() bool {
+	for _, a := range r.Artifacts {
+		if a.Name == MemoryAcquisitionArtifact {
+			return true
+		}
+	}
+	return false
 }
 
 // specOS maps a target to the CreateCollector OS choice and, when the

@@ -26,7 +26,7 @@ import { formatLabel } from "./Collections";
 
 type Tab = "summary" | "findings" | "timeline" | "files";
 
-type MemoryImage = { file: string; os: string; kernel?: string; plugins?: Record<string, number>; errors?: Record<string, string> };
+type MemoryImage = { file: string; os: string; kernel?: string; hostname?: string; plugins?: Record<string, number>; errors?: Record<string, string> };
 const memoryOS: Record<string, string> = { windows: "Windows", linux: "Linux", mac: "macOS" };
 
 function RunLog({ cid, run, onClose }: { cid: number; run: Run; onClose: () => void }) {
@@ -241,6 +241,7 @@ function Summary({ c, reload }: { c: Collection; reload: () => void }) {
                         {((r.stats?.images ?? []) as MemoryImage[]).map((im) => (
                           <div key={im.file}>
                             <code>{im.file}</code> — {memoryOS[im.os] ?? im.os}
+                            {im.hostname ? `, machine ${im.hostname}` : ""}
                             {im.kernel ? ` (${im.kernel})` : ""} :{" "}
                             {Object.values(im.plugins ?? {})
                               .reduce((a, b) => a + b, 0)

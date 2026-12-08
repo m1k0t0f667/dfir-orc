@@ -37,3 +37,25 @@ func TestSpecEncryption(t *testing.T) {
 		t.Errorf("le certificat doit primer: %s", s)
 	}
 }
+
+func TestMemoryAcquisitionTimeouts(t *testing.T) {
+	req := BuildRequest{OS: "windows", Arch: "amd64", Artifacts: []ArtifactSel{{Name: "Generic.Client.Info"}, {Name: MemoryAcquisitionArtifact}}}
+	if err := req.Normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if req.Timeout != MemoryTimeout || req.ProgressTimeout != MemoryTimeout/2 {
+		t.Fatalf("timeout = %d, progress = %d", req.Timeout, req.ProgressTimeout)
+	}
+	// A longer timeout chosen by the user is kept.
+	req = BuildRequest{OS: "windows", Arch: "amd64", Timeout: 8 * 3600, Artifacts: []ArtifactSel{{Name: MemoryAcquisitionArtifact}}}
+	_ = req.Normalize()
+	if req.Timeout != 8*3600 {
+		t.Fatalf("timeout = %d", req.Timeout)
+	}
+	// No memory artifact: defaults unchanged.
+	req = BuildRequest{OS: "windows", Arch: "amd64", Artifacts: []ArtifactSel{{Name: "Generic.Client.Info"}}}
+	_ = req.Normalize()
+	if req.Timeout != 0 || req.ProgressTimeout != 1800 {
+		t.Fatalf("timeout = %d, progress = %d", req.Timeout, req.ProgressTimeout)
+	}
+}

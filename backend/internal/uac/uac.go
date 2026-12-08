@@ -36,7 +36,13 @@ type Options struct {
 	HashCollected bool `json:"hash_collected,omitempty"`
 	// Zip output encrypted with this password (-f zip -P). Needs zip on the target.
 	Password string `json:"password,omitempty"`
+	// Image physical memory with AVML (Linux x86_64, bundled with UAC).
+	MemoryDump bool `json:"memory_dump,omitempty"`
 }
+
+// MemoryArtifact is the UAC artifact imaging memory with AVML; its output
+// (memory_dump/avml.lime) is analysed by the memory engine on import.
+const MemoryArtifact = "memory_dump/avml.yaml"
 
 var (
 	reProfile = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
@@ -175,6 +181,9 @@ func Launcher(o Options, version string) string {
 	if o.EndDate != "" {
 		args = append(args, "--end-date", o.EndDate)
 	}
+	if o.MemoryDump {
+		args = append(args, "-a", MemoryArtifact)
+	}
 	if o.HashCollected {
 		args = append(args, "-H")
 	}
@@ -236,6 +245,11 @@ func (s *Service) Build(ctx context.Context, o Options, outDir, baseName string)
 	}
 	if _, err := os.Stat(filepath.Join(root, "profiles", o.Profile+".yaml")); err != nil {
 		return nil, fmt.Errorf("profil UAC « %s » absent de la version installée", o.Profile)
+	}
+	if o.MemoryDump {
+		if _, err := os.Stat(filepath.Join(root, "artifacts", MemoryArtifact)); err != nil {
+			return nil, fmt.Errorf("artefact UAC %s absent de la version installée", MemoryArtifact)
+		}
 	}
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return nil, err

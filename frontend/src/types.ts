@@ -83,6 +83,7 @@ export interface UacOptions {
   end_date?: string;
   hash_collected?: boolean;
   password?: string;
+  memory_dump?: boolean;
 }
 
 export interface Collector {

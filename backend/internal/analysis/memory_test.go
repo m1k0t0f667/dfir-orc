@@ -121,10 +121,15 @@ var linuxOutputs = map[string]string{
 type fakeVol struct {
 	out   map[string]string
 	calls []string
+	opts  map[string][]string
 }
 
-func (f *fakeVol) run(_ context.Context, _, plugin string) ([]byte, string, error) {
+func (f *fakeVol) run(_ context.Context, _, plugin string, opts ...string) ([]byte, string, error) {
 	f.calls = append(f.calls, plugin)
+	if f.opts == nil {
+		f.opts = map[string][]string{}
+	}
+	f.opts[plugin] = opts
 	if o, ok := f.out[plugin]; ok {
 		return []byte(o), "Volatility 3 Framework 2.28.2", nil
 	}
@@ -138,7 +143,7 @@ func TestRunMemoryLinux(t *testing.T) {
 	f := &fakeVol{out: linuxOutputs}
 	ev := &uacRec{}
 	fs := &memFindings{}
-	stats, res, err := runMemory(context.Background(), f.run, dir, "memtest-vm", findMemoryImages(dir), ev, fs, &strings.Builder{})
+	stats, res, err := runMemory(context.Background(), f.run, dir, "memtest-vm", findMemoryImages(dir), "", ev, fs, &strings.Builder{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +213,7 @@ func TestRunMemoryWindows(t *testing.T) {
 	}}
 	ev := &uacRec{}
 	fs := &memFindings{}
-	_, res, err := runMemory(context.Background(), f.run, dir, "", findMemoryImages(dir), ev, fs, &strings.Builder{})
+	_, res, err := runMemory(context.Background(), f.run, dir, "", findMemoryImages(dir), "", ev, fs, &strings.Builder{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,12 +248,12 @@ func TestRunMemoryNoSymbols(t *testing.T) {
 	f := &fakeVol{out: map[string]string{
 		"banners.Banners": `[{"Banner": "Linux version 3.10.0-1160.el7.x86_64", "__children": []}]`,
 	}}
-	_, res, err := runMemory(context.Background(), func(ctx context.Context, img, p string) ([]byte, string, error) {
+	_, res, err := runMemory(context.Background(), func(ctx context.Context, img, p string, _ ...string) ([]byte, string, error) {
 		if p == "banners.Banners" {
 			return f.run(ctx, img, p)
 		}
 		return nil, "Unsatisfied requirement plugins.PsList.kernel.symbol_table_name", errors.New("exit status 1")
-	}, dir, "", findMemoryImages(dir), &uacRec{}, &memFindings{}, &strings.Builder{})
+	}, dir, "", findMemoryImages(dir), "/rules.yarc", &uacRec{}, &memFindings{}, &strings.Builder{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,4 +280,120 @@ func TestUnpackMemoryImage(t *testing.T) {
 	if !fileExists(up) {
 		t.Fatal("upload removed")
 	}
+}
+
+func TestHostnameFromRows(t *testing.T) {
+	win := []map[string]any{
+		{"Variable": "COMPUTERNAME", "Value": "SRV-01"},
+		{"Variable": "COMPUTERNAME", "Value": "SRV-01"},
+		{"Variable": "ComputerName", "Value": "OTHER"},
+		{"Variable": "USERDOMAIN", "Value": "CORP"},
+	}
+	if h := hostnameFromRows("windows", win); h != "SRV-01" {
+		t.Fatalf("windows hostname = %q", h)
+	}
+	if h := hostnameFromRows("linux", []map[string]any{{"Hostname": "(none)"}, {"Hostname": "web-01"}}); h != "web-01" {
+		t.Fatalf("linux hostname = %q", h)
+	}
+	if h := hostnameFromRows("windows", nil); h != "" {
+		t.Fatalf("empty = %q", h)
+	}
+}
+
+func TestRunMemoryYaraAndHostname(t *testing.T) {
+	dir := t.TempDir()
+	writeImage(t, filepath.Join(dir, "uploads", "auto", "PhysicalMemory.dd"), []byte{0}, minMemoryImage)
+	f := &fakeVol{out: map[string]string{
+		"banners.Banners": `[]`,
+		"windows.envars.Envars": `[{"PID": 4242, "Process": "updater.exe", "Variable": "COMPUTERNAME", "Value": "WS-042", "__children": []},
+			{"PID": 800, "Process": "svchost.exe", "Variable": "COMPUTERNAME", "Value": "WS-042", "__children": []}]`,
+		"windows.pslist.PsList": `[{"PID": 4242, "ImageFileName": "updater.exe", "__children": []},
+			{"PID": 1672, "ImageFileName": "MsMpEng.exe", "__children": []},
+			{"PID": 3000, "ImageFileName": "powershell.exe", "__children": []}]`,
+		"windows.vadyarascan.VadYaraScan": `[
+			{"PID": 4242, "ImageFileName": "updater.exe", "Rule": "CobaltStrike_Beacon", "Component": "$s1", "Offset": 1, "Value": "aa", "__children": []},
+			{"PID": 4242, "ImageFileName": "updater.exe", "Rule": "CobaltStrike_Beacon", "Component": "$s2", "Offset": 2, "Value": "bb", "__children": []},
+			{"PID": 3000, "ImageFileName": "powershell.exe", "Rule": "SUSP_PowerShell_IEX_Download_Combo", "Component": "$a", "Offset": 3, "Value": "cc", "__children": []},
+			{"PID": 1672, "ImageFileName": "MsMpEng.exe", "Rule": "Mimikatz", "Component": "$m", "Offset": 4, "Value": "dd", "__children": []}]`,
+	}}
+	ev := &uacRec{}
+	fs := &memFindings{}
+	_, res, err := runMemory(context.Background(), f.run, dir, "", findMemoryImages(dir), "/data/yara/rules.yarc", ev, fs, &strings.Builder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res[0].Hostname != "WS-042" {
+		t.Fatalf("hostname = %q", res[0].Hostname)
+	}
+	opts := strings.Join(f.opts["windows.vadyarascan.VadYaraScan"], " ")
+	if opts != "--yara-compiled-file /data/yara/rules.yarc --pid 4242 3000" {
+		t.Fatalf("yara opts = %q", opts)
+	}
+	got := map[string]Finding{}
+	for _, x := range fs.items {
+		got[x.RuleID] = x
+	}
+	cs := got["vol:yara:CobaltStrike_Beacon"]
+	if cs.Severity != "high" || cs.Host != "WS-042" || !strings.Contains(cs.Target, "updater.exe (PID 4242)") || !strings.Contains(cs.Target, "2 correspondance") {
+		t.Fatalf("cobalt = %+v", cs)
+	}
+	if got["vol:yara:SUSP_PowerShell_IEX_Download_Combo"].Severity != "medium" {
+		t.Fatalf("susp = %+v", got)
+	}
+	if _, ok := got["vol:yara:Mimikatz"]; ok {
+		t.Fatal("antivirus memory reported")
+	}
+	if ev.byArtifact["Mémoire/YARA"] != 2 {
+		t.Fatalf("events = %v", ev.byArtifact)
+	}
+}
+
+func TestRunMemoryLinuxHostname(t *testing.T) {
+	dir := t.TempDir()
+	writeImage(t, filepath.Join(dir, "memory_dump", "avml.lime"), []byte("EMiL"), minMemoryImage)
+	out := map[string]string{linuxHostnamePlugin: `[{"Hostname": "web-01", "Domain": "(none)", "Release": "6.8.0", "__children": []}]`}
+	for k, v := range linuxOutputs {
+		out[k] = v
+	}
+	f := &fakeVol{out: out}
+	fs := &memFindings{}
+	_, res, err := runMemory(context.Background(), f.run, dir, "", findMemoryImages(dir), "", &uacRec{}, fs, &strings.Builder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res[0].Hostname != "web-01" || fs.items[0].Host != "web-01" {
+		t.Fatalf("hostname = %q, finding host = %q", res[0].Hostname, fs.items[0].Host)
+	}
+	for _, c := range f.calls {
+		if strings.Contains(c, "yarascan") {
+			t.Fatal("YARA scan without rules")
+		}
+	}
+}
+
+// vmayarascan only reports the PID: the process name comes from pslist.
+func TestRunMemoryLinuxYaraProcessName(t *testing.T) {
+	dir := t.TempDir()
+	writeImage(t, filepath.Join(dir, "mem.lime"), []byte("EMiL"), minMemoryImage)
+	out := map[string]string{yaraPlugins["linux"]: `[{"Offset": 4096, "PID": 1006, "Rule": "Implant", "Component": "$a", "Value": "x", "__children": []}]`}
+	for k, v := range linuxOutputs {
+		out[k] = v
+	}
+	f := &fakeVol{out: out}
+	fs := &memFindings{}
+	if _, _, err := runMemory(context.Background(), f.run, dir, "h", findMemoryImages(dir), "/r.yarc", &uacRec{}, fs, &strings.Builder{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.opts[yaraPlugins["linux"]]; len(got) != 2 {
+		t.Fatalf("opts = %v, want no --pid when nothing is excluded", got)
+	}
+	for _, x := range fs.items {
+		if x.RuleID == "vol:yara:Implant" {
+			if !strings.HasPrefix(x.Target, ".kworker-x (PID 1006)") {
+				t.Fatalf("target = %q", x.Target)
+			}
+			return
+		}
+	}
+	t.Fatal("no YARA finding")
 }

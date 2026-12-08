@@ -22,6 +22,7 @@ const PRESETS: Record<string, { label: string; artifacts: string[] }[]> = {
       ],
     },
     { label: "Journaux d'événements", artifacts: ["Generic.Client.Info", "Windows.EventLogs.Evtx", "Windows.Triage.Targets"] },
+    { label: "Mémoire vive (WinPmem)", artifacts: ["Generic.Client.Info", "Windows.Memory.Acquisition"] },
   ],
   linux: [
     {
@@ -265,6 +266,13 @@ function VeloBuilder({ os, setOS, arch, setArch, onSubmit, onSaveProfile, busy, 
             <Empty title="Aucun artefact sélectionné">Cochez des artefacts ou partez d'un point de départ.</Empty>
           ) : (
             <div>
+              {sel.some((s) => s.name === "Windows.Memory.Acquisition") && (
+                <div className="notice" style={{ margin: 12 }}>
+                  Capture de la mémoire vive avec WinPmem (Windows x64) : prévoir dans le dossier de sortie autant d'espace libre que de
+                  RAM, et laisser la compression sur <code>None</code>. Le délai de la collecte passe à 4 h. L'image est analysée par
+                  Volatility à l'import.
+                </div>
+              )}
               {foreign.length > 0 && (
                 <div className="notice warn" style={{ margin: 12 }}>
                   {foreign.length} artefact(s) ne ciblent pas {osLabel[os]} et ne produiront probablement rien.
@@ -560,6 +568,7 @@ function UacBuilder({ onSubmit, busy }: { onSubmit: (opts: object) => void; busy
   const [end, setEnd] = useState("");
   const [hash, setHash] = useState(false);
   const [password, setPassword] = useState("");
+  const [memory, setMemory] = useState(false);
   if (!info.data) return <ErrorNote error={info.error} />;
   return (
     <div className="stack">
@@ -597,6 +606,13 @@ function UacBuilder({ onSubmit, busy }: { onSubmit: (opts: object) => void; busy
           <label className="check">
             <input type="checkbox" checked={hash} onChange={(e) => setHash(e.target.checked)} /> Calculer l'empreinte de chaque fichier collecté
           </label>
+          <label className="check">
+            <input type="checkbox" checked={memory} onChange={(e) => setMemory(e.target.checked)} /> Capturer aussi la mémoire vive (AVML,
+            Linux x64)
+            <span className="hint">
+              image au format LiME, analysée par Volatility à l'import ; prévoir dans le dossier de sortie autant d'espace libre que de RAM
+            </span>
+          </label>
           <label className="field">
             Mot de passe de l'archive <span className="hint">facultatif : sortie zip chiffrée, la commande zip doit exister sur la machine</span>
             <input type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
@@ -610,7 +626,7 @@ function UacBuilder({ onSubmit, busy }: { onSubmit: (opts: object) => void; busy
           className="primary"
           disabled={busy || (!!start && !!end && end < start)}
           onClick={() =>
-            onSubmit({ uac: { profile, start_date: start || undefined, end_date: end || undefined, hash_collected: hash, password: password || undefined } })
+            onSubmit({ uac: { profile, start_date: start || undefined, end_date: end || undefined, hash_collected: hash, password: password || undefined, memory_dump: memory || undefined } })
           }
         >
           Générer le collecteur
