@@ -55,7 +55,7 @@ Pour déployer l'image publiée : `docker login ghcr.io`, puis `DFIRLAB_IMAGE=gh
 
 ### Analyse
 
-Import d'une collecte (ZIP Velociraptor, chiffré ou non ; archives `ORC_*.7z` ; archive UAC `uac-*.tar.gz` ou `.zip`, seule ou dans un zip avec son journal d'acquisition ; ou toute archive d'EVTX), extraction, identification de la machine, puis analyses en parallèle :
+Import d'une collecte (ZIP Velociraptor, chiffré ou non ; archives `ORC_*.7z` ; archive UAC `uac-*.tar.gz` ou `.zip`, seule ou dans un zip avec son journal d'acquisition ; ou toute archive d'EVTX ; ou une image mémoire seule : `.raw`, `.mem`, `.vmem`, LiME, vidage sur incident Windows, cœur ELF QEMU/virsh), extraction, identification de la machine, puis analyses en parallèle :
 
 | Moteur | Entrée | Résultat |
 |---|---|---|
@@ -65,7 +65,10 @@ Import d'une collecte (ZIP Velociraptor, chiffré ou non ; archives `ORC_*.7z` ;
 | YARA | fichiers collectés | correspondances (signature-base + vos règles) |
 | IOC | timeline et détections des autres moteurs | correspondances avec les indicateurs du dossier et les IOC globaux ; relancé automatiquement après chaque autre moteur et à chaque modification des IOC |
 | Logs web | journaux Apache (2.2/2.4), nginx et PHP : access, ssl_access, ssl_request, error, ssl_error, rotations `.gz` | événements dans la timeline + détections Sigma : règles `webserver`/`apache`/`nginx` de SigmaHQ, règles plateforme (ex. PHP2Shell) et corrélations temporelles Sigma v2 |
+| Mémoire | images mémoire importées seules ou trouvées dans une collecte (raw, LiME, AVML, vidage sur incident Windows, cœur ELF) | Volatility 3 : processus (liste et scan), lignes de commande, connexions réseau, services, historique bash dans la timeline ; détections : exécutable PE injecté, mémoire exécutable sans fichier (malfind, regroupée par processus), processus caché, processus lancé depuis un répertoire temporaire, module noyau caché |
 | Journaux Linux | `auth.log`/`secure`, `syslog`/`messages`, `kern.log`, `cron`, `audit.log` (auditd), `vsftpd.log`, historiques shell, rotations `.gz` | événements dans la timeline + détections Sigma : règles `product: linux` de SigmaHQ (auditd, sshd, sudo, cron, syslog…), règles plateforme (force brute SSH, connexion root) |
+
+Le moteur « Mémoire » lance Volatility 3 depuis la source `volatilityfoundation/volatility3` (la roue Python de chaque version, mise à jour comme les autres outils). Il reconnaît le système par les bannières du noyau, puis lance les plugins de ce système. Les symboles Windows sont téléchargés depuis le serveur de symboles Microsoft ; ceux de Linux et macOS depuis un index distant d'ISF (`VOLATILITY_ISF_URL`, par défaut le dépôt Abyss-W4tcher). Hors ligne (`VOLATILITY_OFFLINE=true`), ajoutez une source de rôle « Symboles Volatility » qui contient les fichiers de symboles. Le cache des symboles est conservé dans `/data/cache/volatility3`.
 
 Le moteur « Logs web » évalue les règles Sigma lui-même (sélections, modificateurs `contains`/`startswith`/`endswith`/`all`/`re`/`cidr`/`exists`, mots-clés, conditions complètes, corrélations `temporal`, `temporal_ordered` et `event_count`). Les journaux d'erreurs Apache 2.4 et nginx n'ayant pas de fuseau horaire, leur heure est recalée sur le décalage observé dans les journaux d'accès de la même machine (indiqué dans chaque événement). Les règles propres à la plateforme sont dans `backend/internal/weblogs/rules/`.
 
@@ -105,7 +108,7 @@ Les choix d'architecture sont consignés dans [`docs/adr/`](docs/adr/README.md).
 
 Page **Sources et mises à jour** :
 
-- sources intégrées : Velociraptor, Artifact Exchange, DFIR-ORC, UAC, dfir-orc-config, Sysinternals, PersistenceSniper, Hayabusa, hayabusa-rules, Chainsaw, règles Chainsaw, SigmaHQ, règles Sigma Joe Security, LOLDrivers (Sigma + YARA), signature-base ;
+- sources intégrées : Velociraptor, Artifact Exchange, DFIR-ORC, UAC, dfir-orc-config, Sysinternals, PersistenceSniper, Hayabusa, hayabusa-rules, Chainsaw, règles Chainsaw, SigmaHQ, règles Sigma Joe Security, LOLDrivers (Sigma + YARA), signature-base, Volatility 3 ;
 - types : release GitHub (binaire adapté à l'architecture du conteneur), dépôt GitHub (suit une branche), URL HTTP (suivie via ETag/Last-Modified) ;
 - vérification et installation planifiées (intervalle réglable), mise à jour manuelle, épinglage, retour à l'une des 3 versions conservées ;
 - ajout de vos propres sources pour n'importe quel rôle (dépôt de règles YARA interne, fork Sigma, artefacts Velociraptor maison…).
@@ -126,7 +129,7 @@ backend/
   internal/velo       catalogue d'artefacts et génération des collecteurs Velociraptor
   internal/orc        profil ORC, élagage de configuration, embarquement PE
   internal/uac        profils UAC et génération des collecteurs UAC
-  internal/analysis   extraction, timeline, Hayabusa, Chainsaw, YARA
+  internal/analysis   extraction, timeline, Hayabusa, Chainsaw, YARA, mémoire (Volatility 3)
   internal/api        API REST
 ```
 
@@ -189,3 +192,4 @@ make test
 - Sur macOS, un binaire repacké doit être signé ad hoc (`codesign --force -s -`) avant exécution ; les instructions sont rappelées sur la page du collecteur.
 - Modifier les ressources de `DFIR-ORC.exe` invalide sa signature Authenticode, exactement comme le `ToolEmbed` officiel.
 - Hayabusa et Chainsaw n'analysent que les EVTX. Pour Linux, le moteur « Journaux Linux » applique Sigma aux journaux texte ; journald (binaire) n'est pas lu, et les règles `process_creation`/`file_event` restent sans effet faute de télémétrie EDR. Pour macOS, l'analyse repose sur la timeline des artefacts et YARA.
+- L'analyse mémoire d'un noyau Linux ou macOS sans ISF publié (noyau compilé maison, distribution rare) échoue : le moteur le signale, et il faut générer l'ISF avec `dwarf2json` puis l'ajouter comme source « Symboles Volatility ». Une image de plusieurs dizaines de Go prend plusieurs minutes par plugin.

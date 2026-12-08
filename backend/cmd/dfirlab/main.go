@@ -112,7 +112,8 @@ func serve(ctx context.Context) error {
 	orcSvc := orc.New(reg, cfg.Path("orc"))
 	uacSvc := uac.New(reg)
 	yara := analysis.NewYara(pool, reg, cfg.Path("yara"))
-	an := &analysis.Service{DB: pool, Reg: reg, Q: queue, Yara: yara, Root: cfg.Path("collections"), MinFreeBytes: cfg.MinFreeBytes}
+	an := &analysis.Service{DB: pool, Reg: reg, Q: queue, Yara: yara, Root: cfg.Path("collections"), MinFreeBytes: cfg.MinFreeBytes,
+		Vol: analysis.VolatilityConfig{CacheDir: cfg.Path("cache", "volatility3"), ISFURL: cfg.VolatilityISFURL, Offline: cfg.VolatilityOffline}}
 	st := &settings.Store{DB: pool, Defaults: settings.Settings{AutoUpdate: true, UpdateIntervalHours: int(cfg.UpdateInterval.Hours())}}
 
 	srv := &api.Server{Cfg: cfg, DB: pool, Auth: authSvc, Q: queue, Reg: reg, Velo: veloSvc, Orc: orcSvc, UAC: uacSvc, Analysis: an, Settings: st}

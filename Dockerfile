@@ -49,6 +49,7 @@ RUN --mount=type=secret,id=github_token,required=false \
 FROM debian:trixie-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates tini 7zip yara tzdata \
+      python3 python3-pefile python3-yara python3-capstone python3-pycryptodome \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --home-dir /data --shell /usr/sbin/nologin dfirlab \
  && mkdir -p /data && chown dfirlab:dfirlab /data

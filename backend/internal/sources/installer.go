@@ -289,7 +289,8 @@ func (in *Installer) fetchAndUnpack(ctx context.Context, u, name, dest string) e
 		}
 		defer f.Close()
 		return archive.ExtractTarGz(f, dest, 0, nil)
-	case strings.HasSuffix(lower, ".zip"):
+	case strings.HasSuffix(lower, ".zip"), strings.HasSuffix(lower, ".whl"):
+		// A Python wheel is a zip of the package, importable once unpacked.
 		return archive.ExtractZip(tmp, dest, nil)
 	case strings.HasSuffix(lower, ".gz"):
 		return archive.Gunzip(tmp, filepath.Join(dest, strings.TrimSuffix(name, name[len(name)-3:])))

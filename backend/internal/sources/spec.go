@@ -42,6 +42,8 @@ const (
 	RoleChainsawRules         = "chainsaw-rules"
 	RoleSigmaRules            = "sigma-rules"
 	RoleYaraRules             = "yara-rules"
+	RoleVolatility            = "volatility"
+	RoleVolatilitySymbols     = "volatility-symbols"
 )
 
 // Roles lists the roles users may assign to custom sources, with the
@@ -59,12 +61,14 @@ var Roles = map[string]string{
 	RoleChainsawRules:         CategoryDetection,
 	RoleSigmaRules:            CategoryDetection,
 	RoleYaraRules:             CategoryDetection,
+	RoleVolatility:            CategoryTool,
+	RoleVolatilitySymbols:     CategoryDetection,
 }
 
 // DetectionRoles are roles whose update changes analysis results.
 var DetectionRoles = []string{
 	RoleHayabusaBin, RoleHayabusaRules, RoleChainsawBin, RoleChainsawRules,
-	RoleSigmaRules, RoleYaraRules,
+	RoleSigmaRules, RoleYaraRules, RoleVolatility, RoleVolatilitySymbols,
 }
 
 // Spec describes where a source comes from.
@@ -189,6 +193,13 @@ func Builtins() []Source {
 			Category:    CategoryDetection, Role: RoleHayabusaRules,
 			Spec: Spec{Type: TypeGitHubRepo, Repo: "Yamato-Security/hayabusa-rules", Ref: "main",
 				Subpaths: []string{"config", "hayabusa", "sigma"}},
+		},
+		{
+			ID: "volatility3", Name: "Volatility 3",
+			Description: "Analyse des images mémoire (Windows, Linux, macOS) : processus, réseau, code injecté.",
+			Category:    CategoryTool, Role: RoleVolatility,
+			Spec: Spec{Type: TypeGitHubRelease, Repo: "volatilityfoundation/volatility3",
+				Assets: []string{"volatility3-{version}-py3-none-any.whl"}},
 		},
 		{
 			ID: "chainsaw", Name: "Chainsaw",
