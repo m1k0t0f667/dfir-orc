@@ -40,6 +40,12 @@ func extractZip(ctx context.Context, src, dest, password string) (*ZipReport, er
 		return nil, fmt.Errorf("%w: %v", errNotZip, err)
 	}
 	defer zr.Close()
+	// Raw access to the archive, to authenticate AES entries (verifyAES).
+	raw, err := os.Open(src)
+	if err != nil {
+		return nil, err
+	}
+	defer raw.Close()
 
 	// Normalised entry names and every directory implied by them.
 	norm := func(n string) string {
@@ -95,7 +101,13 @@ func extractZip(ctx context.Context, src, dest, password string) (*ZipReport, er
 			if password == "" {
 				return nil, fmt.Errorf("%s : archive chiffrée, mot de passe requis", f.Name)
 			}
+			if err := verifyAES(raw, f, password); err != nil {
+				return nil, fmt.Errorf("%s : %w", f.Name, err)
+			}
+			// Already authenticated: the library's default would buffer the
+			// whole entry in memory (OOM on a multi-GB memory image).
 			f.SetPassword(password)
+			f.DeferAuth = true
 		}
 		if err := writeEntry(f, target); err != nil {
 			return nil, fmt.Errorf("%s : %w", f.Name, err)

@@ -136,6 +136,8 @@ func serve(ctx context.Context) error {
 	queue.Handle(jobs.KindCollectionIngest, an.Ingest)
 	queue.Handle(jobs.KindCollectionUnlock, an.Unlock)
 	queue.Handle(jobs.KindAnalysisRun, an.Run)
+	queue.OnAbandon(jobs.KindCollectionIngest, an.AbandonIngest)
+	queue.OnAbandon(jobs.KindAnalysisRun, an.AbandonRun)
 	queue.Handle(jobs.KindSourcesUpdate, srv.UpdateSources)
 	queue.Handle(jobs.KindSourcesCheck, srv.CheckSources)
 	queue.Handle(jobs.KindVeloCatalog, func(ctx context.Context, _ json.RawMessage) error { return veloSvc.RefreshCatalog(ctx) })

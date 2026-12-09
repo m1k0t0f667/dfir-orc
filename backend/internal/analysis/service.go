@@ -103,6 +103,23 @@ type RunPayload struct {
 	RunID int64 `json:"run_id"`
 }
 
+// AbandonIngest marks the collection of an ingestion job given up by the
+// queue (see jobs.AbandonFunc) as failed.
+func (s *Service) AbandonIngest(ctx context.Context, raw json.RawMessage, msg string) {
+	var p IngestPayload
+	if json.Unmarshal(raw, &p) == nil {
+		_, _ = s.DB.Exec(ctx, `UPDATE collections SET status='failed', error=$2 WHERE id=$1`, p.CollectionID, msg)
+	}
+}
+
+// AbandonRun marks an analysis run given up by the queue as failed.
+func (s *Service) AbandonRun(ctx context.Context, raw json.RawMessage, msg string) {
+	var p RunPayload
+	if json.Unmarshal(raw, &p) == nil {
+		_, _ = s.DB.Exec(ctx, `UPDATE analysis_runs SET status='failed', error=$2, finished_at=now() WHERE id=$1`, p.RunID, msg)
+	}
+}
+
 // Ingest extracts and identifies an uploaded collection, then starts every
 // analysis engine.
 func (s *Service) Ingest(ctx context.Context, raw json.RawMessage) error {
