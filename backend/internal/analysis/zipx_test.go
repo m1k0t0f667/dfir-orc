@@ -2,8 +2,12 @@ package analysis
 
 import (
 	"context"
+	"errors"
+	"io"
+	"math/rand"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -128,5 +132,86 @@ func TestExtractZipRejectsTraversal(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "escape.txt")); err == nil {
 		t.Fatal("path traversal escaped destination")
+	}
+}
+
+// writeRandomAESZip stores size bytes of incompressible data in one
+// AES-encrypted entry and returns the path of the archive.
+func writeRandomAESZip(t *testing.T, dir string, size int) string {
+	t.Helper()
+	src := filepath.Join(dir, "mem.zip")
+	f, err := os.Create(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	w, err := zw.Encrypt("uploads/memory/physmem.raw", "session-pass")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.CopyN(w, rand.New(rand.NewSource(1)), int64(size)); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	return src
+}
+
+// A multi-GB memory image in a Velociraptor container must not be loaded in
+// memory: the buffered AES authentication of the zip library did, and the
+// container was OOM-killed during extraction.
+func TestExtractZipAESStreamsLargeEntry(t *testing.T) {
+	if testing.Short() {
+		t.Skip("writes 128 MiB")
+	}
+	const size = 128 << 20
+	dir := t.TempDir()
+	src := writeRandomAESZip(t, dir, size)
+
+	runtime.GC()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	if _, err := extractZip(context.Background(), src, filepath.Join(dir, "out"), "session-pass"); err != nil {
+		t.Fatal(err)
+	}
+	runtime.ReadMemStats(&after)
+	if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 32<<20 {
+		t.Fatalf("extraction allocated %d MiB for a %d MiB entry: not streamed", alloc>>20, size>>20)
+	}
+	st, err := os.Stat(filepath.Join(dir, "out/uploads/memory/physmem.raw"))
+	if err != nil || st.Size() != size {
+		t.Fatalf("extracted file: %v %v", st, err)
+	}
+}
+
+// Streaming authentication still rejects altered data, and leaves no
+// partially written file behind.
+func TestExtractZipAESTamperedEntry(t *testing.T) {
+	dir := t.TempDir()
+	src := writeRandomAESZip(t, dir, 1<<20)
+	b, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b[len(b)/2] ^= 0xff
+	if err := os.WriteFile(src, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := extractZip(context.Background(), src, filepath.Join(dir, "out"), "session-pass"); err == nil {
+		t.Fatal("tampered entry must be fatal")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "out/uploads/memory/physmem.raw")); !os.IsNotExist(err) {
+		t.Fatalf("partial file left behind: %v", err)
+	}
+}
+
+// UAC's encrypted output (zip -P) uses traditional ZipCrypto, which the Go
+// reader cannot decrypt: extractZip must hand it over to 7-Zip.
+func TestExtractZipCryptoFallsBackTo7z(t *testing.T) {
+	_, err := extractZip(context.Background(), "testdata/zipcrypto.zip", t.TempDir(), "secret")
+	if !errors.Is(err, zip.ErrAlgorithm) {
+		t.Fatalf("want zip.ErrAlgorithm, got %v", err)
 	}
 }

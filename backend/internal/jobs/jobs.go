@@ -23,27 +23,44 @@ const (
 	KindSourcesCheck     = "sources.check"
 	KindYaraCompile      = "yara.compile"
 	KindVeloCatalog      = "velociraptor.catalog"
-	maxAttempts          = 1
+	// A job still "running" when the process starts was interrupted by a
+	// crash (often an OOM kill caused by that very job). It is re-queued at
+	// most this many times, so a job that kills the process cannot put the
+	// container in a restart loop.
+	maxAttempts  = 3
 	pollInterval         = 2 * time.Second
 )
 
 type Handler func(ctx context.Context, payload json.RawMessage) error
 
+// AbandonFunc records the failure of a job given up after repeated crashes
+// (e.g. marks its collection failed), since its handler never returned.
+type AbandonFunc func(ctx context.Context, payload json.RawMessage, msg string)
+
 type Queue struct {
 	db       *pgxpool.Pool
 	mu       sync.RWMutex
 	handlers map[string]Handler
+	abandon  map[string]AbandonFunc
 	wake     chan struct{}
 }
 
 func New(db *pgxpool.Pool) *Queue {
-	return &Queue{db: db, handlers: map[string]Handler{}, wake: make(chan struct{}, 1)}
+	return &Queue{db: db, handlers: map[string]Handler{}, abandon: map[string]AbandonFunc{}, wake: make(chan struct{}, 1)}
 }
 
 func (q *Queue) Handle(kind string, h Handler) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.handlers[kind] = h
+}
+
+// OnAbandon registers fn to run when a job of this kind is given up after
+// crashing the process maxAttempts times.
+func (q *Queue) OnAbandon(kind string, fn AbandonFunc) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.abandon[kind] = fn
 }
 
 // Enqueue adds a job and returns its id.
@@ -79,8 +96,7 @@ func (q *Queue) EnqueueUnique(ctx context.Context, kind string, payload any) (in
 
 // Run starts n workers and blocks until ctx is cancelled.
 func (q *Queue) Run(ctx context.Context, n int) {
-	// Jobs left running by a previous process are re-queued.
-	_, _ = q.db.Exec(ctx, `UPDATE jobs SET status='queued', started_at=NULL WHERE status='running'`)
+	q.recoverInterrupted(ctx)
 	var wg sync.WaitGroup
 	for i := 0; i < n; i++ {
 		wg.Add(1)
@@ -90,6 +106,41 @@ func (q *Queue) Run(ctx context.Context, n int) {
 		}()
 	}
 	wg.Wait()
+}
+
+// recoverInterrupted re-queues the jobs left running by a previous process,
+// except those that already crashed it maxAttempts times: they fail.
+func (q *Queue) recoverInterrupted(ctx context.Context) {
+	msg := fmt.Sprintf("abandonné : le serveur s'est arrêté %d fois pendant ce traitement (mémoire insuffisante ?)", maxAttempts)
+	rows, err := q.db.Query(ctx, `UPDATE jobs SET status='failed', error=$1, finished_at=now()
+		WHERE status='running' AND attempts >= $2 RETURNING id, kind, payload`, msg, maxAttempts)
+	if err != nil {
+		slog.Error("job queue: recover", "err", err)
+	} else {
+		type dead struct {
+			id      int64
+			kind    string
+			payload []byte
+		}
+		var ds []dead
+		for rows.Next() {
+			var d dead
+			if rows.Scan(&d.id, &d.kind, &d.payload) == nil {
+				ds = append(ds, d)
+			}
+		}
+		rows.Close()
+		for _, d := range ds {
+			slog.Error("job abandoned after repeated crashes", "id", d.id, "kind", d.kind)
+			q.mu.RLock()
+			fn := q.abandon[d.kind]
+			q.mu.RUnlock()
+			if fn != nil {
+				fn(ctx, d.payload, msg)
+			}
+		}
+	}
+	_, _ = q.db.Exec(ctx, `UPDATE jobs SET status='queued', started_at=NULL WHERE status='running'`)
 }
 
 func (q *Queue) worker(ctx context.Context) {
