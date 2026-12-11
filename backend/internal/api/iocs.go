@@ -44,14 +44,6 @@ const maxIOCImport = 10000
 
 var validSeverities = map[string]bool{"critical": true, "high": true, "medium": true, "low": true, "informational": true}
 
-func validIOCType(t string) bool {
-	for _, x := range analysis.IOCTypes {
-		if x == t {
-			return true
-		}
-	}
-	return false
-}
 
 func (s *Server) listIOCs(w http.ResponseWriter, r *http.Request) error {
 	q := `SELECT i.id, i.case_id, COALESCE(c.name,''), i.type, i.value, i.description, i.severity, i.source, i.enabled,
@@ -101,8 +93,9 @@ func (in *iocInput) prepare() error {
 	in.Value = analysis.Refang(in.Value)
 	if in.Type == "" || in.Type == "auto" {
 		in.Type = analysis.GuessIOCType(in.Value)
-	}
-	if !validIOCType(in.Type) {
+	} else if t := analysis.CanonicalIOCType(in.Type); t != "" {
+		in.Type = t
+	} else {
 		return httpx.Errorf(http.StatusBadRequest, "type d'IOC inconnu")
 	}
 	v, err := analysis.NormalizeIOC(in.Type, in.Value)
@@ -262,7 +255,7 @@ func (s *Server) importIOCs(w http.ResponseWriter, r *http.Request) error {
 				continue
 			}
 			it := iocInput{CaseID: in.CaseID, Severity: in.Severity, Source: in.Source}
-			if len(rec) >= 2 && (validIOCType(strings.ToLower(strings.TrimSpace(rec[0]))) || strings.EqualFold(strings.TrimSpace(rec[0]), "auto")) {
+			if len(rec) >= 2 && (analysis.CanonicalIOCType(rec[0]) != "" || strings.EqualFold(strings.TrimSpace(rec[0]), "auto")) {
 				it.Type, it.Value = strings.ToLower(strings.TrimSpace(rec[0])), rec[1]
 				if len(rec) >= 3 {
 					it.Description = rec[2]

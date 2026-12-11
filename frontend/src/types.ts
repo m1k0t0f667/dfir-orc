@@ -221,8 +221,8 @@ export interface Suppression {
   matches: number;
 }
 
-export type IocType = "ip" | "domain" | "url" | "hash" | "filename" | "path" | "user" | "string";
-export const IOC_TYPES: IocType[] = ["ip", "domain", "url", "hash", "filename", "path", "user", "string"];
+export type IocType = "ip" | "domain" | "hostname" | "url" | "hash" | "filename" | "path" | "registry" | "user" | "string";
+export const IOC_TYPES: IocType[] = ["ip", "domain", "hostname", "url", "hash", "filename", "path", "registry", "user", "string"];
 
 export interface Ioc {
   id: number;

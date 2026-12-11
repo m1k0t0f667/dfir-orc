@@ -51,6 +51,10 @@ func mispType(i Indicator) (typ, category string, ids bool) {
 		return "filename", "Artifacts dropped", false
 	case "user":
 		return "target-user", "Targeting data", false
+	case "hostname":
+		return "hostname", "Network activity", false
+	case "registry":
+		return "regkey", "Persistence mechanism", false
 	}
 	return "text", "Other", false
 }

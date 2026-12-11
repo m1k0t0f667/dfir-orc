@@ -18,6 +18,7 @@ import {
   triageLabel,
   useAction,
   useLoad,
+  usePager,
 } from "./ui";
 
 /** Findings of one collection or of a whole case, with triage (ADR 0010). */
@@ -64,7 +65,6 @@ export default function FindingsPanel({ scope, hosts }: { scope: FindingScope; h
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
   const [rule, setRule] = useState(params.get("rule") ?? "");
-  const [offset, setOffset] = useState(0);
   const [mode, setMode] = useState<"rules" | "list">(params.get("rule") ? "list" : "rules");
   const [open, setOpen] = useState<Finding | null>(null);
   const [selected, setSelected] = useState<Set<number>>(new Set());
@@ -72,8 +72,9 @@ export default function FindingsPanel({ scope, hosts }: { scope: FindingScope; h
   const [showSupp, setShowSupp] = useState(false);
   const dir = useDirectory();
   const act = useAction();
-  const limit = 100;
   const path = base(scope);
+  const pager = usePager("findings", 100, [path, mode, sev.join(), engine, query, rule, status, assignee, host]);
+  const { offset, limit } = pager;
   const caseId = scope.caseId ?? null;
 
   const filters = {
@@ -84,13 +85,10 @@ export default function FindingsPanel({ scope, hosts }: { scope: FindingScope; h
     collection_id: host || undefined,
     q: query,
   };
-  useEffect(() => {
-    setOffset(0);
-    setSelected(new Set());
-  }, [sev, engine, query, rule, status, assignee, host]);
+  useEffect(() => setSelected(new Set()), [sev, engine, query, rule, status, assignee, host]);
   const list = useLoad(
     () => api.get<{ total: number; items: Finding[] }>(`${path}/findings`, { ...filters, rule, limit, offset }),
-    [path, mode, sev.join(), engine, query, rule, offset, status, assignee, host],
+    [path, mode, sev.join(), engine, query, rule, offset, limit, status, assignee, host],
   );
   const summary = useLoad(
     () => api.get<RuleSummary[]>(`${path}/findings/summary`, { ...filters, severity: undefined }),
@@ -275,10 +273,13 @@ export default function FindingsPanel({ scope, hosts }: { scope: FindingScope; h
       ) : (
         <>
           <ErrorNote error={list.error} />
+          {list.data && items.length > 0 && (
+            <Pager compact total={list.data.total} offset={offset} limit={limit} onChange={pager.go} loading={list.loading} />
+          )}
           {list.data && items.length === 0 ? (
             <Empty title="Aucune détection pour ces filtres" />
           ) : (
-            <div className="table-wrap">
+            <div ref={pager.anchor} className={`table-wrap${list.loading ? " is-loading" : ""}`}>
               <table>
                 <thead>
                   <tr>
@@ -346,7 +347,9 @@ export default function FindingsPanel({ scope, hosts }: { scope: FindingScope; h
               </table>
             </div>
           )}
-          {list.data && <Pager total={list.data.total} offset={offset} limit={limit} onChange={setOffset} />}
+          {list.data && (
+            <Pager total={list.data.total} offset={offset} limit={limit} onChange={pager.go} onLimit={pager.setLimit} loading={list.loading} />
+          )}
         </>
       )}
 

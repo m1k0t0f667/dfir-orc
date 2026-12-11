@@ -58,7 +58,7 @@ type stackInput struct {
 type pivotInput struct {
 	CaseID int64  `json:"case_id" jsonschema:"identifiant du dossier"`
 	Value  string `json:"value" jsonschema:"indicateur : IP, domaine, URL, hash, compte, texte (3 caractères minimum ; hxxp et [.] acceptés)"`
-	Type   string `json:"type,omitempty" jsonschema:"auto (défaut), ip, domain, hash, user, url, path, filename, ou string pour une simple sous-chaîne"`
+	Type   string `json:"type,omitempty" jsonschema:"auto (défaut), ip, domain, hostname (nom de machine), hash, user (compte), url, path, filename, registry (clé de registre), ou string pour une simple sous-chaîne"`
 }
 
 type triageInput struct {
@@ -222,7 +222,7 @@ func (t *tools) registerInvestigation(s *mcp.Server) {
 			return out, nil
 		})
 
-	add(s, "pivot", "Pour un indicateur (IP, domaine, hash, compte...), indique sur chaque machine du dossier le nombre d'événements et de détections qui le contiennent, avec la première et la dernière apparition. Les types ip/domain/hash/user respectent les frontières (10.1.2.3 ne trouve pas 10.1.2.30).",
+	add(s, "pivot", "Pour un indicateur (IP, domaine, hash, compte...), indique sur chaque machine du dossier le nombre d'événements et de détections qui le contiennent, avec la première et la dernière apparition. Les types ip/domain/hostname/hash/user respectent les frontières (10.1.2.3 ne trouve pas 10.1.2.30) ; registry cherche la clé quelle que soit la façon d'écrire la ruche (HKLM, HKEY_LOCAL_MACHINE…).",
 		ro("Pivot sur un indicateur"), func(ctx context.Context, in pivotInput) (any, error) {
 			q := url.Values{}
 			q.Set("q", in.Value)

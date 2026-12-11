@@ -90,9 +90,11 @@ func (s *Server) caseTimeline(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	limit, offset := httpx.QueryInt(r, "limit", 200, 1000), httpx.QueryInt(r, "offset", 0, 0)
-	if offset+limit > maxCaseTimelineDepth {
+	if offset >= maxCaseTimelineDepth {
 		return httpx.Errorf(http.StatusBadRequest, fmt.Sprintf("au-delà de %d événements, resserrez la période ou les filtres", maxCaseTimelineDepth))
 	}
+	// The last reachable page is cut short instead of refused, whatever the page size.
+	limit = min(limit, maxCaseTimelineDepth-offset)
 	if len(ids) == 0 {
 		httpx.JSON(w, http.StatusOK, map[string]any{"total": 0, "total_capped": false, "items": []caseEventRow{}})
 		return nil
@@ -182,6 +184,10 @@ func (s *Server) caseSearch(w http.ResponseWriter, r *http.Request) error {
 	typ := r.URL.Query().Get("type")
 	if typ == "auto" {
 		typ = analysis.GuessIOCType(q)
+	} else if typ != "" {
+		if typ = analysis.CanonicalIOCType(typ); typ == "" {
+			return httpx.Errorf(http.StatusBadRequest, "type d'indicateur inconnu")
+		}
 	}
 	op, pat := "ILIKE", like(q)
 	if typ != "" && typ != analysis.IOCString {

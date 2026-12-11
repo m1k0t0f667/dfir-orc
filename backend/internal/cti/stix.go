@@ -65,8 +65,22 @@ func StixPattern(i Indicator) string {
 		return "[file:name = " + stixQuote(base) + "]"
 	case "user":
 		return "[user-account:account_login = " + stixQuote(i.Value) + "]"
+	case "registry":
+		return "[windows-registry-key:key = " + stixQuote(longHive(i.Value)) + "]"
 	}
 	return ""
+}
+
+// stixHives gives the long hive names STIX 2.1 requires in registry keys.
+var stixHives = map[string]string{"HKLM": "HKEY_LOCAL_MACHINE", "HKCU": "HKEY_CURRENT_USER", "HKU": "HKEY_USERS",
+	"HKCR": "HKEY_CLASSES_ROOT", "HKCC": "HKEY_CURRENT_CONFIG"}
+
+func longHive(key string) string {
+	hive, rest, _ := strings.Cut(key, `\`)
+	if long, ok := stixHives[strings.ToUpper(hive)]; ok {
+		return long + `\` + rest
+	}
+	return key
 }
 
 // STIX renders the export as a STIX 2.1 bundle: the platform identity, the

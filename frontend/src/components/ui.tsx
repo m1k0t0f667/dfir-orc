@@ -146,11 +146,13 @@ export const triageLabel: Record<string, string> = {
 export const iocTypeLabel: Record<string, string> = {
   ip: "IP",
   domain: "Domaine",
+  hostname: "Nom de machine",
   url: "URL",
   hash: "Hash",
   filename: "Nom de fichier",
   path: "Chemin",
-  user: "Compte",
+  registry: "Clé de registre",
+  user: "Compte utilisateur",
   string: "Texte",
 };
 
@@ -305,34 +307,178 @@ export function ErrorNote({ error }: { error: string | null | undefined }) {
   );
 }
 
+// ------------------------------------------------------------------ pagination
+
+export const PAGE_SIZES = [50, 100, 200, 500];
+
+/**
+ * Pagination state for a list. The page size is remembered per list (`key`),
+ * and the offset goes back to 0 as soon as `resetOn` changes, in the same
+ * render, so a filter change triggers a single request.
+ */
+export function usePager(key: string, defaultLimit: number, resetOn: unknown[]) {
+  const storageKey = `pageSize:${key}`;
+  const [limit, setLimitState] = useState(() => {
+    const v = Number(localStorage.getItem(storageKey));
+    return PAGE_SIZES.includes(v) ? v : defaultLimit;
+  });
+  const [offset, setOffset] = useState(0);
+  const resetKey = JSON.stringify(resetOn);
+  const [prevReset, setPrevReset] = useState(resetKey);
+  if (resetKey !== prevReset) {
+    setPrevReset(resetKey);
+    setOffset(0);
+  }
+  const anchor = useRef<HTMLDivElement>(null);
+  const scrollUp = () => {
+    const el = anchor.current;
+    if (el && el.getBoundingClientRect().top < 0) el.scrollIntoView({ block: "start" });
+  };
+  const go = (o: number) => {
+    setOffset(Math.max(0, o));
+    scrollUp();
+  };
+  const setLimit = (l: number) => {
+    localStorage.setItem(storageKey, String(l));
+    setLimitState(l);
+    // Stay on the page holding the first visible row.
+    setOffset((o) => Math.floor(o / l) * l);
+  };
+  return { offset, limit, go, setLimit, anchor };
+}
+
+/** Page numbers to show: first, last and the neighbours of the current one, with gaps as null. */
+function pageWindow(current: number, last: number | null): (number | null)[] {
+  const pages = new Set<number>([1, current - 1, current, current + 1]);
+  if (current <= 3) [2, 3, 4].forEach((p) => pages.add(p));
+  if (last !== null) {
+    pages.add(last);
+    if (current >= last - 2) [last - 3, last - 2, last - 1].forEach((p) => pages.add(p));
+  }
+  const max = last ?? current + 1;
+  const sorted = [...pages].filter((p) => p >= 1 && p <= max).sort((a, b) => a - b);
+  const out: (number | null)[] = [];
+  sorted.forEach((p, i) => {
+    if (i > 0 && p - sorted[i - 1] > 1) out.push(p - sorted[i - 1] === 2 ? p - 1 : null);
+    out.push(p);
+  });
+  if (last === null) out.push(null);
+  return out;
+}
+
 export function Pager({
   total,
   offset,
   limit,
   onChange,
+  onLimit,
   capped,
+  loading,
+  compact,
 }: {
   total: number;
   offset: number;
   limit: number;
   onChange: (o: number) => void;
+  /** Lets the user pick the page size. */
+  onLimit?: (l: number) => void;
+  /** `total` is a lower bound: the last page is unknown. */
   capped?: boolean;
+  loading?: boolean;
+  /** Short variant for the top of a list: range and arrows only. */
+  compact?: boolean;
 }) {
-  if (total <= limit && offset === 0) return null;
+  const [jump, setJump] = useState("");
+  const pages = Math.max(1, Math.ceil(total / limit));
+  const current = Math.floor(offset / limit) + 1;
+  const hasNext = offset + limit < total;
+  const fits = total <= limit && offset === 0;
+  if (fits && (compact || !onLimit || total <= PAGE_SIZES[0])) return null;
+  const goPage = (p: number) => onChange((Math.min(Math.max(1, p), pages) - 1) * limit);
+  const n = (v: number) => v.toLocaleString("fr-FR");
+  const range = (
+    <span className="muted nowrap">
+      {total === 0 ? "0" : `${n(offset + 1)}–${n(Math.min(offset + limit, total))}`} sur {capped ? "plus de " : ""}
+      {n(total)}
+    </span>
+  );
+  if (compact)
+    return (
+      <div className="pager top" aria-busy={loading}>
+        {range}
+        <span className="spacer" />
+        <button className="small" disabled={offset === 0} onClick={() => goPage(current - 1)} aria-label="Page précédente">
+          ‹
+        </button>
+        <span className="small nowrap">
+          Page {n(current)}
+          {capped ? "" : ` / ${n(pages)}`}
+        </span>
+        <button className="small" disabled={!hasNext} onClick={() => goPage(current + 1)} aria-label="Page suivante">
+          ›
+        </button>
+      </div>
+    );
   return (
-    <div className="pager">
-      <span className="muted">
-        {offset + 1}–{Math.min(offset + limit, total)} sur {capped ? "plus de " : ""}
-        {total.toLocaleString("fr-FR")}
-      </span>
+    <nav className="pager" aria-label="Pagination" aria-busy={loading}>
+      {range}
+      {onLimit && (
+        <select className="small" value={limit} onChange={(e) => onLimit(Number(e.target.value))} aria-label="Lignes par page">
+          {PAGE_SIZES.map((s) => (
+            <option key={s} value={s}>
+              {s} par page
+            </option>
+          ))}
+        </select>
+      )}
       <span className="spacer" />
-      <button className="small" disabled={offset === 0} onClick={() => onChange(Math.max(0, offset - limit))}>
-        Précédent
-      </button>
-      <button className="small" disabled={offset + limit >= total} onClick={() => onChange(offset + limit)}>
-        Suivant
-      </button>
-    </div>
+      {pages > 1 && (
+        <>
+          <button className="small" disabled={offset === 0} onClick={() => goPage(current - 1)}>
+            ‹ Précédent
+          </button>
+          {pageWindow(current, capped ? null : pages).map((p, i) =>
+            p === null ? (
+              <span key={`gap${i}`} className="muted pager-gap">
+                …
+              </span>
+            ) : (
+              <button
+                key={p}
+                className={`small pager-num${p === current ? " current" : ""}`}
+                aria-current={p === current ? "page" : undefined}
+                onClick={() => p !== current && goPage(p)}
+              >
+                {n(p)}
+              </button>
+            ),
+          )}
+          <button className="small" disabled={!hasNext} onClick={() => goPage(current + 1)}>
+            Suivant ›
+          </button>
+          {pages > 7 && (
+            <form
+              className="row pager-jump"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const p = parseInt(jump, 10);
+                if (p > 0) goPage(p);
+                setJump("");
+              }}
+            >
+              <input
+                className="small"
+                inputMode="numeric"
+                placeholder="Page…"
+                aria-label="Aller à la page"
+                value={jump}
+                onChange={(e) => setJump(e.target.value.replace(/\D/g, ""))}
+              />
+            </form>
+          )}
+        </>
+      )}
+    </nav>
   );
 }
 

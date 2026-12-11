@@ -816,11 +816,46 @@ a.stat:hover span {
 
 .pager {
   display: flex;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 6px 10px;
   align-items: center;
   padding: 10px 14px;
   border-top: 1px solid var(--line-2);
   font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.pager.top {
+  border-top: 0;
+  border-bottom: 1px solid var(--line-2);
+  padding: 6px 14px;
+}
+.pager select.small,
+.pager input.small {
+  padding: 3px 6px;
+  font-size: 13px;
+}
+.pager-num {
+  min-width: 32px;
+  justify-content: center;
+}
+.pager-num.current {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--bg);
+  cursor: default;
+}
+.pager-num.current:active {
+  transform: none;
+}
+.pager-gap {
+  padding: 0 2px;
+}
+.pager-jump input {
+  width: 72px;
+}
+.table-wrap.is-loading {
+  opacity: 0.55;
+  transition: opacity 120ms ease 150ms;
 }
 
 .toolbar {

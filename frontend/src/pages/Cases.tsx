@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
 import FindingsPanel from "../components/Findings";
-import { Drawer, Empty, ErrorNote, JsonView, Modal, Pager, fmtDate, iocTypeLabel, useAction, useLoad } from "../components/ui";
+import { Drawer, Empty, ErrorNote, JsonView, Modal, Pager, fmtDate, iocTypeLabel, useAction, useLoad, usePager } from "../components/ui";
 import { Case, CaseEvent, Collection, IOC_TYPES, PivotHost } from "../types";
 import { CollectionsTable } from "./Collections";
 import { CollectorsTable } from "./Collectors";
@@ -169,7 +169,7 @@ function ExportDialog({ caseId, onClose }: { caseId: string; onClose: () => void
           <input type="checkbox" checked={users} onChange={(e) => setUsers(e.target.checked)} /> Inclure les comptes utilisateurs (souvent des
           noms de salariés)
         </label>
-        {format === "stix" && <p className="muted small">Les chaînes libres n'ont pas d'équivalent STIX et sont omises.</p>}
+        {format === "stix" && <p className="muted small">Les chaînes libres et les noms de machine n'ont pas d'équivalent STIX et sont omis.</p>}
         {format === "misp" && <p className="muted small">Distribution « votre organisation seulement » ; à importer via « Add event from JSON ».</p>}
       </div>
     </Modal>
@@ -329,11 +329,10 @@ function CaseTimeline({ caseId, hosts, initialQuery }: { caseId: number; hosts: 
   const [to, setTo] = useState("");
   const [dated, setDated] = useState(true);
   const [order, setOrder] = useState<"asc" | "desc">("asc");
-  const [offset, setOffset] = useState(0);
   const [open, setOpen] = useState<CaseEvent | null>(null);
-  const limit = 200;
+  const pager = usePager("case-timeline", 200, [caseId, query, host, artifact, from, to, dated, order]);
+  const { offset, limit } = pager;
   const arts = useLoad(() => api.get<{ artifact: string; count: number; hosts: number }[]>(`/cases/${caseId}/artifacts`), [caseId]);
-  useEffect(() => setOffset(0), [query, host, artifact, from, to, dated, order]);
   const list = useLoad(
     () =>
       api.get<{ total: number; total_capped: boolean; max_depth: number; items: CaseEvent[] }>(`/cases/${caseId}/timeline`, {
@@ -347,7 +346,7 @@ function CaseTimeline({ caseId, hosts, initialQuery }: { caseId: number; hosts: 
         limit,
         offset,
       }),
-    [caseId, query, host, artifact, from, to, dated, order, offset],
+    [caseId, query, host, artifact, from, to, dated, order, offset, limit],
   );
   const hostIndex = new Map(hosts.map((h, i) => [h.id, i]));
   const maxDepth = list.data?.max_depth ?? 10000;
@@ -397,12 +396,23 @@ function CaseTimeline({ caseId, hosts, initialQuery }: { caseId: number; hosts: 
         </form>
       </div>
       <ErrorNote error={list.error} />
+      {list.data && list.data.items.length > 0 && (
+        <Pager
+          compact
+          total={Math.min(list.data.total, maxDepth)}
+          capped={list.data.total_capped || list.data.total > maxDepth}
+          offset={offset}
+          limit={limit}
+          onChange={pager.go}
+          loading={list.loading}
+        />
+      )}
       {list.data && list.data.items.length === 0 ? (
         <Empty title="Aucun événement pour ces filtres">
           {hosts.length === 0 ? "Aucune collecte n'est rattachée à ce dossier." : "Élargissez la période ou retirez des filtres."}
         </Empty>
       ) : (
-        <div className="table-wrap">
+        <div ref={pager.anchor} className={`table-wrap${list.loading ? " is-loading" : ""}`}>
           <table>
             <thead>
               <tr>
@@ -437,7 +447,9 @@ function CaseTimeline({ caseId, hosts, initialQuery }: { caseId: number; hosts: 
           capped={list.data.total_capped || list.data.total > maxDepth}
           offset={offset}
           limit={limit}
-          onChange={setOffset}
+          onChange={pager.go}
+          onLimit={pager.setLimit}
+          loading={list.loading}
         />
       )}
       {list.data && list.data.total > maxDepth && (
@@ -511,7 +523,7 @@ function CasePivot({
             </option>
           ))}
         </select>
-        <input className="grow mono" autoFocus placeholder="IP, domaine, URL, hash, compte…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className="grow mono" autoFocus placeholder="IP, domaine, machine, URL, hash, clé de registre, compte…" value={q} onChange={(e) => setQ(e.target.value)} />
         <button className="primary" disabled={q.trim().length < 3}>
           Pivoter
         </button>
