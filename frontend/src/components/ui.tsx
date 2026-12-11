@@ -146,11 +146,13 @@ export const triageLabel: Record<string, string> = {
 export const iocTypeLabel: Record<string, string> = {
   ip: "IP",
   domain: "Domaine",
+  hostname: "Nom de machine",
   url: "URL",
   hash: "Hash",
   filename: "Nom de fichier",
   path: "Chemin",
-  user: "Compte",
+  registry: "Clé de registre",
+  user: "Compte utilisateur",
   string: "Texte",
 };
 

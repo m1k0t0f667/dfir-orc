@@ -244,7 +244,7 @@ function IocDialog({ caseId, onClose, onDone }: { caseId?: number; onClose: () =
                 </label>
                 <label className="field grow">
                   Valeur
-                  <input autoFocus className="mono" value={value} onChange={(e) => setValue(e.target.value)} placeholder="203.0.113.66, evil[.]example.com, hash…" />
+                  <input autoFocus className="mono" value={value} onChange={(e) => setValue(e.target.value)} placeholder="203.0.113.66, evil[.]example.com, WKS-042, HKLM\Software\…, hash…" />
                 </label>
               </div>
               <label className="field">
@@ -255,14 +255,15 @@ function IocDialog({ caseId, onClose, onDone }: { caseId?: number; onClose: () =
           ) : (
             <>
               <label className="field">
-                Une valeur par ligne, ou CSV « type,valeur,description ». Les valeurs « défanguées » (hxxp, [.]) sont acceptées ; le type est deviné
+                Une valeur par ligne, ou CSV « type,valeur,description » (types : ip, domain, hostname, url, hash, filename, path, registry,
+                user ou user_account, string). Les valeurs « défanguées » (hxxp, [.]) sont acceptées ; le type est deviné
                 quand il manque. Un événement MISP ou un bundle STIX 2.x (JSON) est aussi accepté, collé ou chargé depuis un fichier.
                 <textarea
                   className="mono"
                   style={{ minHeight: 200 }}
                   value={text}
                   onChange={(e) => setText(e.target.value)}
-                  placeholder={"203.0.113.66\nevil[.]example.com\nhash,d41d8cd98f00b204e9800998ecf8427e,dropper\npath,/var/www/html/93/model/x.php,webshell"}
+                  placeholder={"203.0.113.66\nevil[.]example.com\nhash,d41d8cd98f00b204e9800998ecf8427e,dropper\npath,/var/www/html/93/model/x.php,webshell\nhostname,WKS-042,poste patient zéro\nregistry,HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\updater,persistance\nuser_account,svc_backup,compte compromis"}
                 />
               </label>
               <label className="field">

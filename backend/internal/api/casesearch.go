@@ -184,6 +184,10 @@ func (s *Server) caseSearch(w http.ResponseWriter, r *http.Request) error {
 	typ := r.URL.Query().Get("type")
 	if typ == "auto" {
 		typ = analysis.GuessIOCType(q)
+	} else if typ != "" {
+		if typ = analysis.CanonicalIOCType(typ); typ == "" {
+			return httpx.Errorf(http.StatusBadRequest, "type d'indicateur inconnu")
+		}
 	}
 	op, pat := "ILIKE", like(q)
 	if typ != "" && typ != analysis.IOCString {

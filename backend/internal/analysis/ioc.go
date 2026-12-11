@@ -25,10 +25,33 @@ const (
 	IOCFilename = "filename"
 	IOCPath     = "path"
 	IOCUser     = "user"
+	IOCHostname = "hostname"
+	IOCRegistry = "registry"
 	IOCString   = "string"
 )
 
-var IOCTypes = []string{IOCIP, IOCDomain, IOCURL, IOCHash, IOCFilename, IOCPath, IOCUser, IOCString}
+var IOCTypes = []string{IOCIP, IOCDomain, IOCHostname, IOCURL, IOCHash, IOCFilename, IOCPath, IOCRegistry, IOCUser, IOCString}
+
+// iocTypeAliases are other names accepted for a type (API, CSV import).
+var iocTypeAliases = map[string]string{
+	"user_account": IOCUser, "account": IOCUser, "username": IOCUser,
+	"host": IOCHostname, "computer": IOCHostname, "machine": IOCHostname,
+	"regkey": IOCRegistry, "registry_key": IOCRegistry, "registery": IOCRegistry, "reg": IOCRegistry,
+}
+
+// CanonicalIOCType returns the type a name stands for, "" when unknown.
+func CanonicalIOCType(t string) string {
+	t = strings.ToLower(strings.TrimSpace(t))
+	if a, ok := iocTypeAliases[t]; ok {
+		return a
+	}
+	for _, x := range IOCTypes {
+		if x == t {
+			return t
+		}
+	}
+	return ""
+}
 
 // maxIOCHits caps the findings created per IOC and per collection.
 const maxIOCHits = 500
@@ -43,8 +66,18 @@ type IOC struct {
 }
 
 var (
-	reHex      = regexp.MustCompile(`^[0-9a-f]+$`)
-	reDomain   = regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$`)
+	reHex    = regexp.MustCompile(`^[0-9a-f]+$`)
+	reDomain = regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$`)
+	// A machine name: NetBIOS (WKS-042) or fully qualified (wks-042.corp.local).
+	reHostname = regexp.MustCompile(`^[a-z0-9_](?:[a-z0-9_-]{0,62})(?:\.[a-z0-9_](?:[a-z0-9_-]{0,62}))*$`)
+	// Registry hives, long and short forms, as tools write them.
+	regHives = []struct{ prefix, short string }{
+		{`hkey_local_machine`, "HKLM"}, {`\registry\machine`, "HKLM"}, {`registry\machine`, "HKLM"}, {`hklm`, "HKLM"},
+		{`hkey_current_user`, "HKCU"}, {`hkcu`, "HKCU"},
+		{`hkey_users`, "HKU"}, {`\registry\user`, "HKU"}, {`registry\user`, "HKU"}, {`hku`, "HKU"},
+		{`hkey_classes_root`, "HKCR"}, {`hkcr`, "HKCR"},
+		{`hkey_current_config`, "HKCC"}, {`hkcc`, "HKCC"},
+	}
 	fileExts   = map[string]bool{}
 	pgRegexEsc = strings.NewReplacer(`\`, `\\`, `.`, `\.`, `^`, `\^`, `$`, `\$`, `|`, `\|`, `?`, `\?`, `*`, `\*`,
 		`+`, `\+`, `(`, `\(`, `)`, `\)`, `[`, `\[`, `]`, `\]`, `{`, `\{`, `}`, `\}`)
@@ -86,6 +119,9 @@ func GuessIOCType(v string) string {
 	if strings.Contains(lv, "://") {
 		return IOCURL
 	}
+	if hive, _ := splitHive(v); hive != "" {
+		return IOCRegistry
+	}
 	if strings.ContainsAny(v, `/\`) {
 		return IOCPath
 	}
@@ -126,10 +162,47 @@ func NormalizeIOC(typ, v string) (string, error) {
 			return "", fmt.Errorf("domaine invalide : %s", v)
 		}
 		return lv, nil
+	case IOCHostname:
+		lv := strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(v), `\\`), ".")
+		if len(lv) > 253 || !reHostname.MatchString(lv) {
+			return "", fmt.Errorf("nom de machine invalide : %s", v)
+		}
+		return lv, nil
+	case IOCRegistry:
+		v = strings.Trim(strings.ReplaceAll(v, "/", `\`), `\`)
+		if hive, rest := splitHive(v); hive != "" {
+			if rest == "" {
+				return "", fmt.Errorf("clé de registre incomplète, une ruche seule correspondrait à tout : %s", v)
+			}
+			v = hive + `\` + rest
+		}
+		if len(v) < 3 {
+			return "", fmt.Errorf("clé de registre trop courte : %s", v)
+		}
+		return v, nil
 	case IOCURL, IOCFilename, IOCPath, IOCUser, IOCString:
 		return v, nil
 	}
 	return "", fmt.Errorf("type d'IOC inconnu %q", typ)
+}
+
+// splitHive separates the hive of a registry key (as HKLM, HKCU…) from the
+// rest of the key; hive is "" when the value does not start with one.
+func splitHive(v string) (hive, rest string) {
+	lv := strings.ToLower(v)
+	for _, h := range regHives {
+		if !strings.HasPrefix(lv, h.prefix) {
+			continue
+		}
+		r := v[len(h.prefix):]
+		if r == "" {
+			return h.short, ""
+		}
+		if r[0] == '\\' || r[0] == ':' {
+			return h.short, strings.TrimLeft(r, `\:`)
+		}
+	}
+	return "", ""
 }
 
 // IOCMatch returns the SQL operator and the pattern that find an indicator
@@ -150,6 +223,17 @@ func IOCMatch(typ, v string) (op, pattern string) {
 		return "~*", `(?<![0-9a-f])` + esc + `(?![0-9a-f])`
 	case IOCUser:
 		return "~*", `(?<![a-z0-9_.$-])` + esc + `(?![a-z0-9_$-])`
+	case IOCHostname:
+		// wks-042 matches \\wks-042\c$, wks-042.corp.local and WKS-042$, not wks-0420.
+		return "~*", `(?<![a-z0-9_.-])` + esc + `(?![a-z0-9_-])`
+	case IOCRegistry:
+		// Tools write the hive in many ways (HKLM, HKEY_LOCAL_MACHINE,
+		// \REGISTRY\MACHINE) or leave it out (offline hives, NTUSER.DAT):
+		// the key is looked up without it.
+		if hive, rest := splitHive(v); hive != "" && rest != "" {
+			v = rest
+		}
+		return "ILIKE", likePattern(v)
 	}
 	return "ILIKE", likePattern(v)
 }

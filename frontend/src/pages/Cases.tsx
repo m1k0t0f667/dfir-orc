@@ -169,7 +169,7 @@ function ExportDialog({ caseId, onClose }: { caseId: string; onClose: () => void
           <input type="checkbox" checked={users} onChange={(e) => setUsers(e.target.checked)} /> Inclure les comptes utilisateurs (souvent des
           noms de salariés)
         </label>
-        {format === "stix" && <p className="muted small">Les chaînes libres n'ont pas d'équivalent STIX et sont omises.</p>}
+        {format === "stix" && <p className="muted small">Les chaînes libres et les noms de machine n'ont pas d'équivalent STIX et sont omis.</p>}
         {format === "misp" && <p className="muted small">Distribution « votre organisation seulement » ; à importer via « Add event from JSON ».</p>}
       </div>
     </Modal>
@@ -523,7 +523,7 @@ function CasePivot({
             </option>
           ))}
         </select>
-        <input className="grow mono" autoFocus placeholder="IP, domaine, URL, hash, compte…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className="grow mono" autoFocus placeholder="IP, domaine, machine, URL, hash, clé de registre, compte…" value={q} onChange={(e) => setQ(e.target.value)} />
         <button className="primary" disabled={q.trim().length < 3}>
           Pivoter
         </button>

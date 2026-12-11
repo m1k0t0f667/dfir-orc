@@ -119,12 +119,13 @@ func list(v any) []map[string]any {
 // hold two values separated by "|".
 var mispMap = map[string]string{
 	"ip-src": "ip", "ip-dst": "ip", "ip-src|port": "ip", "ip-dst|port": "ip",
-	"domain": "domain", "hostname": "domain", "domain|ip": "domain|ip", "hostname|port": "domain",
+	"domain": "domain", "hostname": "hostname", "domain|ip": "domain|ip", "hostname|port": "hostname",
+	"regkey": "registry", "regkey|value": "registry",
 	"url": "url", "link": "",
 	"md5": "hash", "sha1": "hash", "sha256": "hash", "sha512": "hash",
 	"filename|md5": "filename|hash", "filename|sha1": "filename|hash", "filename|sha256": "filename|hash", "filename|sha512": "filename|hash",
 	"filename": "filename", "target-user": "user",
-	"email": "string", "email-src": "string", "email-dst": "string", "mutex": "string", "regkey": "string",
+	"email": "string", "email-src": "string", "email-dst": "string", "mutex": "string",
 	"user-agent": "string", "named pipe": "string",
 }
 
@@ -174,8 +175,16 @@ func (p *Parsed) misp(events []map[string]any) error {
 					d = first + " — " + desc
 				}
 				add("hash", second, d)
-			case "ip", "domain":
+			case "ip", "domain", "registry":
 				add(to, first, desc)
+			case "hostname":
+				// MISP hostnames are usually fully qualified: hunted as domains,
+				// which also match their subdomains. Short names are machine names.
+				if strings.Contains(first, ".") {
+					add("domain", first, desc)
+				} else {
+					add("hostname", first, desc)
+				}
 			case "filename":
 				if strings.ContainsAny(value, `/\`) {
 					add("path", value, desc)
@@ -214,9 +223,10 @@ func stixProp(obj, prop string) string {
 		return "path"
 	case obj == "user-account" && (prop == "account_login" || prop == "user_id"):
 		return "user"
+	case obj == "windows-registry-key" && prop == "key":
+		return "registry"
 	case obj == "email-addr" && prop == "value",
 		obj == "mutex" && prop == "name",
-		obj == "windows-registry-key" && prop == "key",
 		obj == "process" && prop == "command_line":
 		return "string"
 	}
