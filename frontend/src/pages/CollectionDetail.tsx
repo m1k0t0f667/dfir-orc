@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import FindingsPanel from "../components/Findings";
@@ -20,6 +20,7 @@ import {
   osLabel,
   useAction,
   useLoad,
+  usePager,
 } from "../components/ui";
 import { Collection, Run, SEVERITIES, TimelineEvent } from "../types";
 import { formatLabel } from "./Collections";
@@ -330,14 +331,13 @@ function Timeline({ c }: { c: Collection }) {
   const [to, setTo] = useState("");
   const [dated, setDated] = useState(true);
   const [order, setOrder] = useState<"asc" | "desc">("asc");
-  const [offset, setOffset] = useState(0);
   const [open, setOpen] = useState<TimelineEvent | null>(null);
-  const limit = 200;
+  const pager = usePager("timeline", 200, [c.id, query, artifact, from, to, dated, order]);
+  const { offset, limit } = pager;
   const arts = useLoad(
     () => api.get<{ artifact: string; count: number; dated: number }[]>(`/collections/${c.id}/artifacts`),
     [c.id],
   );
-  useEffect(() => setOffset(0), [query, artifact, from, to, dated, order]);
   const list = useLoad(
     () =>
       api.get<{ total: number; total_capped: boolean; items: TimelineEvent[] }>(`/collections/${c.id}/timeline`, {
@@ -350,7 +350,7 @@ function Timeline({ c }: { c: Collection }) {
         limit,
         offset,
       }),
-    [c.id, query, artifact, from, to, dated, order, offset],
+    [c.id, query, artifact, from, to, dated, order, offset, limit],
   );
   if (c.events === 0 && !c.active_runs)
     return (
@@ -396,10 +396,13 @@ function Timeline({ c }: { c: Collection }) {
         </form>
       </div>
       <ErrorNote error={list.error} />
+      {list.data && list.data.items.length > 0 && (
+        <Pager compact total={list.data.total} capped={list.data.total_capped} offset={offset} limit={limit} onChange={pager.go} loading={list.loading} />
+      )}
       {list.data && list.data.items.length === 0 ? (
         <Empty title="Aucun événement pour ces filtres" />
       ) : (
-        <div className="table-wrap">
+        <div ref={pager.anchor} className={`table-wrap${list.loading ? " is-loading" : ""}`}>
           <table>
             <thead>
               <tr>
@@ -424,7 +427,17 @@ function Timeline({ c }: { c: Collection }) {
           </table>
         </div>
       )}
-      {list.data && <Pager total={list.data.total} capped={list.data.total_capped} offset={offset} limit={limit} onChange={setOffset} />}
+      {list.data && (
+        <Pager
+          total={list.data.total}
+          capped={list.data.total_capped}
+          offset={offset}
+          limit={limit}
+          onChange={pager.go}
+          onLimit={pager.setLimit}
+          loading={list.loading}
+        />
+      )}
       {open && (
         <Drawer title={<h2 style={{ overflowWrap: "anywhere" }}>{open.artifact}</h2>} onClose={() => setOpen(null)}>
           <div className="stack">

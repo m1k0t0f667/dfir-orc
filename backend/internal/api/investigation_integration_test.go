@@ -130,7 +130,11 @@ func TestIntegrationCaseInvestigation(t *testing.T) {
 	if code := call("GET", cp+"/timeline?q=203.0.113.66&order=desc", nil, &tl); code != 200 || tl.Total != 2 || tl.Items[0].Hostname != "s75" {
 		t.Fatalf("filtered timeline: %d %+v", code, tl)
 	}
-	if code := call("GET", cp+"/timeline?offset=9950&limit=100", nil, nil); code != 400 {
+	// The last reachable page is cut short; beyond the cap, the request is refused.
+	if code := call("GET", cp+"/timeline?offset=9950&limit=100", nil, nil); code != 200 {
+		t.Fatalf("last page before the depth cap: %d", code)
+	}
+	if code := call("GET", cp+"/timeline?offset=10000&limit=100", nil, nil); code != 400 {
 		t.Fatalf("depth cap not enforced: %d", code)
 	}
 
