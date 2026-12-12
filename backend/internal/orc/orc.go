@@ -131,6 +131,8 @@ type BuildRequest struct {
 	// IISExtended adds the IIS / Exchange / SharePoint targets to
 	// GetThis_Additional (see IISExtendedSamples).
 	IISExtended bool `json:"-"`
+	// IISLogs tunes the stock IIS_log sample (size caps, date interval).
+	IISLogs IISLogOptions `json:"-"`
 }
 
 type BuildResult struct {
@@ -175,8 +177,11 @@ func (s *Service) Build(ctx context.Context, req BuildRequest, outDir, baseName 
 		log.WriteString(n + "\n")
 	}
 
+	if err := req.IISLogs.Validate(); err != nil {
+		return nil, err
+	}
 	var res []Resource
-	iisAdded := false
+	iisAdded, iisLogsFound := false, false
 	for _, f := range cs.embed.Files {
 		var data []byte
 		switch {
@@ -196,12 +201,24 @@ func (s *Service) Build(ctx context.Context, req BuildRequest, outDir, baseName 
 				iisAdded = true
 				log.WriteString("cibles IIS / Exchange / SharePoint étendues ajoutées à GetThis_Additional\n")
 			}
+			if req.IISLogs.active() && strings.HasSuffix(strings.ToLower(f.Path), ".xml") {
+				var notes []string
+				var found bool
+				data, notes, found = ApplyIISLogOptions(data, req.IISLogs)
+				iisLogsFound = iisLogsFound || found
+				for _, n := range notes {
+					log.WriteString(n + " dans " + winBase(f.Path) + "\n")
+				}
+			}
 		}
 		res = append(res, binaryRes(f.Name, data))
 		fmt.Fprintf(&log, "ressource BINARY/%s (%d octets)\n", strings.ToUpper(f.Name), len(data))
 	}
 	if req.IISExtended && !iisAdded {
 		log.WriteString("cibles IIS étendues demandées mais GetThis_Additional.xml absent de la configuration : ignorées\n")
+	}
+	if req.IISLogs.active() && !iisLogsFound {
+		log.WriteString("options des journaux IIS demandées mais échantillon IIS_log absent de la configuration : ignorées\n")
 	}
 	for _, p := range cs.embed.Pairs {
 		res = append(res, valueRes(p.Name, p.Value))

@@ -407,6 +407,11 @@ function OrcBuilder({ onSubmit, busy }: { onSubmit: (opts: object) => void; busy
   const [yaraMode, setYaraMode] = useState<"default" | "library">("default");
   const [yaraIds, setYaraIds] = useState<number[]>([]);
   const [iis, setIis] = useState(false);
+  // Stock IIS_log sample (GetThis_Default): no size cap by default, optional
+  // date interval applied to the log file names.
+  const [iisUnlimited, setIisUnlimited] = useState(true);
+  const [iisFrom, setIisFrom] = useState("");
+  const [iisTo, setIisTo] = useState("");
 
   const p = prof.data;
   const all = p?.profile.archives ?? [];
@@ -519,6 +524,47 @@ function OrcBuilder({ onSubmit, busy }: { onSubmit: (opts: object) => void; busy
               )}
             </span>
           </label>
+          <div className="stack-s">
+            <b>Journaux IIS (u_ex*.log)</b>
+            <label className="check">
+              <input type="checkbox" checked={iisUnlimited} onChange={(e) => setIisUnlimited(e.target.checked)} />
+              <span>
+                Sans limite de taille
+                <div className="muted small">
+                  La configuration ORC plafonne ces journaux à 1,5 Go (échantillon IIS_log de GetThis_Default) : au-delà, ORC cesse d'en
+                  collecter sans erreur. Décocher pour garder ce plafond.
+                </div>
+              </span>
+            </label>
+            <div className="row">
+              <label className="field">
+                Journaux du
+                <input type="date" value={iisFrom} onChange={(e) => setIisFrom(e.target.value)} />
+              </label>
+              <label className="field">
+                au
+                <input type="date" value={iisTo} onChange={(e) => setIisTo(e.target.value)} />
+              </label>
+            </div>
+            <div className="muted small">
+              Optionnel, chaque borne peut rester vide. ORC ne sait pas filtrer par date : la sélection se fait sur la date écrite par IIS dans le
+              nom du fichier (journées UTC, par fichier entier). Les fichiers mensuels et hebdomadaires qui chevauchent l'intervalle sont
+              collectés en entier, de même que les fichiers découpés par taille (u_extendN.log), qui ne portent pas de date. Prévoir une marge
+              d'un jour si les serveurs écrivent leurs journaux en heure locale.
+            </div>
+            {!!iisFrom && !!iisTo && iisTo < iisFrom && (
+              <div className="notice warn small">La date de fin précède la date de début.</div>
+            )}
+            {(iisUnlimited || iisFrom || iisTo) && !enabled.has("ORC_General") && (
+              <div className="notice warn small">Les journaux IIS passent par l'archive ORC_General, qui n'est pas sélectionnée.</div>
+            )}
+            {(iisUnlimited || iisFrom || iisTo) && enabled.has("ORC_General") && excluded.has("ORC_General/GetThis_Default") && (
+              <div className="notice warn small">
+                La commande ORC_General/GetThis_Default est décochée : les journaux IIS ne seront collectés que par
+                GetThis_Default_system_noshadow si elle est gardée.
+              </div>
+            )}
+          </div>
         </div>
       </section>
 
@@ -562,7 +608,7 @@ function OrcBuilder({ onSubmit, busy }: { onSubmit: (opts: object) => void; busy
         <span className="spacer" />
         <button
           className="primary"
-          disabled={busy || enabled.size === 0}
+          disabled={busy || enabled.size === 0 || (!!iisFrom && !!iisTo && iisTo < iisFrom)}
           onClick={() =>
             onSubmit({
               orc: {
@@ -571,6 +617,9 @@ function OrcBuilder({ onSubmit, busy }: { onSubmit: (opts: object) => void; busy
                 yara_mode: yaraMode,
                 yara_rule_ids: yaraMode === "library" ? yaraIds : [],
                 iis_extended: iis,
+                iis_logs_unlimited: iisUnlimited,
+                iis_logs_from: iisFrom || undefined,
+                iis_logs_to: iisTo || undefined,
               },
             })
           }
