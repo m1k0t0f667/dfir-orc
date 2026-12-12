@@ -1,7 +1,10 @@
 # Tests, then the multi-architecture image (linux/amd64 + linux/arm64).
 #
-# - Pull request: tests, then the image is built for both architectures
-#   without the offline seed and without being pushed.
+# - Pull request from this repository: tests, then the image is built for
+#   both architectures without the offline seed and pushed as pr-<number>
+#   and sha-<commit>, so that a branch can be deployed without a local build
+#   (make deploy TAG=pr-<number>). Pull requests from forks are built but
+#   not pushed (their token cannot write packages).
 # - Push to main, v* tag, manual run: tests, then the full image (with seed)
 #   is pushed to ghcr.io/<owner>/<repo>.
 name: CI
@@ -78,7 +81,11 @@ jobs:
       contents: read
       packages: write
     env:
-      PUSH: ${{ github.event_name != 'pull_request' }}
+      PUSH: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+      # The offline seed (every tool and rule set) only goes into release
+      # images: pull request images are meant for an instance whose data
+      # volume already holds the sources.
+      SEED: ${{ github.event_name != 'pull_request' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       # Only the runtime stage runs under emulation (apt-get); the Go, Node
@@ -112,7 +119,7 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
-            SEED=${{ env.PUSH == 'true' }}
+            SEED=${{ env.SEED }}
           # Avoids GitHub API rate limits while seeding the offline sources.
           secrets: |
             github_token=${{ secrets.GITHUB_TOKEN }}

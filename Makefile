@@ -1,8 +1,13 @@
 IMAGE ?= dfirlab
 TAG ?= latest
 PLATFORMS ?= linux/amd64,linux/arm64
+# Deployment from the images published by the CI (no local build).
+GHCR ?= ghcr.io/m1k0t0f667/dfir-orc
+PROJECT ?= dfir-orc
+ENV_FILE ?= .env
+COMPOSE = docker compose -p $(PROJECT) --env-file $(ENV_FILE)
 
-.PHONY: up down logs build image-multiarch push test web dev-backend dev-web
+.PHONY: up down logs build image-multiarch push deploy test web dev-backend dev-web
 
 ## Local stack (builds for the host architecture)
 up:
@@ -16,6 +21,22 @@ logs:
 
 build:
 	docker compose build
+
+## Deploy an image published by the CI on ghcr.io, without building:
+##   make deploy                 # latest (main)
+##   make deploy TAG=pr-25       # a pull request
+##   make deploy TAG=sha-8edd534 # an exact commit
+## Refuses while jobs are queued or running (FORCE=1 to override).
+## Migrations apply when the new container starts.
+deploy:
+	@busy=$$($(COMPOSE) exec -T db psql -U dfirlab -d dfirlab -Atc \
+		"SELECT count(*) FROM jobs WHERE status IN ('queued','running')" 2>/dev/null || echo 0); \
+	if [ "$${busy:-0}" != "0" ] && [ "$(FORCE)" != "1" ]; then \
+		echo "$$busy job(s) en attente ou en cours : relancez quand la file est vide, ou FORCE=1"; exit 1; \
+	fi
+	DFIRLAB_IMAGE=$(GHCR):$(TAG) $(COMPOSE) pull app
+	DFIRLAB_IMAGE=$(GHCR):$(TAG) $(COMPOSE) up -d --no-build app
+	@$(COMPOSE) ps app
 
 ## Multi-architecture image (amd64 + arm64). Requires a buildx builder:
 ##   docker buildx create --use --name dfirlab
