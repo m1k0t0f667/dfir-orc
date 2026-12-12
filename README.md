@@ -194,3 +194,11 @@ make test
 - Modifier les ressources de `DFIR-ORC.exe` invalide sa signature Authenticode, exactement comme le `ToolEmbed` officiel.
 - Hayabusa et Chainsaw n'analysent que les EVTX. Pour Linux, le moteur « Journaux Linux » applique Sigma aux journaux texte ; journald (binaire) n'est pas lu, et les règles `process_creation`/`file_event` restent sans effet faute de télémétrie EDR. Pour macOS, l'analyse repose sur la timeline des artefacts et YARA.
 - L'analyse mémoire d'un noyau Linux ou macOS sans ISF publié (noyau compilé maison, distribution rare) échoue : le moteur le signale, et il faut générer l'ISF avec `dwarf2json` puis l'ajouter comme source « Symboles Volatility ». Une image de plusieurs dizaines de Go prend plusieurs minutes par plugin.
+
+## Licence et absence de garantie
+
+Le code de DFIR Lab est distribué sous licence [MIT](LICENSE).
+
+Le logiciel est fourni **« en l'état », sans aucune garantie**, expresse ou implicite, notamment de bon fonctionnement, d'adéquation à un usage particulier ou d'absence d'erreur. L'auteur ne peut être tenu responsable d'aucun dommage ni d'aucune conséquence de son utilisation : perte ou altération de données, interruption de service, effet d'un collecteur sur une machine cible, détection manquée ou erronée, conclusion d'enquête tirée des résultats. Les résultats produits sont une aide à l'analyse et doivent être vérifiés par l'analyste ; il appartient à chacun de valider l'outil avant tout usage en production ou à valeur de preuve.
+
+Les outils et règles tiers que la plateforme télécharge ou embarque (Velociraptor, DFIR-ORC, UAC, Hayabusa, Chainsaw, Sysinternals, Volatility 3, règles SigmaHQ et YARA, etc.) restent soumis à leurs propres licences, qu'il revient à l'utilisateur de respecter.
