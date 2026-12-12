@@ -147,6 +147,14 @@ func (s *Server) Handler() http.Handler {
 	h("DELETE /api/yara-rules/{id}", R, s.deleteYara)
 	h("POST /api/yara-rules/validate", R, s.validateYara)
 	h("GET /api/yara-ruleset", V, s.yaraRuleset)
+	h("GET /api/sigma-rules", V, s.listSigma)
+	h("POST /api/sigma-rules", R, s.createSigma)
+	h("GET /api/sigma-rules/export", R, s.exportSigma)
+	h("POST /api/sigma-rules/import", R, s.importSigma)
+	h("POST /api/sigma-rules/validate", R, s.validateSigma)
+	h("PUT /api/sigma-rules/{id}", R, s.updateSigma)
+	h("PATCH /api/sigma-rules/{id}", R, s.toggleSigma)
+	h("DELETE /api/sigma-rules/{id}", R, s.deleteSigma)
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		if err := s.DB.Ping(r.Context()); err != nil {

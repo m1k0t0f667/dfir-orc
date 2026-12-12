@@ -328,6 +328,36 @@ export interface YaraRule {
   updated_at: string;
 }
 
+export interface SigmaRuleInfo {
+  title: string;
+  id?: string;
+  level?: string;
+  logsource: string;
+  correlation?: boolean;
+  /** Engine evaluating the rule: weblogs, linuxlogs, chainsaw; "" when none. */
+  engine: string;
+  note?: string;
+}
+
+export interface SigmaRule {
+  id: number;
+  name: string;
+  description: string;
+  content: string;
+  enabled: boolean;
+  rules: SigmaRuleInfo[];
+  error?: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SigmaImportResult {
+  created: number;
+  updated: number;
+  items: { file: string; name?: string; status: "created" | "updated" | "unchanged" | "error"; error?: string; rules?: number }[];
+}
+
 export interface Job {
   id: number;
   kind: string;

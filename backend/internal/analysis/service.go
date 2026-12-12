@@ -282,7 +282,15 @@ func (s *Service) Run(ctx context.Context, raw json.RawMessage) error {
 		if engine == EngineHayabusa {
 			stats, err = runHayabusa(ctx, s.Reg, evtxDir, work, sink, &log)
 		} else {
-			stats, err = runChainsaw(ctx, s.Reg, evtxDir, work, sink, &log)
+			var extra []sources.Installed
+			var cv string
+			if extra, cv, err = writeCustomSigma(ctx, s.DB, work, EngineChainsaw); err != nil {
+				return s.finish(ctx, p.RunID, collID, engine, versions, nil, "", err)
+			}
+			if cv != "" {
+				versions[customSigmaKey] = cv
+			}
+			stats, err = runChainsaw(ctx, s.Reg, extra, evtxDir, work, sink, &log)
 		}
 		if stats == nil {
 			stats = map[string]any{}
@@ -314,7 +322,14 @@ func (s *Service) Run(ctx context.Context, raw json.RawMessage) error {
 			run = runLinuxLogs
 		}
 		var skip string
-		stats, skip, err = run(ctx, s.Reg, dir, host, events, findings, &log)
+		extra, cv, cerr := writeCustomSigma(ctx, s.DB, work, engine)
+		if cerr != nil {
+			return s.finish(ctx, p.RunID, collID, engine, versions, nil, "", cerr)
+		}
+		if cv != "" {
+			versions[customSigmaKey] = cv
+		}
+		stats, skip, err = run(ctx, s.Reg, extra, dir, host, events, findings, &log)
 		if ferr := events.flush(); err == nil {
 			err = ferr
 		}
@@ -543,6 +558,14 @@ func (s *Service) Outdated(ctx context.Context, collectionID int64) (map[string]
 			if err == nil {
 				for k, v := range platformVersions(l.engine) {
 					cur[k] = v
+				}
+			}
+			if err == nil && usesCustomSigma(l.engine) {
+				var cv map[string]string
+				if cv, err = customSigmaVersions(ctx, s.DB); err == nil {
+					for k, v := range cv {
+						cur[k] = v
+					}
 				}
 			}
 		}

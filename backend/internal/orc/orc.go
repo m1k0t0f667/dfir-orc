@@ -128,6 +128,9 @@ type BuildRequest struct {
 	Selection
 	// Optional YARA ruleset replacing the configuration's yara_rules file.
 	YaraRules string `json:"-"`
+	// IISExtended adds the IIS / Exchange / SharePoint targets to
+	// GetThis_Additional (see IISExtendedSamples).
+	IISExtended bool `json:"-"`
 }
 
 type BuildResult struct {
@@ -173,6 +176,7 @@ func (s *Service) Build(ctx context.Context, req BuildRequest, outDir, baseName 
 	}
 
 	var res []Resource
+	iisAdded := false
 	for _, f := range cs.embed.Files {
 		var data []byte
 		switch {
@@ -185,9 +189,19 @@ func (s *Service) Build(ctx context.Context, req BuildRequest, outDir, baseName 
 			if err != nil {
 				return nil, fmt.Errorf("fichier de configuration %s : %w", f.Path, err)
 			}
+			if req.IISExtended && strings.EqualFold(winBase(f.Path), "GetThis_Additional.xml") {
+				if data, err = AddIISSamples(data); err != nil {
+					return nil, fmt.Errorf("%s : %w", f.Path, err)
+				}
+				iisAdded = true
+				log.WriteString("cibles IIS / Exchange / SharePoint étendues ajoutées à GetThis_Additional\n")
+			}
 		}
 		res = append(res, binaryRes(f.Name, data))
 		fmt.Fprintf(&log, "ressource BINARY/%s (%d octets)\n", strings.ToUpper(f.Name), len(data))
+	}
+	if req.IISExtended && !iisAdded {
+		log.WriteString("cibles IIS étendues demandées mais GetThis_Additional.xml absent de la configuration : ignorées\n")
 	}
 	for _, p := range cs.embed.Pairs {
 		res = append(res, valueRes(p.Name, p.Value))

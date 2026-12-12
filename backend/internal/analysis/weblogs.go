@@ -48,12 +48,12 @@ func isErrorRule(r *sigma.Rule) bool {
 
 // loadWebRules gathers the embedded platform rules and the web server rules
 // of every enabled Sigma source.
-func loadWebRules(ctx context.Context, reg *sources.Registry) (*webRuleSet, error) {
+func loadWebRules(ctx context.Context, reg *sources.Registry, extra []sources.Installed) (*webRuleSet, error) {
 	srcs, err := sigmaSources(ctx, reg)
 	if err != nil {
 		return nil, err
 	}
-	return loadWebRulesFrom(srcs)
+	return loadWebRulesFrom(append(srcs, extra...))
 }
 
 // loadWebRulesFromDirs is loadWebRules for plain directories (tests).
@@ -83,19 +83,28 @@ func loadWebRulesFrom(srcs []sources.Installed) (*webRuleSet, error) {
 
 // runWebLogs parses web server logs into the timeline and evaluates the web
 // rules. It returns a skip reason when the collection holds no web log.
-func runWebLogs(ctx context.Context, reg *sources.Registry, dir, host string, events eventSink, findings findingSink, log io.Writer) (map[string]any, string, error) {
+func runWebLogs(ctx context.Context, reg *sources.Registry, extra []sources.Installed, dir, host string, events eventSink, findings findingSink, log io.Writer) (map[string]any, string, error) {
 	nEvents, routine := 0, 0
 	files, dups, err := weblogs.Discover(dir)
 	if err != nil {
 		return nil, "", err
 	}
-	if len(files) == 0 {
-		return nil, "aucun journal web (Apache, nginx ou PHP) dans la collecte", nil
+	configs, err := weblogs.DiscoverConfigs(dir)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(files) == 0 && len(configs) == 0 {
+		return nil, "aucun journal web (Apache, nginx, PHP, IIS) ni configuration IIS dans la collecte", nil
+	}
+	configLevels := map[string]int{}
+	nConfigFindings, err := checkIISConfigs(configs, host, findings, configLevels, log)
+	if err != nil {
+		return nil, "", err
 	}
 	for _, d := range dups {
 		fmt.Fprintf(log, "doublon ignoré : %s (identique à %s)\n", d.Rel, d.SameAs)
 	}
-	rules, err := loadWebRules(ctx, reg)
+	rules, err := loadWebRules(ctx, reg, extra)
 	if err != nil {
 		return nil, "", err
 	}
@@ -176,9 +185,20 @@ func runWebLogs(ctx context.Context, reg *sources.Registry, dir, host string, ev
 				lowered[strings.ToLower(k)] = v
 			}
 			we := webEvent{fields: lowered, raw: ev.Raw}
+			var alt *webEvent
+			if len(ev.Alt) > 0 {
+				af := make(map[string]string, len(lowered))
+				for k, v := range lowered {
+					af[k] = v
+				}
+				for k, v := range ev.Alt {
+					af[strings.ToLower(k)] = v
+				}
+				alt = &webEvent{fields: af, raw: ev.Raw}
+			}
 			matched := false
 			for _, r := range ruleList {
-				if !r.Match(we) {
+				if !r.Match(we) && (alt == nil || !r.Match(*alt)) {
 					continue
 				}
 				matched = true
@@ -240,23 +260,58 @@ func runWebLogs(ctx context.Context, reg *sources.Registry, dir, host string, ev
 			}
 		}
 	}
+	for sev, n := range configLevels {
+		levels[sev] += n
+	}
+	nFindings += nConfigFindings
 	for title, n := range capped {
 		fmt.Fprintf(log, "règle « %s » : %d détections supplémentaires non enregistrées (plafond %d)\n", title, n, maxFindingsPerRule)
 	}
 	return map[string]any{
-		"detections":     nFindings,
-		"levels":         levels,
-		"files":          len(files),
-		"access_lines":   lines[weblogs.KindAccess],
-		"error_lines":    lines[weblogs.KindError],
-		"unparsed_lines": skipped,
-		"rules":          rules.loaded(),
-		"rules_ignored":  len(rules.unsupported),
-		"error_log_time": offsetNote,
-		"events":         nEvents,
-		"routine_access": routine,
-		"duplicates":     len(dups),
+		"detections":      nFindings,
+		"levels":          levels,
+		"files":           len(files),
+		"access_lines":    lines[weblogs.KindAccess],
+		"error_lines":     lines[weblogs.KindError],
+		"unparsed_lines":  skipped,
+		"rules":           rules.loaded(),
+		"rules_ignored":   len(rules.unsupported),
+		"error_log_time":  offsetNote,
+		"events":          nEvents,
+		"routine_access":  routine,
+		"duplicates":      len(dups),
+		"config_files":    len(configs),
+		"config_findings": nConfigFindings,
 	}, "", nil
+}
+
+// checkIISConfigs reports the security-relevant entries of the IIS and
+// ASP.NET configuration files (modules, filters, handlers, machineKey).
+func checkIISConfigs(configs []weblogs.ConfigFile, host string, findings findingSink, levels map[string]int, log io.Writer) (int, error) {
+	n := 0
+	for _, cf := range configs {
+		list, err := weblogs.CheckConfig(cf)
+		if err != nil {
+			fmt.Fprintf(log, "configuration %s illisible : %v\n", cf.Rel, err)
+			continue
+		}
+		fmt.Fprintf(log, "configuration %s (%s) : %d points à vérifier\n", cf.Rel, cf.Name, len(list))
+		for _, c := range list {
+			data, _ := json.Marshal(map[string]any{
+				"rule": map[string]any{"title": c.Title, "id": c.ID, "level": c.Level, "author": "DFIR Lab",
+					"description": c.Advice, "source": "plateforme/iis-config"},
+				"file": c.File, "original_name": c.Original, "line": c.Line, "element": c.Element,
+				"attributes": c.Attrs, "reason": c.Reason, "advice": c.Advice,
+			})
+			if err := findings.add(Finding{Severity: normSeverity(c.Level), RuleTitle: c.Title, RuleID: c.ID, Host: host,
+				Target: fmt.Sprintf("%s:%d — %s", c.Original, c.Line, c.Reason), Data: data}); err != nil {
+				return n, err
+			}
+			levels[normSeverity(c.Level)]++
+			n++
+		}
+	}
+	return n, nil
 }
 
 // routineAccess reports read-only requests that need not be copied to the

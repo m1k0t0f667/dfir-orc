@@ -28,6 +28,9 @@ type orcOptions struct {
 	// selected rules from the YARA library.
 	YaraMode    string  `json:"yara_mode"`
 	YaraRuleIDs []int64 `json:"yara_rule_ids"`
+	// IISExtended adds the IIS / Exchange / SharePoint targets (web pages,
+	// compiled ASP.NET files, configuration history, HTTPERR...).
+	IISExtended bool `json:"iis_extended,omitempty"`
 }
 
 type collectorOptions struct {
@@ -322,7 +325,7 @@ func (s *Server) BuildCollector(ctx context.Context, raw json.RawMessage) error 
 		path, fileName, log, versions = res.Path, res.FileName, res.Log, res.Versions
 	case "orc":
 		opts := k.Options.Orc
-		req := orc.BuildRequest{Selection: opts.Selection}
+		req := orc.BuildRequest{Selection: opts.Selection, IISExtended: opts.IISExtended}
 		if opts.YaraMode == "library" && len(opts.YaraRuleIDs) > 0 {
 			rules, err := s.yaraContent(ctx, opts.YaraRuleIDs)
 			if err != nil {
