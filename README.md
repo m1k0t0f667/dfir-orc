@@ -31,10 +31,18 @@ make push IMAGE=registry.example.com/dfirlab TAG=1.0   # linux/amd64 + linux/arm
 
 Le workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) lance `go vet`, les tests Go (dont les tests d'intégration sur un PostgreSQL 18 jetable), la compilation du serveur MCP pour toutes les plateformes, et le build du frontend. Il construit ensuite l'image pour linux/amd64 et linux/arm64 :
 
-- sur une pull request, l'image est construite sans *seed* et n'est pas publiée ;
-- sur `main`, un tag `v*` ou un lancement manuel, l'image complète est publiée sur `ghcr.io/m1k0t0f667/dfir-orc` (tags `latest`, `main`, `sha-…`, et `1.2.3` / `1.2` pour un tag `v1.2.3`).
+- sur une pull request ouverte depuis ce dépôt, l'image est construite sans *seed* et publiée sur `ghcr.io/m1k0t0f667/dfir-orc` sous les tags `pr-<numéro>` et `sha-…` (une pull request venant d'un fork est construite mais pas publiée) ;
+- sur `main`, un tag `v*` ou un lancement manuel, l'image complète est publiée (tags `latest`, `main`, `sha-…`, et `1.2.3` / `1.2` pour un tag `v1.2.3`).
 
-Pour déployer l'image publiée : `docker login ghcr.io`, puis `DFIRLAB_IMAGE=ghcr.io/m1k0t0f667/dfir-orc:latest docker compose up -d --no-build`.
+Déployer une image publiée, sans build local :
+
+```sh
+make deploy                  # latest (main)
+make deploy TAG=pr-25        # la pull request n° 25
+make deploy TAG=sha-8edd534  # un commit précis
+```
+
+La cible récupère l'image (`docker compose pull`) puis remplace le conteneur `app` ; les migrations s'appliquent au démarrage. Elle refuse de redémarrer tant que des jobs sont en attente ou en cours (`FORCE=1` pour passer outre). `PROJECT` (projet compose, `dfir-orc` par défaut) et `ENV_FILE` (`.env`) s'adaptent à une autre installation. Une image de pull request n'embarque pas le *seed* : elle convient à une instance dont le volume de données contient déjà les sources. Si le paquet GHCR est privé, faire d'abord `docker login ghcr.io` avec un jeton qui a le droit `read:packages`.
 
 ## Fonctionnalités
 
