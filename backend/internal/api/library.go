@@ -89,6 +89,9 @@ func validateProfile(p *profile) error {
 			p.Options.Orc = &orcOptions{}
 		}
 		p.Options.Velociraptor = nil
+		if _, err := p.Options.Orc.iisLogs(); err != nil {
+			return httpx.Errorf(http.StatusBadRequest, err.Error())
+		}
 	default:
 		return httpx.Errorf(http.StatusBadRequest, "outil inconnu")
 	}

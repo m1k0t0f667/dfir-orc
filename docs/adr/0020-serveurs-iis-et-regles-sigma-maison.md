@@ -43,6 +43,14 @@ un dépôt Git comme source.
 - Le constructeur ORC propose l'option « Serveur web IIS / Exchange /
   SharePoint », qui ajoute des échantillons à `GetThis_Additional.xml` au moment
   de la génération (la source de configuration ORC n'est pas modifiée).
+- Le même constructeur règle l'échantillon `IIS_log` de `GetThis_Default.xml`
+  (`MaxTotalBytes="1500MB"`, `name_match="u_ex*.log"`) : sa limite de taille est
+  retirée par défaut, et un intervalle de dates optionnel remplace le critère par
+  un `name_regex`. `ntfs_find` n'a aucun critère d'horodatage ; la sélection se
+  fait donc sur la date qu'IIS écrit dans le nom des journaux
+  (`u_exAAMMJJ.log`, horaires `AAMMJJHH`, mensuels `AAMM`, hebdomadaires
+  `AAMMSS`). Les fichiers découpés par taille (`u_extendN.log`) n'ont pas de date
+  et sont toujours collectés.
 - Une bibliothèque de règles Sigma maison (table `sigma_rules`) reçoit des
   règles écrites dans l'interface ou importées (`.yml`, `.yaml`, `.zip`). Elles
   sont écrites à chaque passage dans un répertoire temporaire, présenté aux
@@ -61,6 +69,13 @@ un dépôt Git comme source.
 - Les copies de cliché instantané d'un même journal IIS qui diffèrent
   (journal du jour collecté à deux moments) sont toutes analysées : une même
   requête peut produire deux détections.
+- Sans limite de taille, un serveur très actif peut produire une archive
+  `GetThis_Default` de plusieurs gigaoctets : l'intervalle de dates est le moyen
+  de la contenir. Le filtre par nom travaille en journées UTC (rotation par
+  défaut d'IIS) ; un serveur réglé en heure locale (`localTimeRollover`) demande
+  une marge d'un jour. Les mensuels et hebdomadaires qui chevauchent
+  l'intervalle, et les jours 1 à 5 des mois de bord (homonymes des semaines),
+  sont collectés en plus.
 - Les web shells collectés par l'option IIS peuvent déclencher l'antivirus du
   poste d'analyse ou du serveur collecté.
 - Les contrôles de configuration produisent des points à vérifier, pas des

@@ -31,6 +31,33 @@ type orcOptions struct {
 	// IISExtended adds the IIS / Exchange / SharePoint targets (web pages,
 	// compiled ASP.NET files, configuration history, HTTPERR...).
 	IISExtended bool `json:"iis_extended,omitempty"`
+	// IISLogsUnlimited removes the size caps of the stock IIS_log sample
+	// (1500 MB in GetThis_Default.xml).
+	IISLogsUnlimited bool `json:"iis_logs_unlimited,omitempty"`
+	// IISLogsFrom / IISLogsTo (YYYY-MM-DD, inclusive, either optional) only
+	// collect the IIS logs of those days, selected by file name.
+	IISLogsFrom string `json:"iis_logs_from,omitempty"`
+	IISLogsTo   string `json:"iis_logs_to,omitempty"`
+}
+
+// iisLogs converts and checks the IIS log options.
+func (o *orcOptions) iisLogs() (orc.IISLogOptions, error) {
+	r := orc.IISLogOptions{Unlimited: o.IISLogsUnlimited}
+	for _, f := range []struct {
+		in  *string
+		out *time.Time
+	}{{&o.IISLogsFrom, &r.From}, {&o.IISLogsTo, &r.To}} {
+		*f.in = strings.TrimSpace(*f.in)
+		if *f.in == "" {
+			continue
+		}
+		t, err := time.Parse(time.DateOnly, *f.in)
+		if err != nil {
+			return r, fmt.Errorf("date des journaux IIS invalide (AAAA-MM-JJ attendu) : %q", *f.in)
+		}
+		*f.out = t
+	}
+	return r, r.Validate()
 }
 
 type collectorOptions struct {
@@ -187,6 +214,9 @@ func (s *Server) createCollector(w http.ResponseWriter, r *http.Request) error {
 			in.Opts.Orc = &orcOptions{}
 		}
 		in.Opts.Velociraptor, in.Opts.UAC = nil, nil
+		if _, err := in.Opts.Orc.iisLogs(); err != nil {
+			return httpx.Errorf(http.StatusBadRequest, err.Error())
+		}
 		osName, arch = "windows", "x86+x64"
 	case "uac":
 		if in.Opts.UAC == nil {
@@ -325,7 +355,11 @@ func (s *Server) BuildCollector(ctx context.Context, raw json.RawMessage) error 
 		path, fileName, log, versions = res.Path, res.FileName, res.Log, res.Versions
 	case "orc":
 		opts := k.Options.Orc
-		req := orc.BuildRequest{Selection: opts.Selection, IISExtended: opts.IISExtended}
+		iisLogs, err := opts.iisLogs()
+		if err != nil {
+			return fail(err)
+		}
+		req := orc.BuildRequest{Selection: opts.Selection, IISExtended: opts.IISExtended, IISLogs: iisLogs}
 		if opts.YaraMode == "library" && len(opts.YaraRuleIDs) > 0 {
 			rules, err := s.yaraContent(ctx, opts.YaraRuleIDs)
 			if err != nil {
