@@ -25,6 +25,9 @@ const (
 	maxSigmaRuleBytes   = 2 << 20
 	maxSigmaImportBytes = 32 << 20
 	maxSigmaImportFiles = 2000
+	// maxSigmaImportExpanded caps the bytes decompressed from zip archives
+	// in one upload, so that a zip bomb cannot exhaust memory.
+	maxSigmaImportExpanded = 64 << 20
 )
 
 type sigmaRule struct {
@@ -214,6 +217,8 @@ func readSigmaUpload(w http.ResponseWriter, r *http.Request) ([]sigmaFile, error
 		return nil, httpx.Errorf(http.StatusBadRequest, "envoi multipart attendu")
 	}
 	var files []sigmaFile
+	expanded := 0
+	tooMany := httpx.Errorf(http.StatusBadRequest, fmt.Sprintf("trop de fichiers (%d max)", maxSigmaImportFiles))
 	for {
 		part, err := mr.NextPart()
 		if errors.Is(err, io.EOF) {
@@ -238,10 +243,16 @@ func readSigmaUpload(w http.ResponseWriter, r *http.Request) ([]sigmaFile, error
 			if err != nil {
 				return nil, httpx.Errorf(http.StatusBadRequest, name+" : archive zip illisible")
 			}
+			if len(files)+len(zr.File) > 4*maxSigmaImportFiles {
+				return nil, tooMany // checked before reading any entry
+			}
 			for _, f := range zr.File {
 				ext := strings.ToLower(path.Ext(f.Name))
 				if f.FileInfo().IsDir() || (ext != ".yml" && ext != ".yaml") || strings.Contains(f.Name, "__MACOSX/") || strings.HasPrefix(path.Base(f.Name), "._") {
 					continue
+				}
+				if len(files) >= maxSigmaImportFiles {
+					return nil, tooMany
 				}
 				if f.UncompressedSize64 > maxSigmaRuleBytes {
 					files = append(files, sigmaFile{name: name + "/" + f.Name})
@@ -251,10 +262,17 @@ func readSigmaUpload(w http.ResponseWriter, r *http.Request) ([]sigmaFile, error
 				if err != nil {
 					return nil, httpx.Errorf(http.StatusBadRequest, name+" : "+f.Name+" illisible")
 				}
+				// The declared size may lie: limit what is actually read.
 				b, err := io.ReadAll(io.LimitReader(rc, maxSigmaRuleBytes+1))
 				rc.Close()
 				if err != nil {
 					return nil, httpx.Errorf(http.StatusBadRequest, name+" : "+f.Name+" illisible")
+				}
+				if expanded += len(b); expanded > maxSigmaImportExpanded {
+					return nil, httpx.Errorf(http.StatusBadRequest, "archives trop volumineuses une fois décompressées (64 Mo max)")
+				}
+				if len(b) > maxSigmaRuleBytes {
+					b = nil // reported as too large
 				}
 				files = append(files, sigmaFile{name + "/" + f.Name, b})
 			}
@@ -262,7 +280,7 @@ func readSigmaUpload(w http.ResponseWriter, r *http.Request) ([]sigmaFile, error
 			return nil, httpx.Errorf(http.StatusBadRequest, name+" : fichier .yml, .yaml ou .zip attendu")
 		}
 		if len(files) > maxSigmaImportFiles {
-			return nil, httpx.Errorf(http.StatusBadRequest, fmt.Sprintf("trop de fichiers (%d max)", maxSigmaImportFiles))
+			return nil, tooMany
 		}
 	}
 	if len(files) == 0 {
