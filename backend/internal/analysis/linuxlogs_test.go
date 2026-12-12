@@ -169,7 +169,7 @@ func TestLinuxLogsEngine(t *testing.T) {
 func TestLinuxLogsSkipsWithoutLogs(t *testing.T) {
 	root := t.TempDir()
 	writeLog(t, root, "Windows/System32/winevt/Logs/Security.evtx", "x")
-	_, skip, err := runLinuxLogs(context.Background(), nil, root, "h", &recEvents{}, &memFindings{}, &strings.Builder{})
+	_, skip, err := runLinuxLogs(context.Background(), nil, nil, root, "h", &recEvents{}, &memFindings{}, &strings.Builder{})
 	if err != nil || skip == "" {
 		t.Fatalf("err=%v skip=%q", err, skip)
 	}

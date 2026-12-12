@@ -53,12 +53,12 @@ type linuxRuleSet struct {
 	byService map[string][]*sigma.Rule
 }
 
-func loadLinuxRules(ctx context.Context, reg *sources.Registry) (*linuxRuleSet, error) {
+func loadLinuxRules(ctx context.Context, reg *sources.Registry, extra []sources.Installed) (*linuxRuleSet, error) {
 	srcs, err := sigmaSources(ctx, reg)
 	if err != nil {
 		return nil, err
 	}
-	return loadLinuxRulesFrom(srcs)
+	return loadLinuxRulesFrom(append(srcs, extra...))
 }
 
 func loadLinuxRulesFrom(srcs []sources.Installed) (*linuxRuleSet, error) {
@@ -130,8 +130,8 @@ var linuxFileOrder = map[string]int{
 // runLinuxLogs parses Linux system logs into the timeline and evaluates the
 // "product: linux" Sigma rules. It returns a skip reason when the
 // collection holds no Linux log.
-func runLinuxLogs(ctx context.Context, reg *sources.Registry, dir, host string, events eventSink, findings findingSink, log io.Writer) (map[string]any, string, error) {
-	return runLinuxLogsWith(ctx, func() (*linuxRuleSet, error) { return loadLinuxRules(ctx, reg) }, dir, host, events, findings, log)
+func runLinuxLogs(ctx context.Context, reg *sources.Registry, extra []sources.Installed, dir, host string, events eventSink, findings findingSink, log io.Writer) (map[string]any, string, error) {
+	return runLinuxLogsWith(ctx, func() (*linuxRuleSet, error) { return loadLinuxRules(ctx, reg, extra) }, dir, host, events, findings, log)
 }
 
 // runLinuxLogsWith is runLinuxLogs with its rule loader, called only when

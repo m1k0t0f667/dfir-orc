@@ -53,7 +53,7 @@ func TestWebLogsPHP2Shell(t *testing.T) {
 
 	ev, fd := &memEvents{}, &memFindings{}
 	var log strings.Builder
-	stats, skip, err := runWebLogs(context.Background(), nil, root, "s94-cmnsms-p001", ev, fd, &log)
+	stats, skip, err := runWebLogs(context.Background(), nil, nil, root, "s94-cmnsms-p001", ev, fd, &log)
 	if err != nil || skip != "" {
 		t.Fatalf("err=%v skip=%q", err, skip)
 	}
@@ -124,7 +124,7 @@ func TestRoutineAccess(t *testing.T) {
 func TestWebLogsSkipWithoutLogs(t *testing.T) {
 	root := t.TempDir()
 	writeLog(t, root, "results/Linux.Sys.Users.json", "{}\n")
-	_, skip, err := runWebLogs(context.Background(), nil, root, "h", &memEvents{}, &memFindings{}, &strings.Builder{})
+	_, skip, err := runWebLogs(context.Background(), nil, nil, root, "h", &memEvents{}, &memFindings{}, &strings.Builder{})
 	if err != nil || skip == "" {
 		t.Fatalf("skip=%q err=%v", skip, err)
 	}

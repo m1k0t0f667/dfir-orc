@@ -1,0 +1,144 @@
+# Règles plateforme — serveurs IIS, Exchange et SharePoint (journaux W3C).
+#
+# Elles complètent les règles SigmaHQ « webserver » (ProxyShell, OWASSRF,
+# HAFNIUM, ToolShell avec Referer SignOut.aspx…) sans les dupliquer.
+title: Accès au web shell déposé par ToolShell (SharePoint)
+id: b0afde9c-ab99-4828-8cf7-f538bff62f42
+name: aphp_iis_sharepoint_toolshell_webshell
+status: experimental
+description: |
+  Requête vers un fichier déposé lors de l'exploitation de ToolShell (CVE-2025-53770 /
+  CVE-2025-53771) dans le répertoire LAYOUTS de SharePoint : spinstall*.aspx, qui lit et
+  renvoie la machineKey du serveur, ou debug_dev.js. Contrairement à la règle SigmaHQ, la
+  requête est signalée même sans Referer SignOut.aspx.
+references:
+  - https://msrc.microsoft.com/blog/2025/07/customer-guidance-for-sharepoint-vulnerability-cve-2025-53770/
+  - https://research.eye.security/sharepoint-under-siege/
+author: APHP DFIR
+date: 2026-12-12
+tags:
+  - attack.initial-access
+  - attack.t1190
+  - attack.persistence
+  - attack.t1505.003
+  - cve.2025-53770
+  - cve.2025-53771
+logsource:
+  category: webserver
+detection:
+  selection_dir:
+    cs-uri-stem|contains:
+      - '/_layouts/15/'
+      - '/_layouts/16/'
+  selection_file:
+    cs-uri-stem|endswith:
+      - '/spinstall.aspx'
+      - '/spinstall0.aspx'
+      - '/spinstall1.aspx'
+      - '/spinstall2.aspx'
+      - '/debug_dev.js'
+  condition: selection_dir and selection_file
+falsepositives:
+  - Aucun connu
+level: high
+---
+title: Requête ToolPane.aspx caractéristique de ToolShell (SharePoint)
+id: 47042ee4-4a31-4efa-bf54-e657b5d05311
+name: aphp_iis_sharepoint_toolpane_exploit
+status: experimental
+description: |
+  POST vers ToolPane.aspx avec les paramètres DisplayMode=Edit&a=/ToolPane.aspx utilisés
+  par l'exploitation de ToolShell (CVE-2025-53770 / CVE-2025-53771), quel que soit le
+  Referer : la règle SigmaHQ exige un Referer SignOut.aspx que des variantes omettent.
+references:
+  - https://msrc.microsoft.com/blog/2025/07/customer-guidance-for-sharepoint-vulnerability-cve-2025-53770/
+author: APHP DFIR
+date: 2026-12-12
+tags:
+  - attack.initial-access
+  - attack.t1190
+  - cve.2025-53770
+  - cve.2025-53771
+logsource:
+  category: webserver
+detection:
+  selection:
+    cs-method: 'POST'
+    cs-uri-stem|endswith: '/ToolPane.aspx'
+    cs-uri-query|contains: 'DisplayMode=Edit&a=/ToolPane.aspx'
+  condition: selection
+falsepositives:
+  - Aucun connu (l'édition légitime de composants WebPart n'utilise pas le paramètre a=/ToolPane.aspx)
+level: high
+---
+title: POST vers une page ASP.NET du répertoire aspnet_client
+id: 526a2670-74b0-4371-bb81-4200166add76
+name: aphp_iis_aspnet_client_aspx_post
+status: experimental
+description: |
+  Le répertoire aspnet_client ne contient normalement que des scripts clients statiques.
+  Une requête POST vers une page .aspx, .ashx ou .asmx de ce répertoire est typique d'un
+  web shell déposé après exploitation d'Exchange (ProxyLogon, ProxyShell, ProxyNotShell).
+references:
+  - https://www.microsoft.com/en-us/security/blog/2021/03/02/hafnium-targeting-exchange-servers/
+author: APHP DFIR
+date: 2026-12-12
+tags:
+  - attack.persistence
+  - attack.t1505.003
+logsource:
+  category: webserver
+detection:
+  selection:
+    cs-method: 'POST'
+    cs-uri-stem|contains: '/aspnet_client/'
+    cs-uri-stem|endswith:
+      - '.aspx'
+      - '.ashx'
+      - '.asmx'
+  condition: selection
+falsepositives:
+  - Application maison installée sous aspnet_client (rare)
+level: high
+---
+title: Page ASP.NET exécutée depuis un répertoire de dépôt de fichiers
+id: c6a87f9d-f214-4d96-accf-b7eac55a3cff
+name: aphp_iis_aspx_in_upload_dir
+status: experimental
+description: |
+  Requête répondue avec succès vers une page .aspx, .ashx, .asmx ou .cshtml située dans un
+  répertoire de dépôt ou de ressources statiques (upload, images, files, temp…) : schéma
+  courant d'un web shell déposé via une fonction d'envoi de fichiers.
+author: APHP DFIR
+date: 2026-12-12
+tags:
+  - attack.persistence
+  - attack.t1505.003
+logsource:
+  category: webserver
+detection:
+  selection_dir:
+    cs-uri-stem|contains:
+      - '/upload/'
+      - '/uploads/'
+      - '/uploaded/'
+      - '/images/'
+      - '/img/'
+      - '/files/'
+      - '/temp/'
+      - '/tmp/'
+      - '/attachments/'
+  selection_ext:
+    cs-uri-stem|endswith:
+      - '.aspx'
+      - '.ashx'
+      - '.asmx'
+      - '.cshtml'
+  selection_ok:
+    sc-status:
+      - '200'
+      - '201'
+  condition: all of selection_*
+falsepositives:
+  - Application dont les pages légitimes vivent sous un répertoire nommé images, files ou upload
+level: medium

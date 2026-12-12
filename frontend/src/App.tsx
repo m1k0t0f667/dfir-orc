@@ -11,6 +11,7 @@ import Collections from "./pages/Collections";
 import CollectionDetail from "./pages/CollectionDetail";
 import SourcesPage from "./pages/Sources";
 import YaraPage from "./pages/Yara";
+import SigmaPage from "./pages/Sigma";
 import UsersPage from "./pages/Users";
 import JobsPage from "./pages/Jobs";
 import LibraryPage from "./pages/Library";
@@ -121,6 +122,7 @@ function Shell() {
           {updates > 0 && <span className="count">{updates}</span>}
         </NavLink>
         <NavLink to="/yara">Règles YARA</NavLink>
+        <NavLink to="/sigma">Règles Sigma</NavLink>
         <NavLink to="/iocs">IOC</NavLink>
         <div className="rail-group">Plateforme</div>
         <NavLink to="/jobs">Tâches</NavLink>
@@ -153,6 +155,7 @@ function Shell() {
           <Route path="/library" element={<LibraryPage />} />
           <Route path="/sources" element={<SourcesPage />} />
           <Route path="/yara" element={<YaraPage />} />
+          <Route path="/sigma" element={<SigmaPage />} />
           <Route path="/iocs" element={<IocsPage />} />
           <Route path="/jobs" element={<JobsPage />} />
           <Route path="/users" element={can("admin") ? <UsersPage /> : <Navigate to="/" />} />

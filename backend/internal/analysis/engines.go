@@ -114,7 +114,7 @@ func runHayabusa(ctx context.Context, reg *sources.Registry, dir, work string, s
 
 // ---------------------------------------------------------------- Chainsaw
 
-func runChainsaw(ctx context.Context, reg *sources.Registry, dir, work string, sink findingSink, log io.Writer) (map[string]any, error) {
+func runChainsaw(ctx context.Context, reg *sources.Registry, extra []sources.Installed, dir, work string, sink findingSink, log io.Writer) (map[string]any, error) {
 	bin, err := reg.Primary(ctx, sources.RoleChainsawBin)
 	if err != nil {
 		return nil, err
@@ -139,6 +139,7 @@ func runChainsaw(ctx context.Context, reg *sources.Registry, dir, work string, s
 		}
 	}
 	sigma, _ := reg.ByRole(ctx, sources.RoleSigmaRules)
+	sigma = append(sigma, extra...)
 	if mapping != "" {
 		for _, s := range sigma {
 			for _, sub := range []string{"rules", "rules-emerging-threats", "rules-threat-hunting"} {

@@ -406,6 +406,7 @@ function OrcBuilder({ onSubmit, busy }: { onSubmit: (opts: object) => void; busy
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
   const [yaraMode, setYaraMode] = useState<"default" | "library">("default");
   const [yaraIds, setYaraIds] = useState<number[]>([]);
+  const [iis, setIis] = useState(false);
 
   const p = prof.data;
   const all = p?.profile.archives ?? [];
@@ -492,6 +493,37 @@ function OrcBuilder({ onSubmit, busy }: { onSubmit: (opts: object) => void; busy
 
       <section className="panel">
         <div className="panel-head">
+          <h2>Cibles complémentaires</h2>
+        </div>
+        <div className="panel-body stack-s">
+          <label className="check">
+            <input type="checkbox" checked={iis} onChange={(e) => setIis(e.target.checked)} />
+            <span>
+              <b>Serveur web IIS / Exchange / SharePoint</b>
+              <div className="muted small">
+                Ajoute à GetThis_Additional les pages et scripts des sites (.aspx, .ashx, .asmx… sous inetpub, Exchange HttpProxy et ClientAccess,
+                SharePoint LAYOUTS), les fichiers ASP.NET compilés (Temporary ASP.NET Files), l'historique de configuration IIS (inetpub\history),
+                la configuration inetsrv et machine.config, les journaux HTTPERR et les traces de requêtes en échec. À cocher pour une compromission de
+                serveur web (web shell, module IIS, CVE Exchange ou SharePoint). Les web shells collectés peuvent déclencher l'antivirus du poste
+                d'analyse.
+              </div>
+              {iis && !enabled.has("ORC_General") && (
+                <div className="notice warn small" style={{ marginTop: 6 }}>
+                  Ces cibles passent par la commande GetThis_Additional de l'archive ORC_General, qui n'est pas sélectionnée.
+                </div>
+              )}
+              {iis && excluded.has("ORC_General/GetThis_Additional") && (
+                <div className="notice warn small" style={{ marginTop: 6 }}>
+                  La commande ORC_General/GetThis_Additional est décochée : les cibles IIS ne seront pas collectées.
+                </div>
+              )}
+            </span>
+          </label>
+        </div>
+      </section>
+
+      <section className="panel">
+        <div className="panel-head">
           <h2>Règles YARA embarquées</h2>
         </div>
         <div className="panel-body stack-s">
@@ -538,6 +570,7 @@ function OrcBuilder({ onSubmit, busy }: { onSubmit: (opts: object) => void; busy
                 exclude_commands: [...excluded],
                 yara_mode: yaraMode,
                 yara_rule_ids: yaraMode === "library" ? yaraIds : [],
+                iis_extended: iis,
               },
             })
           }

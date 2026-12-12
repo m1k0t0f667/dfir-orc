@@ -1,5 +1,6 @@
 // Package weblogs finds web server logs inside a collection and parses
-// them into timestamped events (Apache 2.2/2.4, nginx, PHP error_log).
+// them into timestamped events (Apache 2.2/2.4, nginx, PHP error_log, IIS
+// and HTTP.sys W3C logs). It also checks IIS configuration files.
 package weblogs
 
 import (
@@ -33,7 +34,10 @@ type Event struct {
 	Line    int
 	Raw     string
 	Fields  map[string]string
-	Server  string // httpd | nginx | php
+	// Alt holds other spellings of some fields (IIS headers with "+"
+	// decoded to spaces): a rule matches when either form does.
+	Alt    map[string]string
+	Server string // httpd | nginx | php | iis | httperr
 }
 
 // LogFile is a web log discovered in a collection.
@@ -51,7 +55,9 @@ var (
 
 // Discover lists web server logs under root. A file qualifies when it lives
 // under an httpd/apache/nginx/php log directory and its name looks like an
-// access or error log (rotations and .gz included). Identical copies of a
+// access or error log (rotations and .gz included), or when it is an IIS or
+// HTTP.sys W3C log (u_ex*.log, httperr*.log, also under the names DFIR-ORC
+// gives the files it collects). Identical copies of a
 // log stored under several paths are returned once, the others listed as
 // duplicates.
 func Discover(root string) ([]LogFile, []Duplicate, error) {
@@ -64,6 +70,12 @@ func Discover(root string) ([]LogFile, []Duplicate, error) {
 		relSlash := filepath.ToSlash(rel)
 		dec, _ := url.PathUnescape(relSlash)
 		lower := strings.ToLower(dec)
+		if srv, ok := iisLog(lower, strings.ToLower(logfiles.OriginalName(p))); ok {
+			if isW3C(p) {
+				out = append(out, LogFile{Path: p, Rel: relSlash, Kind: KindAccess, Server: srv})
+			}
+			return nil
+		}
 		server := ""
 		switch {
 		case strings.Contains(lower, "/httpd/") || strings.Contains(lower, "/apache2/") || strings.Contains(lower, "/apache/"):
@@ -108,11 +120,21 @@ var errEnough = errors.New("enough lines")
 // Parse streams the events of one log file. Lines that do not parse are
 // skipped (counted in the returned number of skipped lines).
 func Parse(ctx context.Context, lf LogFile, maxLines int, fn func(Event) error) (parsed, skipped int, err error) {
+	var w3c *w3cParser
+	if lf.Server == ServerIIS || lf.Server == ServerHTTPErr {
+		w3c = &w3cParser{}
+	}
 	err = logfiles.Lines(ctx, lf.Path, func(n int, line string) error {
 		var ev *Event
-		if lf.Kind == KindAccess {
+		switch {
+		case w3c != nil:
+			var comment bool
+			if ev, comment = w3c.parse(line); comment {
+				return nil
+			}
+		case lf.Kind == KindAccess:
 			ev = ParseAccess(line)
-		} else {
+		default:
 			ev = ParseError(line)
 		}
 		if ev == nil {
