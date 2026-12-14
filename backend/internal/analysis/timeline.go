@@ -151,7 +151,7 @@ func summarize(row map[string]any, skip string) string {
 			break
 		}
 	}
-	return strings.ToValidUTF8(b.String(), "?")
+	return pgText(b.String())
 }
 
 // Fields that usually carry the meaning of a row come first.

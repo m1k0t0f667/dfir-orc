@@ -3,7 +3,9 @@ package analysis
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -168,5 +170,43 @@ func TestIntegrationTriageAndIOC(t *testing.T) {
 	runPending()
 	if got := mustInt(t, pool, `SELECT count(*) FROM findings_triaged WHERE engine='ioc' AND collection_id=$1 AND triage_status='benign'`, c2); got != 1 {
 		t.Fatalf("IOC triage lost after re-run: %d", got)
+	}
+}
+
+// A Linux Velociraptor row with NUL characters used to fail the whole
+// Timeline run: "invalid byte sequence for encoding UTF8: 0x00 (SQLSTATE 22021)".
+func TestIntegrationNULBytes(t *testing.T) {
+	pool := testDB(t)
+	ctx := context.Background()
+	mustExec(t, pool, `TRUNCATE cases, collections RESTART IDENTITY CASCADE`)
+	caseID := mustInt(t, pool, `INSERT INTO cases (name) VALUES ('nul') RETURNING id`)
+	coll := mustInt(t, pool, `INSERT INTO collections (case_id, name, original_filename, hostname, status) VALUES ($1,'l','l.zip','l','ready') RETURNING id`, caseID)
+	run := mustInt(t, pool, `INSERT INTO analysis_runs (collection_id, engine, status) VALUES ($1,$2,'running') RETURNING id`, coll, EngineTimeline)
+
+	dir := t.TempDir()
+	line := `{"Pid":1,"CommandLine":"/bin/sh\u0000-c\u0000id","Name":"sh\u0000","Path":"C:\\u0000x"}`
+	if err := os.WriteFile(dir+"/Linux.Sys.Pslist.json", []byte(line+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w := &eventWriter{ctx: ctx, db: pool, coll: coll, run: run}
+	if _, err := indexJSONL(ctx, dir+"/Linux.Sys.Pslist.json", "Linux.Sys\x00.Pslist", w); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.flush(); err != nil {
+		t.Fatalf("COPY: %v", err)
+	}
+	var art, msg, path string
+	if err := pool.QueryRow(ctx, `SELECT artifact, message, data->>'Path' FROM events WHERE run_id=$1`, run).Scan(&art, &msg, &path); err != nil {
+		t.Fatal(err)
+	}
+	if art != "Linux.Sys.Pslist" || !strings.Contains(msg, "/bin/sh-cid") || path != `C:\u0000x` {
+		t.Fatalf("got %q %q %q", art, msg, path)
+	}
+	// The run log and error are text columns too.
+	if err := (&Service{DB: pool}).finish(ctx, run, coll, EngineTimeline, nil, map[string]any{"a\x00": 1}, "log\x00"+strings.Repeat("é", 40000), errors.New("boom\x00")); err == nil {
+		t.Fatal("finish must return the run error")
+	}
+	if n := mustInt(t, pool, `SELECT count(*) FROM analysis_runs WHERE id=$1 AND status='failed' AND error='boom'`, run); n != 1 {
+		t.Fatal("run error not stored")
 	}
 }
