@@ -127,3 +127,29 @@ func TestTimelineVelociraptor(t *testing.T) {
 		t.Fatalf("n=%d stats=%v", sink.n, stats)
 	}
 }
+
+// Linux Velociraptor rows (cmdline, utmp…) carry NUL characters, rejected by
+// PostgreSQL text columns ("invalid byte sequence for encoding UTF8: 0x00").
+func TestNULBytesAreStripped(t *testing.T) {
+	if got := pgText("a\x00b\xff"); got != "ab?" {
+		t.Fatalf("pgText = %q", got)
+	}
+	if got := clip("ab\x00cd", 3); got != "abc" {
+		t.Fatalf("clip = %q", got)
+	}
+	row := map[string]any{"CommandLine": "/bin/sh\x00-c\x00id"}
+	if got := summarize(row, ""); strings.IndexByte(got, 0) >= 0 {
+		t.Fatalf("summary still has NUL: %q", got)
+	}
+	for in, want := range map[string]string{
+		`{"a":"x\u0000y","k\u0000":[1,"\u0000"],"n":12345678901234567890}`: `{"a":"xy","k":[1,""],"n":12345678901234567890}`,
+		// An escaped backslash before "u0000" is not a NUL: keep it.
+		`{"p":"C:\\u0000\\x","q":"\u0000"}`: `{"p":"C:\\u0000\\x","q":""}`,
+		`{"ok":"plain"}`:                    `{"ok":"plain"}`,
+		"not json \x00":                     `{"raw":"not json "}`,
+	} {
+		if got := string(sanitizeJSON([]byte(in))); got != want {
+			t.Errorf("sanitizeJSON(%s) = %s, want %s", in, got, want)
+		}
+	}
+}

@@ -2,6 +2,7 @@
 package analysis
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,17 +18,17 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/hbriffaux/dfir-orc/backend/internal/jobs"
+	"github.com/hbriffaux/dfir-orc/backend/internal/linuxlogs"
 	"github.com/hbriffaux/dfir-orc/backend/internal/sealing"
 	"github.com/hbriffaux/dfir-orc/backend/internal/sources"
-	"github.com/hbriffaux/dfir-orc/backend/internal/linuxlogs"
 	"github.com/hbriffaux/dfir-orc/backend/internal/weblogs"
 )
 
 const (
-	EngineTimeline = "timeline"
-	EngineHayabusa = "hayabusa"
-	EngineChainsaw = "chainsaw"
-	EngineYara     = "yara"
+	EngineTimeline  = "timeline"
+	EngineHayabusa  = "hayabusa"
+	EngineChainsaw  = "chainsaw"
+	EngineYara      = "yara"
 	EngineWebLogs   = "weblogs"
 	EngineLinuxLogs = "linuxlogs"
 	EngineIOC       = "ioc"
@@ -43,9 +44,9 @@ var PrimaryEngines = []string{EngineTimeline, EngineHayabusa, EngineChainsaw, En
 // EngineRoles lists the sources an engine depends on: when one of them gets
 // a new version, results produced by that engine are outdated.
 var EngineRoles = map[string][]string{
-	EngineHayabusa: {sources.RoleHayabusaBin, sources.RoleHayabusaRules},
-	EngineChainsaw: {sources.RoleChainsawBin, sources.RoleChainsawRules, sources.RoleSigmaRules},
-	EngineYara:     {sources.RoleYaraRules},
+	EngineHayabusa:  {sources.RoleHayabusaBin, sources.RoleHayabusaRules},
+	EngineChainsaw:  {sources.RoleChainsawBin, sources.RoleChainsawRules, sources.RoleSigmaRules},
+	EngineYara:      {sources.RoleYaraRules},
 	EngineWebLogs:   {sources.RoleSigmaRules},
 	EngineLinuxLogs: {sources.RoleSigmaRules},
 	EngineMemory:    {sources.RoleVolatility, sources.RoleVolatilitySymbols},
@@ -430,15 +431,21 @@ func (s *Service) finish(ctx context.Context, runID, collID int64, engine string
 	if stats == nil {
 		st = []byte("{}")
 	}
+	st = sanitizeJSON(st)
+	log = pgText(log)
 	if len(log) > 64<<10 {
-		log = "…" + log[len(log)-64<<10:]
+		cut := len(log) - 64<<10
+		for cut < len(log) && !utf8.RuneStart(log[cut]) {
+			cut++
+		}
+		log = "…" + log[cut:]
 	}
 	if runErr != nil {
 		// Drop partial output of the failed run; previous results stay.
 		_, _ = s.DB.Exec(ctx, `DELETE FROM findings WHERE run_id=$1`, runID)
 		_, _ = s.DB.Exec(ctx, `DELETE FROM events WHERE run_id=$1`, runID)
 		_, err := s.DB.Exec(ctx, `UPDATE analysis_runs SET status='failed', error=$2, source_versions=$3, stats=$4, log=$5, finished_at=now() WHERE id=$1`,
-			runID, runErr.Error(), v, st, log)
+			runID, pgText(runErr.Error()), v, st, log)
 		if err != nil {
 			return err
 		}
@@ -650,7 +657,7 @@ func (w *eventWriter) add(ts *time.Time, artifact, message string, data []byte) 
 	if w.err != nil {
 		return w.err
 	}
-	w.rows = append(w.rows, []any{w.coll, w.run, ts, artifact, message, json.RawMessage(sanitizeJSON(data))})
+	w.rows = append(w.rows, []any{w.coll, w.run, ts, pgText(artifact), pgText(message), json.RawMessage(sanitizeJSON(data))})
 	w.total++
 	if len(w.rows) >= 5000 {
 		return w.flush()
@@ -711,10 +718,20 @@ func (w *findingWriter) flush() error {
 	return w.err
 }
 
+// pgText makes s acceptable to a PostgreSQL text column: valid UTF-8 and
+// no NUL byte (rejected with SQLSTATE 22021 whatever the encoding). NULs
+// are common in Linux artefacts (/proc/*/cmdline, utmp, binary snippets).
+func pgText(s string) string {
+	if strings.IndexByte(s, 0) >= 0 {
+		s = strings.ReplaceAll(s, "\x00", "")
+	}
+	return strings.ToValidUTF8(s, "?")
+}
+
 // clip returns valid UTF-8 of at most n bytes, never cutting a character
 // in half (PostgreSQL rejects truncated multi-byte sequences).
 func clip(s string, n int) string {
-	s = strings.ToValidUTF8(s, "?")
+	s = pgText(s)
 	if len(s) <= n {
 		return s
 	}
@@ -725,14 +742,48 @@ func clip(s string, n int) string {
 }
 
 // sanitizeJSON makes sure the payload is valid JSON PostgreSQL accepts
-// (jsonb rejects \u0000).
+// (jsonb rejects \u0000, in values as in keys).
 func sanitizeJSON(b []byte) []byte {
 	if !json.Valid(b) {
-		q, _ := json.Marshal(map[string]string{"raw": strings.ToValidUTF8(string(b), "?")})
+		q, _ := json.Marshal(map[string]string{"raw": pgText(string(b))})
 		return q
 	}
-	if strings.Contains(string(b), `\u0000`) {
-		return []byte(strings.ReplaceAll(string(b), `\u0000`, ""))
+	if !bytes.Contains(b, []byte(`\u0000`)) {
+		return b
 	}
-	return b
+	// Decode and re-encode rather than editing the text: a blind replace
+	// would corrupt an escaped backslash followed by "u0000" (`\\u0000`).
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		q, _ := json.Marshal(map[string]string{"raw": pgText(string(b))})
+		return q
+	}
+	q, err := json.Marshal(stripNUL(v))
+	if err != nil {
+		return []byte(`{}`)
+	}
+	return q
+}
+
+// stripNUL removes NUL characters from every string and key of a decoded
+// JSON value.
+func stripNUL(v any) any {
+	switch t := v.(type) {
+	case string:
+		return strings.ReplaceAll(t, "\x00", "")
+	case []any:
+		for i := range t {
+			t[i] = stripNUL(t[i])
+		}
+		return t
+	case map[string]any:
+		m := make(map[string]any, len(t))
+		for k, x := range t {
+			m[strings.ReplaceAll(k, "\x00", "")] = stripNUL(x)
+		}
+		return m
+	}
+	return v
 }
