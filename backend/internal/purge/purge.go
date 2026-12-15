@@ -617,7 +617,7 @@ func (s *Service) Orphans(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	for _, n := range dbs {
-		if !known[n] {
+		if !known[n] && s.Cases.IsCaseDatabase(n) {
 			out = append(out, "database/"+n)
 		}
 	}

@@ -6,6 +6,7 @@ package cases
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -105,11 +106,24 @@ func New(control *pgxpool.Pool, root string) *Manager {
 	// share the connections of one server.
 	cfg.MaxConns, cfg.MinConns, cfg.MinIdleConns = 8, 0, 0
 	cfg.MaxConnIdleTime, cfg.HealthCheckPeriod = 30*time.Second, 15*time.Second
-	name := cfg.ConnConfig.Database
-	if len(name) > 24 {
-		name = name[:24] // PostgreSQL names: 63 bytes
+	return &Manager{DB: control, Root: root, cfg: cfg, prefix: prefix(cfg.ConnConfig.Database), conns: map[int64]*conn{}, stats: newStats()}
+}
+
+// prefix starts the name of the case databases of an instance. PostgreSQL
+// limits names to 63 bytes; a long name is hashed, never just cut: two
+// instances of a server must not take each other's databases for their own.
+func prefix(control string) string {
+	if len(control) > 24 {
+		control = fmt.Sprintf("%s_%x", strings.ToValidUTF8(control[:11], ""), sha256.Sum256([]byte(control)))[:24]
 	}
-	return &Manager{DB: control, Root: root, cfg: cfg, prefix: name + "_case_", conns: map[int64]*conn{}, stats: newStats()}
+	return control + "_case_"
+}
+
+// IsCaseDatabase tells whether a database has the name of a case of this
+// instance, registered or not.
+func (m *Manager) IsCaseDatabase(name string) bool {
+	id, ok := strings.CutPrefix(name, m.prefix)
+	return ok && len(id) == 32 && strings.Trim(id, "0123456789abcdef") == ""
 }
 
 // Close closes every case database.
