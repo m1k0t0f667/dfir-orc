@@ -36,7 +36,7 @@ func scanCase(sc interface{ Scan(...any) error }) (caseRow, error) {
 }
 
 func (s *Server) listCases(w http.ResponseWriter, r *http.Request) error {
-	rows, err := s.DB.Query(r.Context(), caseSelect+` ORDER BY c.status, c.created_at DESC`)
+	rows, err := s.DB.Query(r.Context(), caseSelect+` WHERE c.deleting_at IS NULL ORDER BY c.status, c.created_at DESC`)
 	if err != nil {
 		return err
 	}
@@ -58,7 +58,7 @@ func (s *Server) getCase(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	c, err := scanCase(s.DB.QueryRow(r.Context(), caseSelect+` WHERE c.id=$1`, id))
+	c, err := scanCase(s.DB.QueryRow(r.Context(), caseSelect+` WHERE c.id=$1 AND c.deleting_at IS NULL`, id))
 	if err != nil {
 		return err
 	}
@@ -83,7 +83,7 @@ func (s *Server) createCase(w http.ResponseWriter, r *http.Request) error {
 		in.Name, in.Description, auth.FromContext(r.Context()).ID).Scan(&id); err != nil {
 		return err
 	}
-	auth.Audit(r.Context(), s.DB, "case.create", in.Name, nil)
+	auth.Audit(r.Context(), s.DB, "case.create", in.Name, map[string]any{"id": id})
 	c, err := scanCase(s.DB.QueryRow(r.Context(), caseSelect+` WHERE c.id=$1`, id))
 	if err != nil {
 		return err
@@ -113,19 +113,6 @@ func (s *Server) updateCase(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	return s.getCase(w, r)
-}
-
-func (s *Server) deleteCase(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.PathID(r, "id")
-	if err != nil {
-		return err
-	}
-	if _, err := s.DB.Exec(r.Context(), `DELETE FROM cases WHERE id=$1`, id); err != nil {
-		return err
-	}
-	auth.Audit(r.Context(), s.DB, "case.delete", "", map[string]any{"id": id})
-	w.WriteHeader(http.StatusNoContent)
-	return nil
 }
 
 func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) error {

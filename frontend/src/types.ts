@@ -400,3 +400,16 @@ export interface CustomArtifact {
   created_by: string;
   updated_at: string;
 }
+
+/** Verified deletion of a case, a collection or a collector (ADR 0021). */
+export interface Deletion {
+  id: number;
+  kind: "case" | "collection" | "collector";
+  target_id: number;
+  status: "queued" | "running" | "done" | "failed";
+  step: string;
+  error: string;
+  requested_by: string;
+  requested_at: string;
+  finished_at: string | null;
+}

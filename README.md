@@ -119,6 +119,14 @@ Un dossier regroupe les collectes de plusieurs machines ; ses onglets travaillen
 
 Les choix d'architecture sont consignés dans [`docs/adr/`](docs/adr/README.md).
 
+### Suppression définitive
+
+Supprimer un dossier (administrateur, en saisissant son nom) efface tout son contenu, sans corbeille : collectes et fichiers extraits, résultats, tri, IOC du dossier et collecteurs. Les envois, extractions et analyses en cours sont arrêtés. Les collectes et les collecteurs se suppriment aussi un par un.
+
+La plateforme efface les fichiers et les lignes, réécrit les tables et fait disparaître les anciens journaux WAL de PostgreSQL, puis vérifie qu'il ne reste rien. La page Dossiers montre l'avancement et propose un **procès-verbal** (identifiants, empreintes SHA-256, contrôles, limites). Une suppression qui échoue est marquée « incomplète », avec sa cause, et peut être relancée. Les autres dossiers peuvent répondre lentement pendant la réécriture des tables.
+
+PostgreSQL doit tourner avec `wal_recycle=off`, comme dans `docker-compose.yml`, et le compte de la base doit être superutilisateur (c'est le cas par défaut). Les sauvegardes du serveur et les fichiers déjà téléchargés ne sont pas couverts. Voir l'[ADR 0021](docs/adr/0021-cloisonnement-par-dossier-et-suppression.md).
+
 ### Sources et mises à jour
 
 Page **Sources et mises à jour** :
@@ -145,6 +153,7 @@ backend/
   internal/orc        profil ORC, élagage de configuration, embarquement PE
   internal/uac        profils UAC et génération des collecteurs UAC
   internal/analysis   extraction, timeline, Hayabusa, Chainsaw, YARA, mémoire (Volatility 3)
+  internal/purge      suppression vérifiée des dossiers, collectes et collecteurs
   internal/api        API REST
 ```
 

@@ -9,6 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/hbriffaux/dfir-orc/backend/internal/active"
 )
 
 // UnlockPasswordFile holds, for the duration of one unlock job, the password
@@ -136,12 +140,16 @@ func (s *Service) unlock(ctx context.Context, raw json.RawMessage, ex extractor)
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return err
 	}
+	ctx, end := s.Active.Begin(ctx, active.Collection(p.CollectionID))
+	defer end()
 	pwFile := filepath.Join(s.UploadDir(p.CollectionID), UnlockPasswordFile)
 	pw, readErr := os.ReadFile(pwFile)
 	_ = os.Remove(pwFile)
 
 	var metaRaw []byte
-	if err := s.DB.QueryRow(ctx, `SELECT meta FROM collections WHERE id=$1`, p.CollectionID).Scan(&metaRaw); err != nil {
+	if err := s.DB.QueryRow(ctx, `SELECT meta FROM collections WHERE id=$1 AND deleting_at IS NULL`, p.CollectionID).Scan(&metaRaw); errors.Is(err, pgx.ErrNoRows) {
+		return nil // deleted meanwhile
+	} else if err != nil {
 		return err
 	}
 	meta := map[string]any{}

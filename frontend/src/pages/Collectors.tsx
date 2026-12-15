@@ -212,7 +212,8 @@ export function CollectorDetail() {
             <button
               className="danger"
               onClick={() =>
-                window.confirm("Supprimer ce collecteur ?") && act.run(() => api.del(`/collectors/${c.id}`)).then(() => nav("/collectors"))
+                window.confirm("Supprimer définitivement ce collecteur ?") &&
+                act.run(() => api.del(`/collectors/${c.id}`)).then((d) => d !== undefined && nav("/collectors"))
               }
             >
               Supprimer

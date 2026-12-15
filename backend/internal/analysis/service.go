@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/hbriffaux/dfir-orc/backend/internal/active"
 	"github.com/hbriffaux/dfir-orc/backend/internal/jobs"
 	"github.com/hbriffaux/dfir-orc/backend/internal/linuxlogs"
 	"github.com/hbriffaux/dfir-orc/backend/internal/sealing"
@@ -90,6 +91,8 @@ type Service struct {
 	MinFreeBytes uint64
 	// Vol configures the memory engine (Volatility 3).
 	Vol VolatilityConfig
+	// Active lets a deletion stop the work in progress on a collection.
+	Active *active.Registry
 }
 
 func (s *Service) CollectionDir(id int64) string { return filepath.Join(s.Root, fmt.Sprint(id)) }
@@ -130,7 +133,13 @@ func (s *Service) Ingest(ctx context.Context, raw json.RawMessage) error {
 	}
 	var name string
 	var uploadedBy *int64
-	if err := s.DB.QueryRow(ctx, `SELECT original_filename, uploaded_by FROM collections WHERE id=$1`, p.CollectionID).Scan(&name, &uploadedBy); err != nil {
+	ctx, end := s.Active.Begin(ctx, active.Collection(p.CollectionID))
+	defer end()
+	err := s.DB.QueryRow(ctx, `SELECT original_filename, uploaded_by FROM collections WHERE id=$1 AND deleting_at IS NULL`, p.CollectionID).Scan(&name, &uploadedBy)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil // deleted meanwhile
+	}
+	if err != nil {
 		return err
 	}
 	if err := s.diskGuard(); err != nil {
@@ -220,9 +229,18 @@ func (s *Service) Run(ctx context.Context, raw json.RawMessage) error {
 		engine, status string
 		format, host   string
 	)
-	err := s.DB.QueryRow(ctx, `SELECT r.collection_id, r.engine, c.status, c.format, c.hostname
-		FROM analysis_runs r JOIN collections c ON c.id=r.collection_id WHERE r.id=$1`, p.RunID).
-		Scan(&collID, &engine, &status, &format, &host)
+	err := s.DB.QueryRow(ctx, `SELECT collection_id FROM analysis_runs WHERE id=$1`, p.RunID).Scan(&collID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil // collection deleted meanwhile
+	}
+	if err != nil {
+		return err
+	}
+	ctx, end := s.Active.Begin(ctx, active.Collection(collID))
+	defer end()
+	err = s.DB.QueryRow(ctx, `SELECT r.engine, c.status, c.format, c.hostname
+		FROM analysis_runs r JOIN collections c ON c.id=r.collection_id WHERE r.id=$1 AND c.deleting_at IS NULL`, p.RunID).
+		Scan(&engine, &status, &format, &host)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil // collection deleted meanwhile
 	}
@@ -485,7 +503,7 @@ func (s *Service) ChainIOC(ctx context.Context, collID int64) {
 // HuntIOCs re-runs the IOC engine after the IOC library changed: on the
 // collections of a case, or on every collection for a global IOC (nil).
 func (s *Service) HuntIOCs(ctx context.Context, caseID *int64) (int, error) {
-	q := `SELECT id FROM collections WHERE status='ready'`
+	q := `SELECT id FROM collections WHERE status='ready' AND deleting_at IS NULL`
 	args := []any{}
 	if caseID != nil {
 		q += ` AND case_id=$1`
@@ -613,7 +631,7 @@ func (s *Service) ReanalyzeAfterUpdate(ctx context.Context, changedRoles []strin
 	for e := range engines {
 		list = append(list, e)
 	}
-	rows, err := s.DB.Query(ctx, `SELECT id FROM collections WHERE status='ready'`)
+	rows, err := s.DB.Query(ctx, `SELECT id FROM collections WHERE status='ready' AND deleting_at IS NULL`)
 	if err != nil {
 		return err
 	}
