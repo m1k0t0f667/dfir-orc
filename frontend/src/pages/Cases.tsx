@@ -4,7 +4,7 @@ import { api } from "../api";
 import { useAuth } from "../auth";
 import { DeleteCaseDialog, DeletionsPanel } from "../components/Deletions";
 import FindingsPanel from "../components/Findings";
-import { Drawer, Empty, ErrorNote, JsonView, Modal, Pager, fmtDate, iocTypeLabel, useAction, useLoad, usePager } from "../components/ui";
+import { Drawer, Empty, ErrorNote, JsonView, Modal, Pager, SevCount, fmtDate, iocTypeLabel, useAction, useLoad, usePager } from "../components/ui";
 import { Case, CaseEvent, Collection, IOC_TYPES, PivotHost } from "../types";
 import { CollectionsTable } from "./Collections";
 import { CollectorsTable } from "./Collectors";
@@ -95,8 +95,8 @@ export default function Cases() {
                     </td>
                     <td className="num">{c.collections}</td>
                     <td className="num">{c.collectors}</td>
-                    <td className="num">{c.critical ? <span className="sev sev-critical">{c.critical}</span> : "—"}</td>
-                    <td className="num">{c.high ? <span className="sev sev-high">{c.high}</span> : "—"}</td>
+                    <td className="num">{c.critical ? <SevCount s="critical" n={c.critical} /> : "—"}</td>
+                    <td className="num">{c.high ? <SevCount s="high" n={c.high} /> : "—"}</td>
                     <td className="nowrap">
                       {fmtDate(c.created_at)}
                       <div className="muted small">{c.created_by}</div>

@@ -1,27 +1,38 @@
 :root {
-  --ink: #1e2833;
-  --ink-2: #4a5866;
-  --ink-3: #74828f;
-  --bg: #ffffff;
-  --rail: #f4f5f7;
+  /* Surfaces: panels sit on a tinted frame. */
+  --chrome: #f0f0f2;
   --panel: #ffffff;
-  --panel-2: #f6f7f9;
-  --line: #d6dce3;
-  --line-2: #e6eaef;
-  --tag: #f0c13a;
-  --tag-ink: #2b2300;
-  --focus: #2e6fbf;
-  --link: #22598f;
+  --panel-2: #f7f7f8;
+  --pop: #ffffff;
+  --hover: rgb(20 22 28 / 0.045);
+  --active: rgb(20 22 28 / 0.08);
+  --line: #e2e2e6;
+  --line-2: #ececef;
+  --line-3: #cdced4;
 
-  --sev-critical: #b42318;
-  --sev-high: #d4600a;
-  --sev-medium: #a67c00;
-  --sev-low: #2e6fbf;
-  --sev-info: #6b7785;
+  /* Every ink keeps at least 4.5:1 on every surface above. */
+  --ink: #1b1c20;
+  --ink-2: #4f525b;
+  --ink-3: #686b75;
 
-  --ok: #1f7a4d;
-  --warn: #a35a00;
-  --err: #b42318;
+  /* Keyboard position and focus. */
+  --acc: #2563c9;
+  --acc-bg: #e9f0fc;
+  /* Highlighter: what the analyst is looking for, and nothing else. */
+  --mark: #ffe17a;
+  --mark-ink: #1b1c20;
+  --btn: #1b1c20;
+  --btn-ink: #ffffff;
+
+  --sev-critical: #c4281c;
+  --sev-high: #b84e00;
+  --sev-medium: #8a6400;
+  --sev-low: var(--ink-3);
+  --sev-info: var(--ink-3);
+
+  --ok: #1d7a4a;
+  --warn: #9a5200;
+  --err: #c4281c;
 
   /* Machine markers in the merged case timeline (distinct from severities). */
   --host-0: #0f766e;
@@ -31,8 +42,10 @@
   --host-4: #a21caf;
   --host-5: #7c5a2a;
 
-  --radius-s: 5px;
-  --radius-m: 6px;
+  --radius-xs: 4px;
+  --radius-s: 6px;
+  --radius-m: 10px;
+  --shadow: 0 0 0 1px rgb(20 22 28 / 0.09), 0 8px 28px rgb(20 22 28 / 0.16);
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --font: "IBM Plex Sans", system-ui, sans-serif;
   --mono: "IBM Plex Mono", ui-monospace, monospace;
@@ -41,33 +54,37 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --ink: #dce3ea;
-    --ink-2: #aab6c2;
-    --ink-3: #7f8c99;
-    --bg: #161b22;
-    --rail: #12161c;
-    --panel: #161b22;
-    --panel-2: #1d232c;
-    --line: #2f3a46;
-    --line-2: #27313c;
-    --tag: #e8b92f;
-    --tag-ink: #1d1700;
-    --focus: #6ea8ec;
-    --link: #8fbdf0;
-    --sev-critical: #f26b5b;
-    --sev-high: #f39345;
-    --sev-medium: #e0b83a;
-    --sev-low: #6ea8ec;
-    --sev-info: #94a1ae;
-    --ok: #4cc38a;
-    --warn: #e7a24b;
-    --err: #f26b5b;
+    --chrome: #222327;
+    --panel: #121316;
+    --panel-2: #191a1e;
+    --pop: #2a2b30;
+    --hover: rgb(255 255 255 / 0.05);
+    --active: rgb(255 255 255 / 0.1);
+    --line: #2e2f35;
+    --line-2: #222328;
+    --line-3: #45474f;
+    --ink: #e7e8eb;
+    --ink-2: #b0b3bb;
+    --ink-3: #8e919b;
+    --acc: #6ba1f5;
+    --acc-bg: #17253d;
+    --mark: #e9bd35;
+    --mark-ink: #15120a;
+    --btn: #e7e8eb;
+    --btn-ink: #15161a;
+    --sev-critical: #ff7566;
+    --sev-high: #f59a4c;
+    --sev-medium: #d9b545;
+    --ok: #53c48c;
+    --warn: #f0a45a;
+    --err: #ff7566;
     --host-0: #2dd4bf;
     --host-1: #a78bfa;
     --host-2: #7aa2f7;
     --host-3: #a3e635;
     --host-4: #e879f9;
     --host-5: #d6a86b;
+    --shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 12px 36px rgb(0 0 0 / 0.5);
     color-scheme: dark;
   }
 }
@@ -84,25 +101,36 @@ body,
 
 body {
   margin: 0;
-  background: var(--bg);
+  background: var(--panel);
   color: var(--ink);
   font-family: var(--font);
-  font-size: 14px;
-  line-height: 1.5;
+  font-size: 13px;
+  line-height: 18px;
   -webkit-font-smoothing: antialiased;
 }
 
 a {
-  color: var(--link);
-  text-decoration: none;
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--line-3);
+  text-underline-offset: 3px;
 }
 a:hover {
-  text-decoration: underline;
+  text-decoration-color: currentColor;
 }
 
 :focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
+  outline: 2px solid var(--acc);
+  outline-offset: 1px;
+}
+
+::selection,
+mark {
+  background: var(--mark);
+  color: var(--mark-ink);
+}
+mark {
+  border-radius: 2px;
 }
 
 h1,
@@ -112,24 +140,26 @@ h3 {
   line-height: 1.2;
 }
 h1 {
-  font-size: 21px;
-  font-weight: 700;
+  font-size: 20px;
+  font-weight: 600;
   letter-spacing: -0.01em;
 }
 h2 {
-  font-size: 15px;
-  font-weight: 700;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
 }
 h3 {
-  font-size: 14px;
-  font-weight: 700;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
 }
 
 .mono,
 code,
 pre {
   font-family: var(--mono);
-  font-size: 13px;
+  font-size: 12px;
 }
 pre {
   margin: 0;
@@ -141,7 +171,7 @@ pre {
   color: var(--ink-3);
 }
 .small {
-  font-size: 13px;
+  font-size: 12px;
 }
 .nowrap {
   white-space: nowrap;
@@ -178,7 +208,7 @@ pre {
 }
 
 .rail {
-  background: var(--rail);
+  background: var(--chrome);
   border-right: 1px solid var(--line);
   padding: 20px 12px;
   display: flex;
@@ -217,21 +247,20 @@ pre {
   padding: 5px 10px;
   border-radius: var(--radius-s);
   color: var(--ink-2);
-  font-weight: 500;
+  text-decoration: none;
 }
 .rail a:hover {
-  text-decoration: none;
   color: var(--ink);
 }
 @media (hover: hover) and (pointer: fine) {
   .rail a:hover {
-    background: color-mix(in srgb, var(--ink) 5%, transparent);
+    background: var(--hover);
   }
 }
 .rail a.active {
   color: var(--ink);
-  font-weight: 600;
-  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  font-weight: 500;
+  background: var(--active);
 }
 .rail .count {
   margin-left: auto;
@@ -313,11 +342,11 @@ pre {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 16px;
+  padding: 11px 14px;
   border-bottom: 1px solid var(--line-2);
 }
 .panel-body {
-  padding: 14px 16px;
+  padding: 14px;
 }
 .panel-body.flush {
   padding: 0;
@@ -355,18 +384,23 @@ table {
 }
 th {
   text-align: left;
-  font-weight: 600;
-  font-size: 13px;
+  font-weight: 400;
+  font-size: 12px;
   color: var(--ink-3);
-  padding: 7px 14px;
+  padding: 5px 14px;
   border-bottom: 1px solid var(--line);
-  background: var(--panel-2);
   white-space: nowrap;
 }
+/* 32 px for a one-line row; first lines share a baseline when a cell wraps. */
 td {
-  padding: 8px 14px;
+  height: 32px;
+  padding: 6px 14px;
   border-bottom: 1px solid var(--line-2);
-  vertical-align: top;
+  vertical-align: baseline;
+}
+td button.small,
+td .btn.small {
+  margin-block: -3px;
 }
 tbody tr:last-child td {
   border-bottom: none;
@@ -374,11 +408,13 @@ tbody tr:last-child td {
 tr.clickable {
   cursor: pointer;
 }
-tr.clickable:hover td {
-  background: var(--panel-2);
+@media (hover: hover) and (pointer: fine) {
+  tr.clickable:hover td {
+    background: var(--hover);
+  }
 }
 tr.selected td {
-  background: color-mix(in srgb, var(--tag) 14%, transparent);
+  background: var(--acc-bg);
 }
 td.num,
 th.num {
@@ -391,56 +427,61 @@ th.num {
 button,
 .btn {
   font: inherit;
-  font-weight: 600;
-  font-size: 13.5px;
+  font-weight: 500;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 12px;
+  padding: 4px 10px;
   border-radius: var(--radius-s);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-3);
   background: var(--panel);
   color: var(--ink);
   cursor: pointer;
   white-space: nowrap;
-  transition:
-    transform 140ms var(--ease-out),
-    background-color 120ms ease;
+  text-decoration: none;
+  transition: transform 140ms var(--ease-out);
 }
 button:active:not(:disabled),
 .btn:active {
   transform: scale(0.97);
 }
-button:hover,
-.btn:hover {
-  background: var(--panel-2);
-  text-decoration: none;
+@media (hover: hover) and (pointer: fine) {
+  button:hover,
+  .btn:hover {
+    background: var(--panel-2);
+  }
 }
 button:disabled {
-  opacity: 0.55;
+  opacity: 0.45;
   cursor: not-allowed;
 }
 button.primary,
-.btn.primary {
-  background: var(--tag);
-  border-color: color-mix(in srgb, var(--tag) 70%, #000);
-  color: var(--tag-ink);
-}
+.btn.primary,
 button.primary:hover,
 .btn.primary:hover {
-  background: color-mix(in srgb, var(--tag) 88%, #000);
+  background: var(--btn);
+  border-color: var(--btn);
+  color: var(--btn-ink);
 }
 button.danger {
   color: var(--err);
 }
-button.ghost {
+button.ghost,
+.btn.ghost {
   border-color: transparent;
   background: transparent;
 }
+@media (hover: hover) and (pointer: fine) {
+  button.ghost:hover,
+  .btn.ghost:hover {
+    background: var(--hover);
+  }
+}
 button.small,
 .btn.small {
-  padding: 3px 9px;
-  font-size: 13px;
+  padding: 2px 8px;
+  font-size: 12px;
+  line-height: 16px;
 }
 
 input,
@@ -449,35 +490,39 @@ textarea {
   font: inherit;
   color: var(--ink);
   background: var(--panel);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-3);
   border-radius: var(--radius-s);
-  padding: 7px 10px;
+  padding: 4px 8px;
   min-width: 0;
+}
+input::placeholder,
+textarea::placeholder {
+  color: var(--ink-3);
 }
 textarea {
   font-family: var(--mono);
-  font-size: 13px;
+  font-size: 12px;
   width: 100%;
   min-height: 220px;
   resize: vertical;
 }
 input[type="checkbox"] {
-  width: 16px;
-  height: 16px;
-  accent-color: var(--ink);
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--btn);
 }
 
 label.field {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  font-weight: 600;
-  font-size: 14px;
+  font-weight: 500;
 }
 label.field .hint {
   font-weight: 400;
   color: var(--ink-3);
-  font-size: 13px;
+  font-size: 12px;
 }
 label.check {
   display: inline-flex;
@@ -494,44 +539,49 @@ label.check {
 
 .segmented {
   display: inline-flex;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-s);
-  overflow: hidden;
   flex-wrap: wrap;
+  padding: 2px;
+  border-radius: var(--radius-s);
+  background: var(--active);
 }
 .segmented button {
   border: none;
-  border-radius: 0;
-  border-right: 1px solid var(--line);
-  font-weight: 500;
-}
-.segmented button:last-child {
-  border-right: none;
+  border-radius: var(--radius-xs);
+  padding: 2px 8px;
+  background: none;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 400;
 }
 .segmented button.on {
-  background: var(--ink);
-  color: var(--panel);
+  background: var(--panel);
+  color: var(--ink);
+  font-weight: 500;
+  box-shadow: 0 0 0 1px var(--line);
 }
 
 .tabs {
   display: flex;
-  gap: 4px;
-  border-bottom: 1px solid var(--line);
-  margin-bottom: 18px;
+  gap: 2px;
+  margin-bottom: 4px;
   overflow-x: auto;
 }
 .tabs button {
   border: none;
   background: none;
-  border-radius: 0;
-  padding: 9px 14px;
+  padding: 4px 9px;
   color: var(--ink-2);
-  border-bottom: 3px solid transparent;
-  margin-bottom: -1px;
+  font-weight: 400;
+}
+@media (hover: hover) and (pointer: fine) {
+  .tabs button:hover {
+    background: var(--hover);
+  }
 }
 .tabs button.on {
+  background: var(--active);
   color: var(--ink);
-  border-bottom-color: var(--tag);
+  font-weight: 500;
 }
 
 /* ------------------------------------------------------------ badges */
@@ -540,11 +590,12 @@ label.check {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12.5px;
-  font-weight: 600;
-  padding: 1px 8px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  padding: 0 7px;
   border-radius: 999px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-3);
   color: var(--ink-2);
   background: var(--panel);
   white-space: nowrap;
@@ -580,74 +631,69 @@ label.check {
   display: inline-flex;
   align-items: stretch;
   font-family: var(--mono);
-  font-size: 12.5px;
-  border-radius: var(--radius-s);
+  font-size: 12px;
+  line-height: 16px;
+  border-radius: var(--radius-xs);
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--tag) 60%, var(--line));
+  border: 1px solid var(--line-3);
   white-space: nowrap;
 }
 .seal .seal-k {
-  background: var(--tag);
-  color: var(--tag-ink);
-  padding: 1px 7px;
+  background: var(--active);
+  color: var(--ink);
+  padding: 0 6px;
   font-family: var(--font);
-  font-weight: 700;
+  font-weight: 500;
 }
 .seal .seal-v {
-  padding: 1px 7px;
+  padding: 0 6px;
   background: var(--panel);
 }
 .seal.stale {
-  border-color: var(--line);
+  border-style: dashed;
 }
 .seal.stale .seal-k {
-  background: var(--panel-2);
+  background: transparent;
   color: var(--ink-3);
 }
 
+/* Severity: a sign read by its shape first, its colour second. */
 .sev {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
-  font-weight: 600;
-  font-size: 13px;
   white-space: nowrap;
 }
-.sev::before {
-  content: "";
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
-  background: var(--c);
+.sev-sign {
+  flex: none;
+  align-self: center;
+  display: block;
+  width: 14px;
+  height: 14px;
 }
 .sev-critical {
-  --c: var(--sev-critical);
   color: var(--sev-critical);
 }
 .sev-high {
-  --c: var(--sev-high);
   color: var(--sev-high);
 }
 .sev-medium {
-  --c: var(--sev-medium);
   color: var(--sev-medium);
 }
 .sev-low {
-  --c: var(--sev-low);
   color: var(--sev-low);
 }
 .sev-informational {
-  --c: var(--sev-info);
   color: var(--sev-info);
 }
 
 /* Severity distribution strip */
 .sevbar {
   display: flex;
-  height: 8px;
-  border-radius: 4px;
+  gap: 2px;
+  height: 6px;
+  border-radius: 3px;
   overflow: hidden;
-  background: var(--line-2);
   min-width: 80px;
 }
 .sevbar span {
@@ -659,7 +705,6 @@ label.check {
   display: inline-flex;
   gap: 10px;
   font-variant-numeric: tabular-nums;
-  font-size: 13px;
 }
 
 /* ------------------------------------------------------------ misc */
@@ -722,6 +767,7 @@ label.check {
   gap: 2px;
   padding: 12px 16px;
   color: var(--ink);
+  text-decoration: none;
   border-left: 1px solid var(--line-2);
 }
 .stat:first-child {
@@ -729,17 +775,14 @@ label.check {
   padding-left: 0;
 }
 .stat span {
-  font-size: 13px;
+  font-size: 12px;
   color: var(--ink-3);
 }
 .stat b {
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1.2;
-}
-a.stat:hover {
-  text-decoration: none;
 }
 a.stat:hover span {
   color: var(--ink);
@@ -748,7 +791,7 @@ a.stat:hover span {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgb(10 16 24 / 0.45);
+  background: rgb(10 11 14 / 0.35);
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -758,10 +801,9 @@ a.stat:hover span {
 }
 .modal {
   background: var(--panel);
-  border-radius: var(--radius-m);
-  border: 1px solid var(--line);
+  border-radius: 12px;
   width: min(720px, 100%);
-  box-shadow: 0 12px 32px rgb(0 0 0 / 0.18);
+  box-shadow: var(--shadow);
 }
 .modal.wide {
   width: min(1040px, 100%);
@@ -782,7 +824,7 @@ a.stat:hover span {
   width: min(680px, 100%);
   background: var(--panel);
   border-left: 1px solid var(--line);
-  box-shadow: -10px 0 40px rgb(0 0 0 / 0.15);
+  box-shadow: var(--shadow);
   z-index: 40;
   display: flex;
   flex-direction: column;
@@ -810,8 +852,9 @@ a.stat:hover span {
 .progress span {
   display: block;
   height: 100%;
-  background: var(--ink);
-  transition: width 0.2s;
+  background: var(--ink-2);
+  transform-origin: left;
+  transition: transform 200ms linear;
 }
 
 .pager {
@@ -821,7 +864,7 @@ a.stat:hover span {
   align-items: center;
   padding: 10px 14px;
   border-top: 1px solid var(--line-2);
-  font-size: 13px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 .pager.top {
@@ -831,17 +874,16 @@ a.stat:hover span {
 }
 .pager select.small,
 .pager input.small {
-  padding: 3px 6px;
-  font-size: 13px;
+  padding: 2px 6px;
+  font-size: 12px;
 }
 .pager-num {
   min-width: 32px;
   justify-content: center;
 }
 .pager-num.current {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: var(--bg);
+  background: var(--active);
+  border-color: transparent;
   cursor: default;
 }
 .pager-num.current:active {
@@ -892,7 +934,7 @@ a.stat:hover span {
   background: var(--panel-2);
 }
 .artifact-item .desc {
-  font-size: 13px;
+  font-size: 12px;
   color: var(--ink-3);
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -913,10 +955,17 @@ a.stat:hover span {
   padding: 0 14px 12px 40px;
 }
 
+/* Fades stay, movement goes. */
 @media (prefers-reduced-motion: reduce) {
-  * {
+  *,
+  *::before,
+  *::after {
     animation: none !important;
-    transition: none !important;
+    transition-property: opacity, background-color, color !important;
+  }
+  button:active:not(:disabled),
+  .btn:active {
+    transform: none;
   }
 }
 
@@ -925,8 +974,7 @@ a.stat:hover span {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--ink);
 }
 .hostchip::before {

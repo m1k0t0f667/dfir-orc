@@ -160,7 +160,7 @@ function UploadDialog({ caseId, onClose, onDone }: { caseId?: string; onClose: (
         {progress !== null && (
           <div className="stack-s">
             <div className="progress">
-              <span style={{ width: `${Math.round(progress * 100)}%` }} />
+              <span style={{ transform: `scaleX(${progress})` }} />
             </div>
             <span className="small muted">
               Envoi {Math.round(progress * 100)} %{file && ` de ${fmtSize(file.size)}`}
