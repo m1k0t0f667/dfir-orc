@@ -47,8 +47,12 @@ func Certificate(d Deletion) string {
 		for _, c := range r.Checks {
 			fmt.Fprintf(&b, "- %s\n", c)
 		}
-		fmt.Fprintf(&b, "\nMéthode : effacement des fichiers, suppression des lignes, réécriture de %d tables (`VACUUM FULL`), %d rotation(s) du journal WAL.\n",
-			len(r.Tables), r.WALRotations)
+		method := "effacement des fichiers, suppression des lignes dans la base du dossier"
+		if d.Kind == KindCase {
+			method = "suppression de la base de données du dossier (`DROP DATABASE`) et de son répertoire"
+		}
+		fmt.Fprintf(&b, "\nMéthode : %s, réécriture de %d tables (`VACUUM FULL`), %d rotation(s) du journal WAL.\n",
+			method, len(r.Tables), r.WALRotations)
 	}
 	b.WriteString(`
 ## Limites

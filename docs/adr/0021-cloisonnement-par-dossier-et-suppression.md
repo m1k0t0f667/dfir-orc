@@ -47,7 +47,7 @@ fichiers de la base un marqueur présent dans les données supprimées :
 
 - **Base de contrôle** (`dfirlab`) : comptes, sessions, registre des dossiers,
   membres, sources et règles communes, réglages, file de jobs, audit. Aucune preuve.
-- **Une base par dossier** (`case_<uuid>`), dans le même serveur PostgreSQL :
+- **Une base par dossier** (`dfirlab_case_<uuid>`), dans le même serveur PostgreSQL :
   collectes, analyses, événements, détections, tri, IOC et suppressions du dossier,
   collecteurs, audit détaillé. Une connexion ouverte sur un dossier ne peut pas lire
   les tables d'un autre, même si une requête oublie son filtre.
@@ -63,8 +63,8 @@ plus de connexion capable de lire les preuves sans passer par là. Les groupes d
 connexions s'ouvrent à la demande et se ferment après inactivité.
 
 Ce qui traverse les dossiers est explicite : IOC et suppressions globaux sont copiés
-dans chaque base, le tableau de bord lit des compteurs tenus dans la base de contrôle,
-les listes globales parcourent les dossiers accessibles.
+dans chaque base, le tableau de bord lit des compteurs gardés en mémoire et recalculés
+quand un dossier change, les listes globales parcourent les dossiers accessibles.
 
 ### 2. Accès par dossier
 
@@ -120,7 +120,12 @@ Au démarrage, un contrôle signale les bases et répertoires sans dossier.
 - Une centaine de requêtes, dans 13 fichiers, sont à rattacher à l'accès par dossier.
 - Deux jeux de migrations, celui des dossiers étant appliqué à chaque base. Une base en
   échec est isolée sans bloquer les autres.
-- Plus de clés étrangères vers `users` : l'auteur est stocké avec son nom.
+- Plus de clés étrangères vers `users` : chaque base garde une copie des noms de comptes
+  (`people`), mise à jour avec les IOC et suppressions globaux.
+- Les numéros d'analyse, d'événement et de détection ne sont uniques que dans un dossier.
+  Un tri par numéros de détection doit donc préciser son dossier ou sa collecte.
+- Chaque dossier ouvert a ses connexions (8 au plus, fermées après 30 s d'inactivité) :
+  `max_connections=200`.
 - Les vues sur tous les dossiers coûtent une requête par dossier.
 - Coût de `wal_recycle=off` sur les gros imports : à mesurer.
 - WAL et processus PostgreSQL restent communs : un administrateur du serveur voit tout.
@@ -133,10 +138,26 @@ Au démarrage, un contrôle signale les bases et répertoires sans dossier.
    communes, chaque suppression les réécrit (`VACUUM FULL`) : les requêtes de tous les
    dossiers attendent pendant ce temps (22 s pour 2 millions d'événements sur un Mac).
    Les noms sont retirés de l'audit à la suppression, pas encore à l'écriture.
-2. **Base et répertoire par dossier** : accès unique, migrations séparées, puis
-   conversion dossier par dossier (copie, contrôle des comptes, bascule, effacement de
-   l'ancien). Il faut en espace libre à peu près la taille de la base actuelle. Les
-   collectes sans dossier vont dans un dossier « À classer ».
+2. **Base et répertoire par dossier** (migration 009, `internal/cases`,
+   `internal/transfer`) : accès unique, migrations séparées, conversion dossier par
+   dossier (copie, contrôle des comptes, bascule, effacement de l'ancien). Il faut en
+   espace libre à peu près la taille de la base actuelle. Les collectes sans dossier vont
+   dans un dossier « À classer ». Une collecte peut être déplacée d'un dossier à l'autre,
+   sans copie restante. Pas de retour à la version précédente après la conversion.
+
+   Mesuré sur un Mac, PostgreSQL 18.7 avec les réglages de la section 4 :
+
+   | Opération | Durée | Autre dossier pendant ce temps |
+   |---|---|---|
+   | Conversion de 4 dossiers, 2,5 millions d'événements (833 Mo) | 43 s, après une coupure brutale | — |
+   | Déplacement d'une collecte de 2 millions d'événements | 47 s | 10 ms, 190 ms au pire |
+   | Suppression du dossier qui la contient | 1,7 s (22 s à l'étape 1) | 7 ms, 85 ms au pire |
+   | Suppression d'une collecte de 500 000 événements | 0,8 s | non mesuré |
+
+   Au repos, la même requête prend 16 ms. Aucun marqueur n'a été retrouvé ensuite dans
+   les fichiers de PostgreSQL, le WAL, `/data` et les journaux, sauf dans un cas, corrigé :
+   `ANALYZE` garde ses échantillons (`pg_statistic`) quand une table devient vide. Ils
+   sont maintenant effacés avant la réécriture.
 3. **Membres et droits par dossier.**
 4. **Clé par dossier**, sur le serveur Linux de production.
 

@@ -30,7 +30,8 @@ gigaoctets.
 
 ## Conséquences
 
-- Déploiement simple (`docker compose up`), sauvegarde = base + volume `/data`.
+- Déploiement simple (`docker compose up`), sauvegarde = toutes les bases
+  (une par dossier depuis l'ADR 0021) + volume `/data`.
 - Go compile en statique pour les deux architectures sans chaîne croisée C.
 - Tout le texte de l'interface et des messages d'erreur est en français.
 - Les gros volumes d'événements vivent dans PostgreSQL : voir ADR 0008 pour les

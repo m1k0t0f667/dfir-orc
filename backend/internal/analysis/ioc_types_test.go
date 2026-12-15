@@ -3,6 +3,9 @@ package analysis
 import (
 	"context"
 	"testing"
+
+	"github.com/hbriffaux/dfir-orc/backend/internal/cases"
+	"github.com/hbriffaux/dfir-orc/backend/internal/casestest"
 )
 
 func TestHostnameAndRegistryIOCs(t *testing.T) {
@@ -45,8 +48,8 @@ func TestHostnameAndRegistryIOCs(t *testing.T) {
 
 // The patterns use lookbehinds, which only PostgreSQL evaluates.
 func TestIntegrationIOCTypeMatching(t *testing.T) {
-	pool := testDB(t)
-	cases := []struct {
+	pool := casestest.Empty(t)
+	tests := []struct {
 		typ, ioc, text string
 		hit            bool
 	}{
@@ -61,7 +64,7 @@ func TestIntegrationIOCTypeMatching(t *testing.T) {
 		{IOCRegistry, `HKLM\Software\Microsoft\Windows\CurrentVersion\Run`, `ROOT\Microsoft\Windows\CurrentVersion\Run`, false},
 		{IOCRegistry, `HKCU\Software\Classes\ms-settings`, `NTUSER.DAT: \Software\Classes\ms-settings\shell\open\command`, true},
 	}
-	for _, c := range cases {
+	for _, c := range tests {
 		op, pat := IOCMatch(c.typ, c.ioc)
 		var hit bool
 		if err := pool.QueryRow(context.Background(), `SELECT $1::text `+op+` $2`, c.text, pat).Scan(&hit); err != nil {
@@ -71,8 +74,11 @@ func TestIntegrationIOCTypeMatching(t *testing.T) {
 			t.Errorf("%s %q in %q: got %v, want %v", c.typ, c.ioc, c.text, hit, c.hit)
 		}
 	}
-	// The new types pass the table constraint.
+	// The new types pass the table constraints.
+	m := casestest.New(t)
+	c := casestest.Case(t, m, "types")
 	for _, typ := range []string{IOCHostname, IOCRegistry} {
-		mustExec(t, pool, `INSERT INTO iocs (type, value) VALUES ($1, 'test-value') ON CONFLICT DO NOTHING`, typ)
+		mustExec(t, m.DB, `INSERT INTO iocs (type, value) VALUES ($1, 'test-value')`, typ)
+		casestest.Item(t, m, c, cases.IOC, `INSERT INTO iocs (id, type, value) VALUES ($1, $2, 'test-value')`, typ)
 	}
 }

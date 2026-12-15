@@ -130,13 +130,42 @@ La liste et la preuve sont côte à côte : `J` et `K` (ou les flèches) passent
 
 Les choix d'architecture sont consignés dans [`docs/adr/`](docs/adr/README.md), la direction de l'interface dans [`docs/design/`](docs/design/refonte-ui/direction.md).
 
+### Séparation des dossiers
+
+Chaque dossier a sa propre base PostgreSQL (`dfirlab_case_<identifiant>`) et son propre répertoire (`/data/cases/<identifiant>/`). Une requête sur un dossier ne peut pas lire les preuves d'un autre. La base `dfirlab` ne contient que ce qui est commun : comptes, registre des dossiers, règles, IOC globaux, file de tâches, et un journal d'audit limité aux numéros. Les noms de fichiers et de machines sont dans le journal du dossier (menu « … », administrateurs), effacé avec lui.
+
+Une collecte ou un collecteur appartient toujours à un dossier. « Déplacer vers un autre dossier… », dans le menu de la collecte, transfère ses fichiers, ses résultats et leur tri sans laisser de copie.
+
+Les droits restent globaux : tout compte voit encore tous les dossiers (étape suivante de l'[ADR 0021](docs/adr/0021-cloisonnement-par-dossier-et-suppression.md)).
+
 ### Suppression définitive
 
 Supprimer un dossier (administrateur, en saisissant son nom) efface tout son contenu, sans corbeille : collectes et fichiers extraits, résultats, tri, IOC du dossier et collecteurs. Les envois, extractions et analyses en cours sont arrêtés. Les collectes et les collecteurs se suppriment aussi un par un.
 
-La plateforme efface les fichiers et les lignes, réécrit les tables et fait disparaître les anciens journaux WAL de PostgreSQL, puis vérifie qu'il ne reste rien. La page Dossiers montre l'avancement et propose un **procès-verbal** (identifiants, empreintes SHA-256, contrôles, limites). Une suppression qui échoue est marquée « incomplète », avec sa cause, et peut être relancée. Les autres dossiers peuvent répondre lentement pendant la réécriture des tables.
+Pour un dossier, la plateforme détruit sa base et son répertoire. Pour une collecte ou un collecteur, elle efface fichiers et lignes, puis réécrit les tables du dossier. Elle fait ensuite disparaître les anciens journaux WAL de PostgreSQL et vérifie qu'il ne reste rien. La page Dossiers montre l'avancement et propose un **procès-verbal** (identifiants, empreintes SHA-256, contrôles, limites). Une suppression qui échoue est marquée « incomplète », avec sa cause, et peut être relancée. Les autres dossiers restent utilisables pendant ce temps.
 
 PostgreSQL doit tourner avec `wal_recycle=off`, comme dans `docker-compose.yml`, et le compte de la base doit être superutilisateur (c'est le cas par défaut). Les sauvegardes du serveur et les fichiers déjà téléchargés ne sont pas couverts. Voir l'[ADR 0021](docs/adr/0021-cloisonnement-par-dossier-et-suppression.md).
+
+### Sauvegarde
+
+Il faut sauvegarder **toutes** les bases, pas seulement `dfirlab`, et le volume `/data`, application arrêtée pour que les deux correspondent :
+
+```sh
+docker compose stop app
+docker compose exec -T db pg_dumpall -U dfirlab | gzip > dfirlab-bases.sql.gz
+docker run --rm -v <projet>_data:/data:ro -v "$PWD":/out alpine tar czf /out/dfirlab-data.tar.gz -C /data .
+docker compose start app
+```
+
+Une sauvegarde garde les dossiers supprimés depuis : fixez une durée de conservation.
+
+### Mise à jour depuis une version à base commune
+
+Au premier démarrage, chaque dossier est copié dans sa propre base, l'un après l'autre. L'interface répond pendant ce temps ; un dossier s'ouvre dès que sa copie est faite, et les analyses reprennent à la fin. Une interruption ne perd rien : la conversion reprend au démarrage suivant. Les collectes sans dossier vont dans un dossier « À classer ».
+
+- **Faites une sauvegarde avant** : une fois la conversion finie, l'ancienne version de l'application ne peut plus lire les données.
+- Prévoyez en espace libre à peu près la taille de la base actuelle. S'il en manque, les données d'origine restent en place et le dossier affiche la cause.
+- Comptez environ 45 secondes pour 2,5 millions d'événements sur un Mac.
 
 ### Sources et mises à jour
 
@@ -164,11 +193,13 @@ backend/
   internal/orc        profil ORC, élagage de configuration, embarquement PE
   internal/uac        profils UAC et génération des collecteurs UAC
   internal/analysis   extraction, timeline, Hayabusa, Chainsaw, YARA, mémoire (Volatility 3)
+  internal/cases      accès aux dossiers : base et répertoire de chacun
+  internal/transfer   conversion des anciennes bases, déplacement d'une collecte
   internal/purge      suppression vérifiée des dossiers, collectes et collecteurs
   internal/api        API REST
 ```
 
-Données persistantes : volume `/data` (sources installées, collecteurs, collectes extraites) et PostgreSQL (métadonnées, événements, détections).
+Données persistantes : volume `/data` (sources installées ; collectes et collecteurs dans `cases/`) et PostgreSQL (une base commune et une par dossier).
 
 ## Variables d'environnement
 

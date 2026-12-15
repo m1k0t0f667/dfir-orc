@@ -21,6 +21,7 @@ import (
 	"github.com/hbriffaux/dfir-orc/backend/internal/analysis"
 	"github.com/hbriffaux/dfir-orc/backend/internal/api"
 	"github.com/hbriffaux/dfir-orc/backend/internal/auth"
+	"github.com/hbriffaux/dfir-orc/backend/internal/cases"
 	"github.com/hbriffaux/dfir-orc/backend/internal/config"
 	"github.com/hbriffaux/dfir-orc/backend/internal/db"
 	"github.com/hbriffaux/dfir-orc/backend/internal/jobs"
@@ -28,6 +29,7 @@ import (
 	"github.com/hbriffaux/dfir-orc/backend/internal/purge"
 	"github.com/hbriffaux/dfir-orc/backend/internal/settings"
 	"github.com/hbriffaux/dfir-orc/backend/internal/sources"
+	"github.com/hbriffaux/dfir-orc/backend/internal/transfer"
 	"github.com/hbriffaux/dfir-orc/backend/internal/uac"
 	"github.com/hbriffaux/dfir-orc/backend/internal/velo"
 )
@@ -87,7 +89,7 @@ func serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, d := range []string{"sources", "collectors", "collections", "velociraptor", "orc", "yara", "tmp"} {
+	for _, d := range []string{"sources", "cases", "velociraptor", "orc", "yara", "tmp"} {
 		if err := os.MkdirAll(cfg.Path(d), 0o750); err != nil {
 			return err
 		}
@@ -105,6 +107,11 @@ func serve(ctx context.Context) error {
 	if err := authSvc.EnsureAdmin(ctx, cfg.AdminUsername, cfg.AdminPassword); err != nil {
 		return err
 	}
+	cs := cases.New(pool, cfg.Path("cases"))
+	defer cs.Close()
+	if err := cs.Startup(ctx); err != nil {
+		return err
+	}
 	queue := jobs.New(pool)
 	reg := sources.NewRegistry(pool, sources.NewInstaller(cfg.GitHubToken, cfg.Arch), cfg.Path("sources"), cfg.SeedDir)
 	if err := reg.SeedBuiltins(ctx); err != nil {
@@ -114,14 +121,15 @@ func serve(ctx context.Context) error {
 	orcSvc := orc.New(reg, cfg.Path("orc"))
 	uacSvc := uac.New(reg)
 	yara := analysis.NewYara(pool, reg, cfg.Path("yara"))
-	an := &analysis.Service{DB: pool, Reg: reg, Q: queue, Yara: yara, Root: cfg.Path("collections"), MinFreeBytes: cfg.MinFreeBytes,
+	an := &analysis.Service{DB: pool, Cases: cs, Reg: reg, Q: queue, Yara: yara, MinFreeBytes: cfg.MinFreeBytes,
 		Vol: analysis.VolatilityConfig{CacheDir: cfg.Path("cache", "volatility3"), ISFURL: cfg.VolatilityISFURL, Offline: cfg.VolatilityOffline}}
 	an.Active = active.New()
-	del := purge.New(pool, an.Active, an.Root, cfg.Path("collectors"), cfg.MinFreeBytes)
-	del.Startup(ctx)
+	del := purge.New(cs, an.Active, cfg.MinFreeBytes)
+	mover := &transfer.Mover{Cases: cs, Analysis: an, Q: queue, Active: an.Active, MinFreeBytes: cfg.MinFreeBytes}
 	st := &settings.Store{DB: pool, Defaults: settings.Settings{AutoUpdate: true, UpdateIntervalHours: int(cfg.UpdateInterval.Hours())}}
 
-	srv := &api.Server{Cfg: cfg, DB: pool, Auth: authSvc, Q: queue, Reg: reg, Velo: veloSvc, Orc: orcSvc, UAC: uacSvc, Analysis: an, Settings: st, Purge: del}
+	srv := &api.Server{Cfg: cfg, DB: pool, Auth: authSvc, Q: queue, Reg: reg, Velo: veloSvc, Orc: orcSvc, UAC: uacSvc, Analysis: an, Settings: st, Purge: del,
+		Cases: cs, Mover: mover}
 
 	veloSvc.Custom = srv.CustomArtifacts
 
@@ -141,7 +149,11 @@ func serve(ctx context.Context) error {
 	queue.Handle(jobs.KindCollectionIngest, an.Ingest)
 	queue.Handle(jobs.KindCollectionUnlock, an.Unlock)
 	queue.Handle(jobs.KindAnalysisRun, an.Run)
+	queue.Handle(jobs.KindCollectionMove, mover.Run)
+	queue.OnAbandon(jobs.KindCollectorBuild, srv.AbandonCollector)
 	queue.OnAbandon(jobs.KindCollectionIngest, an.AbandonIngest)
+	queue.OnAbandon(jobs.KindCollectionUnlock, an.AbandonUnlock)
+	queue.OnAbandon(jobs.KindCollectionMove, mover.Abandon)
 	queue.OnAbandon(jobs.KindAnalysisRun, an.AbandonRun)
 	queue.Handle(jobs.KindSourcesUpdate, srv.UpdateSources)
 	queue.Handle(jobs.KindSourcesCheck, srv.CheckSources)
@@ -165,9 +177,18 @@ func serve(ctx context.Context) error {
 	}
 	_, _ = queue.EnqueueUnique(ctx, jobs.KindYaraCompile, empty)
 
-	go queue.Run(ctx, cfg.Workers)
+	go func() {
+		// Cases of an older version get their own database first. Meanwhile
+		// the platform answers and shows which cases are ready.
+		conv := &transfer.Conversion{Cases: cs, MinFreeBytes: cfg.MinFreeBytes}
+		if err := conv.Run(ctx); err != nil && ctx.Err() == nil {
+			slog.Error("conversion", "err", err)
+		}
+		del.Startup(ctx)
+		go del.Run(ctx)
+		queue.Run(ctx, cfg.Workers)
+	}()
 	go srv.Scheduler(ctx)
-	go del.Run(ctx)
 
 	httpSrv := &http.Server{
 		Addr:              cfg.ListenAddr,

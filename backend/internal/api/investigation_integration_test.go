@@ -17,28 +17,20 @@ import (
 
 	"github.com/hbriffaux/dfir-orc/backend/internal/analysis"
 	"github.com/hbriffaux/dfir-orc/backend/internal/auth"
-	"github.com/hbriffaux/dfir-orc/backend/internal/config"
-	"github.com/hbriffaux/dfir-orc/backend/internal/db"
-	"github.com/hbriffaux/dfir-orc/backend/internal/jobs"
+	"github.com/hbriffaux/dfir-orc/backend/internal/cases"
+	"github.com/hbriffaux/dfir-orc/backend/internal/casestest"
 )
 
 // End-to-end test of the case investigation API on a disposable database:
 //
 //	DFIRLAB_TEST_DB=postgres://postgres:test@127.0.0.1:55432/t go test ./internal/api -run Integration -v
 func TestIntegrationCaseInvestigation(t *testing.T) {
-	url := os.Getenv("DFIRLAB_TEST_DB")
-	if url == "" {
-		t.Skip("set DFIRLAB_TEST_DB to run database tests")
-	}
 	ctx := context.Background()
-	pool, err := db.Open(ctx, url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	if err := db.Migrate(ctx, pool); err != nil {
-		t.Fatal(err)
-	}
+	m := casestest.New(t)
+	hash, _ := auth.HashPassword("motdepasse-test")
+	casestest.User(t, m, "ana", hash, "analyst")
+	ca := casestest.Case(t, m, "CMNSMS")
+	caseID, pool := ca.ID, ca.DB
 	exec := func(sql string, args ...any) int64 {
 		t.Helper()
 		var id int64
@@ -47,16 +39,10 @@ func TestIntegrationCaseInvestigation(t *testing.T) {
 		}
 		return id
 	}
-	if _, err := pool.Exec(ctx, `TRUNCATE users, cases, collections, iocs, finding_suppressions, jobs, audit_log RESTART IDENTITY CASCADE`); err != nil {
-		t.Fatal(err)
-	}
-	hash, _ := auth.HashPassword("motdepasse-test")
-	exec(`INSERT INTO users (username, password_hash, role) VALUES ('ana',$1,'analyst') RETURNING id`, hash)
-	caseID := exec(`INSERT INTO cases (name) VALUES ('CMNSMS') RETURNING id`)
 	base := time.Date(2026, 11, 13, 14, 0, 0, 0, time.UTC)
 	var colls []int64
 	for i, host := range []string{"s92", "s75"} {
-		c := exec(`INSERT INTO collections (case_id, name, original_filename, hostname, status) VALUES ($1,$2,'a.zip',$2,'ready') RETURNING id`, caseID, host)
+		c := casestest.Collection(t, m, ca, host)
 		colls = append(colls, c)
 		run := exec(`INSERT INTO analysis_runs (collection_id, engine, status) VALUES ($1,'weblogs','done') RETURNING id`, c)
 		// Interleaved timestamps: s92 at even seconds, s75 at odd seconds.
@@ -74,8 +60,7 @@ func TestIntegrationCaseInvestigation(t *testing.T) {
 			c, hr, base.Add(15*time.Second), host)
 	}
 
-	svc := &analysis.Service{DB: pool, Q: jobs.New(pool), Root: t.TempDir()}
-	srv := &Server{Cfg: &config.Config{}, DB: pool, Auth: &auth.Service{DB: pool, TTL: time.Hour}, Analysis: svc, Q: svc.Q}
+	srv := testServer(t, m)
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 	jar, _ := cookiejar.New(nil)
@@ -224,8 +209,8 @@ func TestIntegrationCaseInvestigation(t *testing.T) {
 
 	// Incident report: confirmed findings, triage counters, case IOCs and
 	// the platform-wide IOCs that matched in the case (ADR 0013).
-	gid := exec(`INSERT INTO iocs (type, value, severity) VALUES ('domain','c2.example.net','critical') RETURNING id`)
-	exec(`INSERT INTO iocs (type, value) VALUES ('domain','unused.example.org') RETURNING id`)
+	gid := casestest.Int(t, m.DB, `INSERT INTO iocs (type, value, severity) VALUES ('domain','c2.example.net','critical') RETURNING id`)
+	casestest.Exec(t, m.DB, `INSERT INTO iocs (type, value) VALUES ('domain','unused.example.org')`)
 	ir := exec(`INSERT INTO analysis_runs (collection_id, engine, status, source_versions) VALUES ($1,'ioc','done','{"iocs":"v3"}') RETURNING id`, colls[0])
 	exec(`INSERT INTO findings (collection_id, run_id, engine, ts, severity, rule_title, rule_id, host, target, data)
 		VALUES ($1,$2,'ioc',$3,'critical','IOC domain : c2.example.net','ioc:'||$4::bigint,'s92','dns','{}') RETURNING 1`,
@@ -289,13 +274,13 @@ func TestIntegrationCaseInvestigation(t *testing.T) {
 		"options": map[string]any{"uac": map[string]any{"profile": "../x"}}}, nil); code != 400 {
 		t.Fatalf("profil UAC invalide : %d", code)
 	}
-	if n := exec(`SELECT count(*) FROM jobs WHERE kind='collector.build'`); n != 1 {
+	if n := casestest.Int(t, m.DB, `SELECT count(*) FROM jobs WHERE kind='collector.build'`); n != 1 {
 		t.Fatalf("génération UAC non mise en file : %d", n)
 	}
 
 	// MISP / STIX export and import (ADR 0016). The case holds three IOCs,
 	// plus the global one that matched; accounts are left out by default.
-	exec(`INSERT INTO iocs (case_id, type, value) VALUES ($1,'user','support_388945a0') RETURNING id`, caseID)
+	casestest.Item(t, m, ca, cases.IOC, `INSERT INTO iocs (id, type, value) VALUES ($1,'user','support_388945a0')`)
 	code, body, hdr := get(cp + "/export?format=misp")
 	if code != 200 || !strings.HasPrefix(hdr.Get("Content-Disposition"), `attachment; filename="ioc-cmnsms-misp-`) {
 		t.Fatalf("export misp: %d %v %s", code, hdr, body)
@@ -330,7 +315,8 @@ func TestIntegrationCaseInvestigation(t *testing.T) {
 			t.Fatalf("export %s: %d", bad, code)
 		}
 	}
-	other := exec(`INSERT INTO cases (name) VALUES ('Autre') RETURNING id`)
+	otherCase := casestest.Case(t, m, "Autre")
+	other := otherCase.ID
 	var cimp struct {
 		Format          string
 		Added, Existing int
@@ -340,7 +326,7 @@ func TestIntegrationCaseInvestigation(t *testing.T) {
 		cimp.Format != "stix" || cimp.Added != 4 || len(cimp.Errors) != 0 {
 		t.Fatalf("import stix: %d %+v", code, cimp)
 	}
-	if src := exec(`SELECT count(*) FROM iocs WHERE case_id=$1 AND source='STIX : CMNSMS' AND severity='medium'`, other); src != 4 {
+	if src := casestest.Int(t, otherCase.DB, `SELECT count(*) FROM iocs WHERE NOT shared AND source='STIX : CMNSMS' AND severity='medium'`); src != 4 {
 		t.Fatalf("imported IOCs: %d", src)
 	}
 	if code := call("POST", "/api/iocs/import", map[string]any{"case_id": other, "text": `{"foo":1}`}, nil); code != 400 {
@@ -367,17 +353,18 @@ func TestIntegrationCaseInvestigation(t *testing.T) {
 	if code := call("POST", up, pw, nil); code != 202 {
 		t.Fatalf("unlock: %d", code)
 	}
-	pwFile := filepath.Join(svc.UploadDir(colls[1]), analysis.UnlockPasswordFile)
+	pwFile := filepath.Join(ca.UploadDir(colls[1]), analysis.UnlockPasswordFile)
 	if st, err := os.Stat(pwFile); err != nil || st.Mode().Perm() != 0o600 {
 		t.Fatalf("password file: %v %v", st, err)
 	}
 	if n := exec(`SELECT count(*) FROM collections WHERE id=$1 AND status='extracting'`, colls[1]); n != 1 {
 		t.Fatal("collection not marked extracting")
 	}
-	if n := exec(`SELECT count(*) FROM jobs WHERE kind='collection.unlock'`); n != 1 {
+	if n := casestest.Int(t, m.DB, `SELECT count(*) FROM jobs WHERE kind='collection.unlock'`); n != 1 {
 		t.Fatalf("unlock jobs: %d", n)
 	}
-	if n := exec(`SELECT (SELECT count(*) FROM jobs WHERE strpos(payload::text, $1) > 0) + (SELECT count(*) FROM audit_log WHERE strpos(details::text, $1) > 0)`, pw["password"]); n != 0 {
+	if n := exec(`SELECT count(*) FROM audit_log WHERE strpos(details::text, $1) > 0`, pw["password"]) +
+		casestest.Int(t, m.DB, `SELECT (SELECT count(*) FROM jobs WHERE strpos(payload::text, $1) > 0) + (SELECT count(*) FROM audit_log WHERE strpos(details::text, $1) > 0)`, pw["password"]); n != 0 {
 		t.Fatal("password leaked into jobs or audit log")
 	}
 	if code := call("POST", up, pw, nil); code != 409 {

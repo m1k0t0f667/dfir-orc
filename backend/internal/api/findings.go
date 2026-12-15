@@ -1,15 +1,20 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/hbriffaux/dfir-orc/backend/internal/analysis"
 	"github.com/hbriffaux/dfir-orc/backend/internal/auth"
+	"github.com/hbriffaux/dfir-orc/backend/internal/cases"
 	"github.com/hbriffaux/dfir-orc/backend/internal/httpx"
 )
 
@@ -18,9 +23,6 @@ var (
 	triageStatuses = map[string]bool{"new": true, "in_progress": true, "true_positive": true, "false_positive": true, "benign": true}
 	openStatuses   = []string{"new", "in_progress", "true_positive"}
 )
-
-// openFindingsSQL restricts a findings_triaged query to findings still open.
-const openFindingsSQL = `triage_status IN ('new','in_progress','true_positive')`
 
 type findingRow struct {
 	ID              int64           `json:"id"`
@@ -55,25 +57,25 @@ func scanFinding(sc interface{ Scan(...any) error }) (findingRow, error) {
 	return x, err
 }
 
-// findingScope returns the scope condition of a collection or case route.
-func findingScope(r *http.Request, f *filterBuilder) error {
+// findingScope opens the case of a collection or case route and adds the
+// condition on the collection.
+func (s *Server) findingScope(r *http.Request, f *filterBuilder) (*cases.Case, error) {
 	if r.PathValue("case") != "" {
-		id, err := httpx.PathID(r, "case")
+		c, err := s.pathCase(r)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		f.add("case_id=?", id)
 		if v := int64List(r.URL.Query()["collection_id"]); len(v) > 0 {
 			f.add("collection_id = ANY(?)", v)
 		}
-		return nil
+		return c, nil
 	}
-	id, err := httpx.PathID(r, "id")
+	c, id, err := s.pathItem(r, cases.Collection)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	f.add("collection_id=?", id)
-	return nil
+	return c, nil
 }
 
 func int64List(vs []string) []int64 {
@@ -101,11 +103,12 @@ func addStatusFilter(r *http.Request, f *filterBuilder) {
 	}
 }
 
-func findingFilters(r *http.Request) (*filterBuilder, error) {
+func (s *Server) findingFilters(r *http.Request) (*cases.Case, *filterBuilder, error) {
 	q := r.URL.Query()
 	f := &filterBuilder{}
-	if err := findingScope(r, f); err != nil {
-		return nil, err
+	c, err := s.findingScope(r, f)
+	if err != nil {
+		return nil, nil, err
 	}
 	if v := q["severity"]; len(v) > 0 {
 		f.add("severity = ANY(?)", v)
@@ -137,12 +140,12 @@ func findingFilters(r *http.Request) (*filterBuilder, error) {
 		}
 	}
 	addStatusFilter(r, f)
-	return f, nil
+	return c, f, nil
 }
 
 // listFindings serves /collections/{id}/findings and /cases/{case}/findings.
 func (s *Server) listFindings(w http.ResponseWriter, r *http.Request) error {
-	f, err := findingFilters(r)
+	c, f, err := s.findingFilters(r)
 	if err != nil {
 		return err
 	}
@@ -152,11 +155,11 @@ func (s *Server) listFindings(w http.ResponseWriter, r *http.Request) error {
 	}
 	limit, offset := httpx.QueryInt(r, "limit", 100, 1000), httpx.QueryInt(r, "offset", 0, 0)
 	var total int64
-	if err := s.DB.QueryRow(r.Context(), `SELECT count(*) FROM findings_triaged`+f.where(), f.args...).Scan(&total); err != nil {
+	if err := c.DB.QueryRow(r.Context(), `SELECT count(*) FROM findings_triaged`+f.where(), f.args...).Scan(&total); err != nil {
 		return err
 	}
 	args := append(f.args, limit, offset)
-	rows, err := s.DB.Query(r.Context(), fmt.Sprintf(`SELECT %s FROM findings_triaged %s ORDER BY %s LIMIT $%d OFFSET $%d`,
+	rows, err := c.DB.Query(r.Context(), fmt.Sprintf(`SELECT %s FROM findings_triaged %s ORDER BY %s LIMIT $%d OFFSET $%d`,
 		findingCols, f.where(), order, len(args)-1, len(args)), args...)
 	if err != nil {
 		return err
@@ -177,7 +180,7 @@ func (s *Server) listFindings(w http.ResponseWriter, r *http.Request) error {
 // findingsSummary groups findings by rule, with the triage breakdown and the
 // number of machines involved (case view).
 func (s *Server) findingsSummary(w http.ResponseWriter, r *http.Request) error {
-	f, err := findingFilters(r)
+	c, f, err := s.findingFilters(r)
 	if err != nil {
 		return err
 	}
@@ -191,7 +194,7 @@ func (s *Server) findingsSummary(w http.ResponseWriter, r *http.Request) error {
 		First    *time.Time `json:"first"`
 		Last     *time.Time `json:"last"`
 	}
-	rows, err := s.DB.Query(r.Context(), `SELECT rule_title, engine, severity, count(*), count(*) FILTER (WHERE `+openFindingsSQL+`),
+	rows, err := c.DB.Query(r.Context(), `SELECT rule_title, engine, severity, count(*), count(*) FILTER (WHERE `+cases.OpenFindings+`),
 		count(DISTINCT collection_id), min(ts), max(ts) FROM findings_triaged`+f.where()+` GROUP BY 1,2,3
 		ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END, count(*) DESC
 		LIMIT 500`, f.args...)
@@ -212,11 +215,15 @@ func (s *Server) findingsSummary(w http.ResponseWriter, r *http.Request) error {
 }
 
 // triageFindings sets status, note and/or assignee on a selection of
-// findings, or on every finding of a rule in a collection or a case.
+// findings, or on every finding of a rule in a collection or a case. Finding
+// numbers are only unique within a case: a selection names its case, or one
+// of its collections.
 func (s *Server) triageFindings(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
-		FindingIDs []int64 `json:"finding_ids"`
-		Rule       *struct {
+		FindingIDs   []int64 `json:"finding_ids"`
+		CollectionID int64   `json:"collection_id"`
+		CaseID       int64   `json:"case_id"`
+		Rule         *struct {
 			Engine       string `json:"engine"`
 			RuleTitle    string `json:"rule_title"`
 			CollectionID int64  `json:"collection_id"`
@@ -252,26 +259,40 @@ func (s *Server) triageFindings(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	// Selection of (collection, fingerprint) pairs.
-	var sel string
-	var args []any
+	collID, caseID := in.CollectionID, in.CaseID
+	if in.Rule != nil && len(in.FindingIDs) == 0 {
+		collID, caseID = in.Rule.CollectionID, in.Rule.CaseID
+	}
+	var c *cases.Case
+	var err error
+	switch {
+	case collID > 0:
+		c, err = s.Cases.ForItem(r.Context(), cases.Collection, collID)
+	case caseID > 0:
+		c, err = s.Cases.Open(r.Context(), caseID)
+	default:
+		return httpx.Errorf(http.StatusBadRequest, "précisez le dossier ou la collecte")
+	}
+	if err != nil {
+		return err
+	}
+	sel := `SELECT DISTINCT f.collection_id, f.fingerprint FROM findings f JOIN collections x ON x.id=f.collection_id
+		WHERE x.deleting_at IS NULL AND ($1::bigint = 0 OR f.collection_id = $1) AND `
+	args := []any{collID}
 	switch {
 	case len(in.FindingIDs) > 0:
 		if len(in.FindingIDs) > 10000 {
 			return httpx.Errorf(http.StatusBadRequest, "sélection trop grande")
 		}
-		sel, args = `SELECT DISTINCT collection_id, fingerprint FROM findings WHERE id = ANY($1)`, []any{in.FindingIDs}
-	case in.Rule != nil && in.Rule.RuleTitle != "" && in.Rule.Engine != "" && in.Rule.CollectionID > 0:
-		sel, args = `SELECT DISTINCT collection_id, fingerprint FROM findings WHERE engine=$1 AND rule_title=$2 AND collection_id=$3`,
-			[]any{in.Rule.Engine, in.Rule.RuleTitle, in.Rule.CollectionID}
-	case in.Rule != nil && in.Rule.RuleTitle != "" && in.Rule.Engine != "" && in.Rule.CaseID > 0:
-		sel, args = `SELECT DISTINCT f.collection_id, f.fingerprint FROM findings f JOIN collections x ON x.id=f.collection_id
-			WHERE f.engine=$1 AND f.rule_title=$2 AND x.case_id=$3`, []any{in.Rule.Engine, in.Rule.RuleTitle, in.Rule.CaseID}
+		sel, args = sel+`f.id = ANY($2)`, append(args, in.FindingIDs)
+	case in.Rule != nil && in.Rule.RuleTitle != "" && in.Rule.Engine != "":
+		sel, args = sel+`f.engine=$2 AND f.rule_title=$3`, append(args, in.Rule.Engine, in.Rule.RuleTitle)
 	default:
 		return httpx.Errorf(http.StatusBadRequest, "sélection vide")
 	}
 	n := len(args)
 	args = append(args, in.Status, in.Note, setAssignee, assignee, auth.FromContext(r.Context()).ID)
-	tag, err := s.DB.Exec(r.Context(), fmt.Sprintf(`INSERT INTO finding_triage (collection_id, fingerprint, status, note, assignee_id, updated_by)
+	tag, err := c.DB.Exec(r.Context(), fmt.Sprintf(`INSERT INTO finding_triage (collection_id, fingerprint, status, note, assignee_id, updated_by)
 		SELECT sel.collection_id, sel.fingerprint, $%[1]d::text, COALESCE($%[2]d::text, ''), CASE WHEN $%[3]d THEN $%[4]d::bigint END, $%[5]d
 		FROM (%[6]s) sel
 		ON CONFLICT (collection_id, fingerprint) DO UPDATE SET
@@ -294,11 +315,14 @@ func (s *Server) triageFindings(w http.ResponseWriter, r *http.Request) error {
 	}
 	if in.Rule != nil {
 		details["rule"] = in.Rule.RuleTitle
-		details["collection_id"], details["case_id"] = in.Rule.CollectionID, in.Rule.CaseID
 	} else {
 		details["finding_ids"] = in.FindingIDs
 	}
-	auth.Audit(r.Context(), s.DB, "finding.triage", "", details)
+	if collID > 0 {
+		details["collection_id"] = collID
+	}
+	s.Cases.Touch(c.ID)
+	s.Cases.Audit(r.Context(), c, "finding.triage", "", details)
 	httpx.JSON(w, http.StatusOK, map[string]any{"updated": tag.RowsAffected()})
 	return nil
 }
@@ -319,35 +343,61 @@ type suppressionRow struct {
 	Matches        int       `json:"matches"`
 }
 
+// listSuppressions returns the suppressions of the platform and those of one
+// case, or of every case, with the findings they match there.
 func (s *Server) listSuppressions(w http.ResponseWriter, r *http.Request) error {
-	q := `SELECT s.id, s.case_id, COALESCE(c.name,''), s.engine, s.rule_title, s.host, s.target_contains, s.reason,
-		COALESCE(u.username,''), s.created_at,
-		(SELECT count(*) FROM findings f JOIN collections x ON x.id=f.collection_id
-		 WHERE f.engine=s.engine AND f.rule_title=s.rule_title AND (s.case_id IS NULL OR x.case_id=s.case_id)
-		   AND (s.host='' OR f.host=s.host) AND (s.target_contains='' OR strpos(lower(f.target), lower(s.target_contains))>0))
-		FROM finding_suppressions s LEFT JOIN cases c ON c.id=s.case_id LEFT JOIN users u ON u.id=s.created_by`
-	args := []any{}
-	if v := r.URL.Query().Get("case_id"); v != "" {
-		// Suppressions that apply to a case: its own and the global ones.
-		q += ` WHERE s.case_id IS NULL OR s.case_id=$1`
-		args = append(args, v)
+	ctx, caseID := r.Context(), r.URL.Query().Get("case_id")
+	found, err := gather(ctx, s.Cases, caseID, func(ctx context.Context, c *cases.Case) ([]suppressionRow, error) {
+		rows, err := c.DB.Query(ctx, `SELECT s.id, s.shared, s.engine, s.rule_title, s.host, s.target_contains, s.reason,
+			COALESCE(u.username,''), s.created_at,
+			(SELECT count(*) FROM findings f WHERE f.engine=s.engine AND f.rule_title=s.rule_title
+			   AND (s.host='' OR f.host=s.host) AND (s.target_contains='' OR strpos(lower(f.target), lower(s.target_contains))>0))
+			FROM finding_suppressions s LEFT JOIN people u ON u.id=s.created_by`)
+		if err != nil {
+			return nil, err
+		}
+		return pgx.CollectRows(rows, func(row pgx.CollectableRow) (suppressionRow, error) {
+			var x suppressionRow
+			var shared bool
+			err := row.Scan(&x.ID, &shared, &x.Engine, &x.RuleTitle, &x.Host, &x.TargetContains, &x.Reason, &x.CreatedBy, &x.CreatedAt, &x.Matches)
+			if !shared {
+				x.CaseID, x.CaseName = &c.ID, c.Name
+			}
+			return x, err
+		})
+	})
+	if err != nil {
+		return err
 	}
-	rows, err := s.DB.Query(r.Context(), q+` ORDER BY s.id DESC`, args...)
+	// Platform rows come from the control database: each case has a copy.
+	matches, out := map[int64]int{}, []suppressionRow{}
+	for _, x := range found {
+		if x.CaseID == nil {
+			matches[x.ID] += x.Matches
+		} else {
+			out = append(out, x)
+		}
+	}
+	rows, err := s.DB.Query(ctx, `SELECT s.id, s.engine, s.rule_title, s.host, s.target_contains, s.reason, COALESCE(u.username,''), s.created_at
+		FROM finding_suppressions s LEFT JOIN users u ON u.id=s.created_by`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	out := []suppressionRow{}
 	for rows.Next() {
 		var x suppressionRow
-		if err := rows.Scan(&x.ID, &x.CaseID, &x.CaseName, &x.Engine, &x.RuleTitle, &x.Host, &x.TargetContains, &x.Reason,
-			&x.CreatedBy, &x.CreatedAt, &x.Matches); err != nil {
+		if err := rows.Scan(&x.ID, &x.Engine, &x.RuleTitle, &x.Host, &x.TargetContains, &x.Reason, &x.CreatedBy, &x.CreatedAt); err != nil {
 			return err
 		}
+		x.Matches = matches[x.ID]
 		out = append(out, x)
 	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID > out[j].ID })
 	httpx.JSON(w, http.StatusOK, out)
-	return rows.Err()
+	return nil
 }
 
 func (s *Server) createSuppression(w http.ResponseWriter, r *http.Request) error {
@@ -369,41 +419,66 @@ func (s *Server) createSuppression(w http.ResponseWriter, r *http.Request) error
 	if in.Reason == "" {
 		return httpx.Errorf(http.StatusBadRequest, "indiquez la raison de la suppression")
 	}
-	var caseID any
-	if in.CaseID != nil && *in.CaseID > 0 {
-		caseID = *in.CaseID
-	} else if !auth.FromContext(r.Context()).Can(auth.RoleAdmin) {
-		return httpx.Errorf(http.StatusForbidden, "seul un administrateur peut supprimer une règle sur toute la plateforme")
-	}
+	ctx := r.Context()
+	in.Host, in.TargetContains = strings.TrimSpace(in.Host), strings.TrimSpace(in.TargetContains)
+	uid := auth.FromContext(ctx).ID
+	details := map[string]any{"engine": in.Engine, "host": in.Host, "target_contains": in.TargetContains, "reason": in.Reason}
 	var id int64
-	if err := s.DB.QueryRow(r.Context(), `INSERT INTO finding_suppressions (case_id, engine, rule_title, host, target_contains, reason, created_by)
-		VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`, caseID, in.Engine, in.RuleTitle, strings.TrimSpace(in.Host),
-		strings.TrimSpace(in.TargetContains), in.Reason, auth.FromContext(r.Context()).ID).Scan(&id); err != nil {
-		return err
+	if in.CaseID != nil && *in.CaseID > 0 {
+		c, err := s.Cases.Open(ctx, *in.CaseID)
+		if err != nil {
+			return err
+		}
+		if id, err = s.Cases.NewItem(ctx, cases.Suppression, c.ID); err != nil {
+			return err
+		}
+		if _, err := c.DB.Exec(ctx, `INSERT INTO finding_suppressions (id, engine, rule_title, host, target_contains, reason, created_by)
+			VALUES ($1,$2,$3,$4,$5,$6,$7)`, id, in.Engine, in.RuleTitle, in.Host, in.TargetContains, in.Reason, uid); err != nil {
+			_ = s.Cases.DropItems(ctx, cases.Suppression, id)
+			return err
+		}
+		details["id"] = id
+		s.Cases.Touch(c.ID)
+		s.Cases.Audit(ctx, c, "finding.suppress", in.RuleTitle, details)
+	} else {
+		if !auth.FromContext(ctx).Can(auth.RoleAdmin) {
+			return httpx.Errorf(http.StatusForbidden, "seul un administrateur peut supprimer une règle sur toute la plateforme")
+		}
+		if err := s.DB.QueryRow(ctx, `INSERT INTO finding_suppressions (engine, rule_title, host, target_contains, reason, created_by)
+			VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`, in.Engine, in.RuleTitle, in.Host, in.TargetContains, in.Reason, uid).Scan(&id); err != nil {
+			return err
+		}
+		details["id"] = id
+		s.Cases.TouchAll()
+		auth.Audit(ctx, s.DB, "finding.suppress", in.RuleTitle, details)
 	}
-	auth.Audit(r.Context(), s.DB, "finding.suppress", in.RuleTitle, map[string]any{"id": id, "case_id": caseID, "engine": in.Engine,
-		"host": in.Host, "target_contains": in.TargetContains, "reason": in.Reason})
 	httpx.JSON(w, http.StatusCreated, map[string]any{"id": id})
 	return nil
 }
 
 func (s *Server) deleteSuppression(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.PathID(r, "id")
+	c, db, id, err := s.sharedItem(r, cases.Suppression)
 	if err != nil {
 		return err
 	}
-	var caseID *int64
-	var rule string
-	if err := s.DB.QueryRow(r.Context(), `SELECT case_id, rule_title FROM finding_suppressions WHERE id=$1`, id).Scan(&caseID, &rule); err != nil {
-		return err
-	}
-	if caseID == nil && !auth.FromContext(r.Context()).Can(auth.RoleAdmin) {
+	ctx := r.Context()
+	if c == nil && !auth.FromContext(ctx).Can(auth.RoleAdmin) {
 		return httpx.Errorf(http.StatusForbidden, "suppression globale : réservé aux administrateurs")
 	}
-	if _, err := s.DB.Exec(r.Context(), `DELETE FROM finding_suppressions WHERE id=$1`, id); err != nil {
+	var rule string
+	if err := db.QueryRow(ctx, `DELETE FROM finding_suppressions WHERE id=$1 RETURNING rule_title`, id).Scan(&rule); err != nil {
 		return err
 	}
-	auth.Audit(r.Context(), s.DB, "finding.unsuppress", rule, map[string]any{"id": id})
+	if c != nil {
+		if err := s.Cases.DropItems(ctx, cases.Suppression, id); err != nil {
+			return err
+		}
+		s.Cases.Touch(c.ID)
+		s.Cases.Audit(ctx, c, "finding.unsuppress", rule, map[string]any{"id": id})
+	} else {
+		s.Cases.TouchAll()
+		auth.Audit(ctx, s.DB, "finding.unsuppress", rule, map[string]any{"id": id})
+	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

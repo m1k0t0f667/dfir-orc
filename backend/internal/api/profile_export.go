@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/hbriffaux/dfir-orc/backend/internal/auth"
+	"github.com/hbriffaux/dfir-orc/backend/internal/cases"
 	"github.com/hbriffaux/dfir-orc/backend/internal/httpx"
 	"github.com/hbriffaux/dfir-orc/backend/internal/jobs"
 	"github.com/hbriffaux/dfir-orc/backend/internal/sealing"
@@ -450,22 +451,27 @@ func (s *Server) exportProfileVelociraptor(w http.ResponseWriter, r *http.Reques
 		}
 		return err
 	}
-	return s.writeVeloExport(w, r, p.Name, p.Description, p.Options.Velociraptor)
+	if err := s.writeVeloExport(w, r, p.Name, p.Description, p.Options.Velociraptor); err != nil {
+		return err
+	}
+	auth.Audit(r.Context(), s.DB, "profile.export_velociraptor", p.Name, map[string]any{"id": id})
+	return nil
 }
 
 func (s *Server) exportCollectorVelociraptor(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.PathID(r, "id")
+	c, id, err := s.pathItem(r, cases.Collector)
 	if err != nil {
 		return err
 	}
-	k, err := scanCollector(s.DB.QueryRow(r.Context(), collectorSelect+` WHERE k.id=$1`, id))
+	k, err := scanCollector(c, c.DB.QueryRow(r.Context(), collectorSelect+` AND k.id=$1`, id))
 	if err != nil {
-		if err == pgx.ErrNoRows {
-			return httpx.ErrNotFound
-		}
 		return err
 	}
-	return s.writeVeloExport(w, r, k.Name, "", k.Options.Velociraptor)
+	if err := s.writeVeloExport(w, r, k.Name, "", k.Options.Velociraptor); err != nil {
+		return err
+	}
+	s.Cases.Audit(r.Context(), c, "collector.export_velociraptor", k.Name, map[string]any{"id": id})
+	return nil
 }
 
 func (s *Server) writeVeloExport(w http.ResponseWriter, r *http.Request, name, desc string, v *velo.BuildRequest) error {
@@ -489,7 +495,6 @@ func (s *Server) writeVeloExport(w http.ResponseWriter, r *http.Request, name, d
 	if err := s.Velo.WriteServerExport(ctx, req, info, &buf); err != nil {
 		return httpx.Errorf(http.StatusBadRequest, err.Error())
 	}
-	auth.Audit(ctx, s.DB, "collector.export_velociraptor", name, nil)
 	file := "velociraptor-" + reSafeName.ReplaceAllString(name, "_") + ".zip"
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename=%q`, file))

@@ -15,17 +15,20 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/hbriffaux/dfir-orc/backend/internal/active"
 	"github.com/hbriffaux/dfir-orc/backend/internal/analysis"
 	"github.com/hbriffaux/dfir-orc/backend/internal/archive"
 	"github.com/hbriffaux/dfir-orc/backend/internal/auth"
+	"github.com/hbriffaux/dfir-orc/backend/internal/cases"
 	"github.com/hbriffaux/dfir-orc/backend/internal/httpx"
 	"github.com/hbriffaux/dfir-orc/backend/internal/jobs"
 )
 
 type collectionRow struct {
 	ID               int64           `json:"id"`
-	CaseID           *int64          `json:"case_id"`
+	CaseID           int64           `json:"case_id"`
 	CaseName         string          `json:"case_name"`
 	Name             string          `json:"name"`
 	OriginalFilename string          `json:"original_filename"`
@@ -59,56 +62,51 @@ type runRow struct {
 	FinishedAt     *time.Time        `json:"finished_at"`
 }
 
-const collectionSelect = `SELECT x.id, x.case_id, COALESCE(c.name,''), x.name, x.original_filename, x.format, x.hostname, x.os,
+const collectionSelect = `SELECT x.id, x.name, x.original_filename, x.format, x.hostname, x.os,
 	x.status, x.error, x.size, x.sha256, x.meta, COALESCE(u.username,''), x.created_at,
-	(SELECT COALESCE(jsonb_object_agg(severity, n), '{}') FROM (SELECT severity, count(*) n FROM findings_triaged f WHERE f.collection_id=x.id AND ` + openFindingsSQL + ` GROUP BY severity) s),
+	(SELECT COALESCE(jsonb_object_agg(severity, n), '{}') FROM (SELECT severity, count(*) n FROM findings_triaged f WHERE f.collection_id=x.id AND ` + cases.OpenFindings + ` GROUP BY severity) s),
 	(SELECT count(*) FROM analysis_runs r WHERE r.collection_id=x.id AND r.status IN ('queued','running'))
-	FROM collections x LEFT JOIN cases c ON c.id=x.case_id LEFT JOIN users u ON u.id=x.uploaded_by`
+	FROM collections x LEFT JOIN people u ON u.id=x.uploaded_by WHERE x.deleting_at IS NULL`
 
-func scanCollection(sc interface{ Scan(...any) error }) (collectionRow, error) {
-	var x collectionRow
-	err := sc.Scan(&x.ID, &x.CaseID, &x.CaseName, &x.Name, &x.OriginalFilename, &x.Format, &x.Hostname, &x.OS,
+func scanCollection(c *cases.Case, sc interface{ Scan(...any) error }) (collectionRow, error) {
+	x := collectionRow{CaseID: c.ID, CaseName: c.Name}
+	err := sc.Scan(&x.ID, &x.Name, &x.OriginalFilename, &x.Format, &x.Hostname, &x.OS,
 		&x.Status, &x.Error, &x.Size, &x.SHA256, &x.Meta, &x.UploadedBy, &x.CreatedAt, &x.Findings, &x.ActiveRuns)
 	return x, err
 }
 
 func (s *Server) listCollections(w http.ResponseWriter, r *http.Request) error {
-	q := collectionSelect + ` WHERE x.deleting_at IS NULL`
-	args := []any{}
-	if c := r.URL.Query().Get("case_id"); c != "" {
-		q += ` AND x.case_id=$1`
-		args = append(args, c)
-	}
-	rows, err := s.DB.Query(r.Context(), q+` ORDER BY x.id DESC`, args...)
+	out, err := gather(r.Context(), s.Cases, r.URL.Query().Get("case_id"), func(ctx context.Context, c *cases.Case) ([]collectionRow, error) {
+		rows, err := c.DB.Query(ctx, collectionSelect)
+		if err != nil {
+			return nil, err
+		}
+		return pgx.CollectRows(rows, func(row pgx.CollectableRow) (collectionRow, error) {
+			x, err := scanCollection(c, row)
+			x.Meta = nil
+			return x, err
+		})
+	})
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	out := []collectionRow{}
-	for rows.Next() {
-		x, err := scanCollection(rows)
-		if err != nil {
-			return err
-		}
-		x.Meta = nil
-		out = append(out, x)
-	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID > out[j].ID })
 	httpx.JSON(w, http.StatusOK, out)
-	return rows.Err()
+	return nil
 }
 
 func (s *Server) getCollection(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.PathID(r, "id")
+	c, id, err := s.pathItem(r, cases.Collection)
 	if err != nil {
 		return err
 	}
 	ctx := r.Context()
-	x, err := scanCollection(s.DB.QueryRow(ctx, collectionSelect+` WHERE x.id=$1 AND x.deleting_at IS NULL`, id))
+	x, err := scanCollection(c, c.DB.QueryRow(ctx, collectionSelect+` AND x.id=$1`, id))
 	if err != nil {
 		return err
 	}
-	_ = s.DB.QueryRow(ctx, `SELECT count(*) FROM events WHERE collection_id=$1`, id).Scan(&x.Events)
-	rows, err := s.DB.Query(ctx, `SELECT DISTINCT ON (engine) id, engine, status, source_versions, stats, error, created_at, started_at, finished_at
+	_ = c.DB.QueryRow(ctx, `SELECT count(*) FROM events WHERE collection_id=$1`, id).Scan(&x.Events)
+	rows, err := c.DB.Query(ctx, `SELECT DISTINCT ON (engine) id, engine, status, source_versions, stats, error, created_at, started_at, finished_at
 		FROM analysis_runs WHERE collection_id=$1 ORDER BY engine, id DESC`, id)
 	if err != nil {
 		return err
@@ -127,7 +125,7 @@ func (s *Server) getCollection(w http.ResponseWriter, r *http.Request) error {
 		order[e] = i
 	}
 	sort.Slice(x.Runs, func(i, j int) bool { return order[x.Runs[i].Engine] < order[x.Runs[j].Engine] })
-	if x.Outdated, err = s.Analysis.Outdated(ctx, id); err != nil {
+	if x.Outdated, err = s.Analysis.Outdated(ctx, c, id); err != nil {
 		return err
 	}
 	httpx.JSON(w, http.StatusOK, x)
@@ -135,7 +133,7 @@ func (s *Server) getCollection(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) getRun(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.PathID(r, "id")
+	c, id, err := s.pathItem(r, cases.Collection)
 	if err != nil {
 		return err
 	}
@@ -144,7 +142,7 @@ func (s *Server) getRun(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var rr runRow
-	err = s.DB.QueryRow(r.Context(), `SELECT id, engine, status, source_versions, stats, error, log, created_at, started_at, finished_at
+	err = c.DB.QueryRow(r.Context(), `SELECT id, engine, status, source_versions, stats, error, log, created_at, started_at, finished_at
 		FROM analysis_runs WHERE collection_id=$1 AND id=$2`, id, run).
 		Scan(&rr.ID, &rr.Engine, &rr.Status, &rr.SourceVersions, &rr.Stats, &rr.Error, &rr.Log, &rr.CreatedAt, &rr.StartedAt, &rr.FinishedAt)
 	if err != nil {
@@ -165,6 +163,7 @@ func (s *Server) uploadCollection(w http.ResponseWriter, r *http.Request) error 
 	ctx := r.Context()
 	fields := map[string]string{}
 	var (
+		c        *cases.Case
 		id       int64
 		filename string
 		size     int64
@@ -172,8 +171,9 @@ func (s *Server) uploadCollection(w http.ResponseWriter, r *http.Request) error 
 	)
 	cleanup := func() {
 		if id != 0 {
-			_ = os.RemoveAll(s.Analysis.CollectionDir(id))
-			_, _ = s.DB.Exec(context.WithoutCancel(ctx), `DELETE FROM collections WHERE id=$1`, id)
+			_ = os.RemoveAll(c.CollectionDir(id))
+			_, _ = c.DB.Exec(context.WithoutCancel(ctx), `DELETE FROM collections WHERE id=$1`, id)
+			_ = s.Cases.DropItems(ctx, cases.Collection, id)
 		}
 	}
 	for {
@@ -197,28 +197,30 @@ func (s *Server) uploadCollection(w http.ResponseWriter, r *http.Request) error 
 		if filename == "" || filename == "." || filename == "/" {
 			return httpx.Errorf(http.StatusBadRequest, "nom de fichier manquant")
 		}
-		var caseID *int64
-		if v, err := strconv.ParseInt(fields["case_id"], 10, 64); err == nil && v > 0 {
-			caseID = &v
+		caseID, _ := strconv.ParseInt(fields["case_id"], 10, 64)
+		if c, err = s.requiredCase(ctx, caseID); err != nil {
+			return err
 		}
 		name := fields["name"]
 		if name == "" {
 			name = strings.TrimSuffix(filename, filepath.Ext(filename))
 		}
-		if err := s.DB.QueryRow(ctx, `INSERT INTO collections (case_id, name, original_filename, hostname, status, uploaded_by)
-			VALUES ($1,$2,$3,$4,'uploading',$5) RETURNING id`, caseID, name, filename, fields["hostname"],
-			auth.FromContext(ctx).ID).Scan(&id); err != nil {
+		if id, err = s.Cases.NewItem(ctx, cases.Collection, c.ID); err != nil {
 			return err
 		}
 		// From here on a deletion of the collection stops the upload.
 		var end func()
 		ctx, end = s.Analysis.Active.Begin(ctx, active.Collection(id))
 		defer end()
-		var open bool
-		if err := s.DB.QueryRow(ctx, `SELECT deleting_at IS NULL FROM collections WHERE id=$1`, id).Scan(&open); err != nil || !open {
+		if gone, err := s.Cases.Deleting(ctx, cases.Collection, id); err != nil || gone {
 			return httpx.Errorf(http.StatusConflict, "collecte supprimée pendant l'envoi")
 		}
-		dir := s.Analysis.UploadDir(id)
+		if _, err := c.DB.Exec(ctx, `INSERT INTO collections (id, name, original_filename, hostname, status, uploaded_by)
+			VALUES ($1,$2,$3,$4,'uploading',$5)`, id, name, filename, fields["hostname"], auth.FromContext(ctx).ID); err != nil {
+			cleanup()
+			return err
+		}
+		dir := c.UploadDir(id)
 		if err := os.MkdirAll(dir, 0o750); err != nil {
 			cleanup()
 			return err
@@ -243,19 +245,20 @@ func (s *Server) uploadCollection(w http.ResponseWriter, r *http.Request) error 
 		return httpx.Errorf(http.StatusBadRequest, "fichier manquant")
 	}
 	if pw := fields["password"]; pw != "" {
-		if err := os.WriteFile(filepath.Join(s.Analysis.UploadDir(id), ".password"), []byte(pw), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(c.UploadDir(id), ".password"), []byte(pw), 0o600); err != nil {
 			cleanup()
 			return err
 		}
 	}
-	if _, err := s.DB.Exec(ctx, `UPDATE collections SET status='uploaded', size=$2, sha256=$3 WHERE id=$1`, id, size, sum); err != nil {
+	if _, err := c.DB.Exec(ctx, `UPDATE collections SET status='uploaded', size=$2, sha256=$3 WHERE id=$1`, id, size, sum); err != nil {
 		return err
 	}
 	if _, err := s.Q.Enqueue(ctx, jobs.KindCollectionIngest, analysis.IngestPayload{CollectionID: id}); err != nil {
 		return err
 	}
-	auth.Audit(ctx, s.DB, "collection.upload", filename, map[string]any{"id": id, "size": size, "sha256": sum})
-	x, err := scanCollection(s.DB.QueryRow(ctx, collectionSelect+` WHERE x.id=$1`, id))
+	s.Cases.Touch(c.ID)
+	s.Cases.Audit(ctx, c, "collection.upload", filename, map[string]any{"id": id, "size": size, "sha256": sum})
+	x, err := scanCollection(c, c.DB.QueryRow(ctx, collectionSelect+` AND x.id=$1`, id))
 	if err != nil {
 		return err
 	}
@@ -264,7 +267,7 @@ func (s *Server) uploadCollection(w http.ResponseWriter, r *http.Request) error 
 }
 
 func (s *Server) updateCollection(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.PathID(r, "id")
+	c, id, err := s.pathItem(r, cases.Collection)
 	if err != nil {
 		return err
 	}
@@ -276,27 +279,32 @@ func (s *Server) updateCollection(w http.ResponseWriter, r *http.Request) error 
 	if err := httpx.Decode(r, &in); err != nil {
 		return err
 	}
-	var caseID any = nil
-	setCase := false
-	if in.CaseID != nil {
-		setCase = true
-		if *in.CaseID > 0 {
-			caseID = *in.CaseID
+	ctx := r.Context()
+	if in.Name != nil || in.Hostname != nil {
+		tag, err := c.DB.Exec(ctx, `UPDATE collections SET name=COALESCE($2,name), hostname=COALESCE($3,hostname)
+			WHERE id=$1 AND status <> 'moving'`, id, in.Name, in.Hostname)
+		if err != nil {
+			return err
 		}
+		if tag.RowsAffected() == 0 {
+			return httpx.Errorf(http.StatusConflict, "collecte en cours de déplacement")
+		}
+		s.Cases.Touch(c.ID)
 	}
-	if _, err := s.DB.Exec(r.Context(), `UPDATE collections SET name=COALESCE($2,name), hostname=COALESCE($3,hostname),
-		case_id=CASE WHEN $4 THEN $5::bigint ELSE case_id END WHERE id=$1`, id, in.Name, in.Hostname, setCase, caseID); err != nil {
-		return err
-	}
-	if setCase {
-		// Case IOCs now apply (or no longer apply) to this collection.
-		s.Analysis.ChainIOC(r.Context(), id)
+	if in.CaseID != nil && *in.CaseID != c.ID {
+		if *in.CaseID <= 0 {
+			return httpx.Errorf(http.StatusBadRequest, "une collecte appartient toujours à un dossier")
+		}
+		if err := s.Mover.Request(ctx, c, id, *in.CaseID); err != nil {
+			return err
+		}
+		s.Cases.Audit(ctx, c, "collection.move", "", map[string]any{"id": id, "from_case_id": c.ID, "to_case_id": *in.CaseID})
 	}
 	return s.getCollection(w, r)
 }
 
 func (s *Server) analyzeCollection(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.PathID(r, "id")
+	c, id, err := s.pathItem(r, cases.Collection)
 	if err != nil {
 		return err
 	}
@@ -308,12 +316,16 @@ func (s *Server) analyzeCollection(w http.ResponseWriter, r *http.Request) error
 		return err
 	}
 	var status string
-	if err := s.DB.QueryRow(r.Context(), `SELECT status FROM collections WHERE id=$1`, id).Scan(&status); err != nil {
+	if err := c.DB.QueryRow(r.Context(), `SELECT status FROM collections WHERE id=$1`, id).Scan(&status); err != nil {
 		return err
 	}
 	if in.Reingest {
-		if status == "extracting" || status == "uploading" {
-			return httpx.Errorf(http.StatusConflict, "extraction en cours")
+		tag, err := c.DB.Exec(r.Context(), `UPDATE collections SET status='uploaded', error='' WHERE id=$1 AND status NOT IN ('extracting','uploading','moving')`, id)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return httpx.Errorf(http.StatusConflict, "extraction ou déplacement en cours")
 		}
 		if _, err := s.Q.Enqueue(r.Context(), jobs.KindCollectionIngest, analysis.IngestPayload{CollectionID: id}); err != nil {
 			return err
@@ -328,11 +340,11 @@ func (s *Server) analyzeCollection(w http.ResponseWriter, r *http.Request) error
 		in.Engines = analysis.PrimaryEngines
 	}
 	uid := auth.FromContext(r.Context()).ID
-	ids, err := s.Analysis.Start(r.Context(), id, in.Engines, &uid)
+	ids, err := s.Analysis.Start(r.Context(), c, id, in.Engines, &uid)
 	if err != nil {
 		return httpx.Errorf(http.StatusBadRequest, err.Error())
 	}
-	auth.Audit(r.Context(), s.DB, "collection.analyze", "", map[string]any{"id": id, "engines": in.Engines})
+	s.Cases.Audit(r.Context(), c, "collection.analyze", "", map[string]any{"id": id, "engines": in.Engines})
 	httpx.JSON(w, http.StatusAccepted, map[string]any{"runs": ids})
 	return nil
 }
@@ -351,7 +363,12 @@ func (f *filterBuilder) add(cond string, v ...any) {
 	f.conds = append(f.conds, cond)
 }
 
-func (f *filterBuilder) where() string { return " WHERE " + strings.Join(f.conds, " AND ") }
+func (f *filterBuilder) where() string {
+	if len(f.conds) == 0 {
+		return ""
+	}
+	return " WHERE " + strings.Join(f.conds, " AND ")
+}
 
 func parseTimeParam(v string) (time.Time, bool) {
 	for _, l := range []string{time.RFC3339, "2006-01-02T15:04", "2006-01-02 15:04:05", "2006-01-02"} {
@@ -376,7 +393,7 @@ type eventRow struct {
 }
 
 func (s *Server) timeline(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.PathID(r, "id")
+	c, id, err := s.pathItem(r, cases.Collection)
 	if err != nil {
 		return err
 	}
@@ -405,11 +422,11 @@ func (s *Server) timeline(w http.ResponseWriter, r *http.Request) error {
 	limit, offset := httpx.QueryInt(r, "limit", 200, 2000), httpx.QueryInt(r, "offset", 0, 0)
 	var total int64
 	// Cap the count to keep it fast on very large timelines.
-	if err := s.DB.QueryRow(r.Context(), `SELECT count(*) FROM (SELECT 1 FROM events`+f.where()+` LIMIT 100001) t`, f.args...).Scan(&total); err != nil {
+	if err := c.DB.QueryRow(r.Context(), `SELECT count(*) FROM (SELECT 1 FROM events`+f.where()+` LIMIT 100001) t`, f.args...).Scan(&total); err != nil {
 		return err
 	}
 	args := append(f.args, limit, offset)
-	rows, err := s.DB.Query(r.Context(), fmt.Sprintf(`SELECT id, ts, artifact, message, data FROM events %s ORDER BY %s LIMIT $%d OFFSET $%d`,
+	rows, err := c.DB.Query(r.Context(), fmt.Sprintf(`SELECT id, ts, artifact, message, data FROM events %s ORDER BY %s LIMIT $%d OFFSET $%d`,
 		f.where(), order, len(args)-1, len(args)), args...)
 	if err != nil {
 		return err
@@ -428,11 +445,11 @@ func (s *Server) timeline(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) timelineArtifacts(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.PathID(r, "id")
+	c, id, err := s.pathItem(r, cases.Collection)
 	if err != nil {
 		return err
 	}
-	rows, err := s.DB.Query(r.Context(), `SELECT artifact, count(*), count(ts), min(ts), max(ts) FROM events WHERE collection_id=$1
+	rows, err := c.DB.Query(r.Context(), `SELECT artifact, count(*), count(ts), min(ts), max(ts) FROM events WHERE collection_id=$1
 		GROUP BY artifact ORDER BY artifact`, id)
 	if err != nil {
 		return err
@@ -457,8 +474,8 @@ func (s *Server) timelineArtifacts(w http.ResponseWriter, r *http.Request) error
 	return rows.Err()
 }
 
-func (s *Server) safeCollectionPath(id int64, rel string) (string, error) {
-	root := s.Analysis.FilesDir(id)
+func safeCollectionPath(c *cases.Case, id int64, rel string) (string, error) {
+	root := c.FilesDir(id)
 	if rel == "" || rel == "/" || rel == "." {
 		return root, nil
 	}
@@ -470,12 +487,12 @@ func (s *Server) safeCollectionPath(id int64, rel string) (string, error) {
 }
 
 func (s *Server) listFiles(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.PathID(r, "id")
+	c, id, err := s.pathItem(r, cases.Collection)
 	if err != nil {
 		return err
 	}
 	rel := r.URL.Query().Get("path")
-	p, err := s.safeCollectionPath(id, rel)
+	p, err := safeCollectionPath(c, id, rel)
 	if err != nil {
 		return err
 	}
@@ -491,7 +508,7 @@ func (s *Server) listFiles(w http.ResponseWriter, r *http.Request) error {
 		ModTime time.Time `json:"mod_time"`
 	}
 	out := []entry{}
-	root := s.Analysis.FilesDir(id)
+	root := c.FilesDir(id)
 	for _, e := range entries {
 		info, err := e.Info()
 		if err != nil || (!e.IsDir() && !info.Mode().IsRegular()) {
@@ -512,11 +529,11 @@ func (s *Server) listFiles(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) downloadFile(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.PathID(r, "id")
+	c, id, err := s.pathItem(r, cases.Collection)
 	if err != nil {
 		return err
 	}
-	p, err := s.safeCollectionPath(id, r.URL.Query().Get("path"))
+	p, err := safeCollectionPath(c, id, r.URL.Query().Get("path"))
 	if err != nil {
 		return err
 	}
@@ -529,7 +546,7 @@ func (s *Server) downloadFile(w http.ResponseWriter, r *http.Request) error {
 	if err != nil || !st.Mode().IsRegular() {
 		return httpx.ErrNotFound
 	}
-	auth.Audit(r.Context(), s.DB, "collection.file_download", r.URL.Query().Get("path"), map[string]any{"id": id})
+	s.Cases.Audit(r.Context(), c, "collection.file_download", r.URL.Query().Get("path"), map[string]any{"id": id})
 	// Evidence is always served as an opaque download, never rendered.
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename=%q`, st.Name()))
@@ -542,7 +559,7 @@ func (s *Server) downloadFile(w http.ResponseWriter, r *http.Request) error {
 // The password only transits through a 0600 file read and removed by the
 // job; it is never stored nor written to the audit log.
 func (s *Server) unlockCollection(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.PathID(r, "id")
+	c, id, err := s.pathItem(r, cases.Collection)
 	if err != nil {
 		return err
 	}
@@ -558,7 +575,7 @@ func (s *Server) unlockCollection(w http.ResponseWriter, r *http.Request) error 
 	ctx := r.Context()
 	var status string
 	var metaRaw []byte
-	if err := s.DB.QueryRow(ctx, `SELECT status, meta FROM collections WHERE id=$1`, id).Scan(&status, &metaRaw); err != nil {
+	if err := c.DB.QueryRow(ctx, `SELECT status, meta FROM collections WHERE id=$1`, id).Scan(&status, &metaRaw); err != nil {
 		return err
 	}
 	meta := map[string]any{}
@@ -570,7 +587,7 @@ func (s *Server) unlockCollection(w http.ResponseWriter, r *http.Request) error 
 	if status != "ready" {
 		return httpx.Errorf(http.StatusConflict, "la collecte n'est pas prête")
 	}
-	dir := s.Analysis.UploadDir(id)
+	dir := c.UploadDir(id)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
@@ -578,7 +595,7 @@ func (s *Server) unlockCollection(w http.ResponseWriter, r *http.Request) error 
 	if err := os.WriteFile(pwFile, []byte(in.Password), 0o600); err != nil {
 		return err
 	}
-	tag, err := s.DB.Exec(ctx, `UPDATE collections SET status='extracting' WHERE id=$1 AND status='ready'`, id)
+	tag, err := c.DB.Exec(ctx, `UPDATE collections SET status='extracting' WHERE id=$1 AND status='ready'`, id)
 	if err != nil || tag.RowsAffected() == 0 {
 		_ = os.Remove(pwFile)
 		if err != nil {
@@ -589,11 +606,11 @@ func (s *Server) unlockCollection(w http.ResponseWriter, r *http.Request) error 
 	uid := auth.FromContext(ctx).ID
 	if _, err := s.Q.Enqueue(ctx, jobs.KindCollectionUnlock, analysis.UnlockPayload{CollectionID: id, UserID: &uid}); err != nil {
 		_ = os.Remove(pwFile)
-		_, _ = s.DB.Exec(context.WithoutCancel(ctx), `UPDATE collections SET status='ready' WHERE id=$1`, id)
+		_, _ = c.DB.Exec(context.WithoutCancel(ctx), `UPDATE collections SET status='ready' WHERE id=$1`, id)
 		return err
 	}
-	auth.Audit(ctx, s.DB, "collection.unlock", "", map[string]any{"id": id, "archives": archives})
-	x, err := scanCollection(s.DB.QueryRow(ctx, collectionSelect+` WHERE x.id=$1`, id))
+	s.Cases.Audit(ctx, c, "collection.unlock", "", map[string]any{"id": id, "archives": archives})
+	x, err := scanCollection(c, c.DB.QueryRow(ctx, collectionSelect+` AND x.id=$1`, id))
 	if err != nil {
 		return err
 	}

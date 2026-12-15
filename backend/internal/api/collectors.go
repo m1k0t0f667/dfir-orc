@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 
 	"github.com/hbriffaux/dfir-orc/backend/internal/active"
 	"github.com/hbriffaux/dfir-orc/backend/internal/auth"
+	"github.com/hbriffaux/dfir-orc/backend/internal/cases"
 	"github.com/hbriffaux/dfir-orc/backend/internal/httpx"
 	"github.com/hbriffaux/dfir-orc/backend/internal/jobs"
 	"github.com/hbriffaux/dfir-orc/backend/internal/orc"
@@ -72,7 +74,7 @@ type collectorOptions struct {
 
 type collectorRow struct {
 	ID           int64             `json:"id"`
-	CaseID       *int64            `json:"case_id"`
+	CaseID       int64             `json:"case_id"`
 	CaseName     string            `json:"case_name"`
 	Name         string            `json:"name"`
 	Tool         string            `json:"tool"`
@@ -92,13 +94,13 @@ type collectorRow struct {
 	BuiltAt      *time.Time        `json:"built_at"`
 }
 
-const collectorSelect = `SELECT k.id, k.case_id, COALESCE(c.name,''), k.name, k.tool, k.os, k.arch, k.options, k.status, k.error,
+const collectorSelect = `SELECT k.id, k.name, k.tool, k.os, k.arch, k.options, k.status, k.error,
 	k.file_name, k.file_size, k.sha256, k.tool_versions, COALESCE(u.username,''), k.created_at, k.built_at
-	FROM collectors k LEFT JOIN cases c ON c.id=k.case_id LEFT JOIN users u ON u.id=k.created_by`
+	FROM collectors k LEFT JOIN people u ON u.id=k.created_by WHERE k.deleting_at IS NULL`
 
-func scanCollector(sc interface{ Scan(...any) error }) (collectorRow, error) {
-	var k collectorRow
-	err := sc.Scan(&k.ID, &k.CaseID, &k.CaseName, &k.Name, &k.Tool, &k.OS, &k.Arch, &k.Options, &k.Status, &k.Error,
+func scanCollector(c *cases.Case, sc interface{ Scan(...any) error }) (collectorRow, error) {
+	k := collectorRow{CaseID: c.ID, CaseName: c.Name}
+	err := sc.Scan(&k.ID, &k.Name, &k.Tool, &k.OS, &k.Arch, &k.Options, &k.Status, &k.Error,
 		&k.FileName, &k.FileSize, &k.SHA256, &k.ToolVersions, &k.CreatedBy, &k.CreatedAt, &k.BuiltAt)
 	return k, err
 }
@@ -126,28 +128,17 @@ func (s *Server) markOutdated(ctx context.Context, rows []collectorRow) {
 }
 
 func (s *Server) listCollectors(w http.ResponseWriter, r *http.Request) error {
-	q := collectorSelect + ` WHERE k.deleting_at IS NULL`
-	args := []any{}
-	if c := r.URL.Query().Get("case_id"); c != "" {
-		q += ` AND k.case_id=$1`
-		args = append(args, c)
-	}
-	rows, err := s.DB.Query(r.Context(), q+` ORDER BY k.id DESC`, args...)
+	out, err := gather(r.Context(), s.Cases, r.URL.Query().Get("case_id"), func(ctx context.Context, c *cases.Case) ([]collectorRow, error) {
+		rows, err := c.DB.Query(ctx, collectorSelect)
+		if err != nil {
+			return nil, err
+		}
+		return pgx.CollectRows(rows, func(row pgx.CollectableRow) (collectorRow, error) { return scanCollector(c, row) })
+	})
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	out := []collectorRow{}
-	for rows.Next() {
-		k, err := scanCollector(rows)
-		if err != nil {
-			return err
-		}
-		out = append(out, k)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID > out[j].ID })
 	s.markOutdated(r.Context(), out)
 	redactCollectors(r, out)
 	httpx.JSON(w, http.StatusOK, out)
@@ -155,15 +146,15 @@ func (s *Server) listCollectors(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) getCollector(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.PathID(r, "id")
+	c, id, err := s.pathItem(r, cases.Collector)
 	if err != nil {
 		return err
 	}
-	k, err := scanCollector(s.DB.QueryRow(r.Context(), collectorSelect+` WHERE k.id=$1 AND k.deleting_at IS NULL`, id))
+	k, err := scanCollector(c, c.DB.QueryRow(r.Context(), collectorSelect+` AND k.id=$1`, id))
 	if err != nil {
 		return err
 	}
-	_ = s.DB.QueryRow(r.Context(), `SELECT log FROM collectors WHERE id=$1`, id).Scan(&k.Log)
+	_ = c.DB.QueryRow(r.Context(), `SELECT log FROM collectors WHERE id=$1`, id).Scan(&k.Log)
 	list := []collectorRow{k}
 	s.markOutdated(r.Context(), list)
 	redactCollectors(r, list)
@@ -191,7 +182,7 @@ var reSafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 func (s *Server) createCollector(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
 		Name   string           `json:"name"`
-		CaseID *int64           `json:"case_id"`
+		CaseID int64            `json:"case_id"`
 		Tool   string           `json:"tool"`
 		Opts   collectorOptions `json:"options"`
 	}
@@ -235,18 +226,25 @@ func (s *Server) createCollector(w http.ResponseWriter, r *http.Request) error {
 	default:
 		return httpx.Errorf(http.StatusBadRequest, "outil inconnu")
 	}
-	var id int64
-	err := s.DB.QueryRow(r.Context(), `INSERT INTO collectors (case_id, name, tool, os, arch, options, created_by)
-		VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`, in.CaseID, in.Name, in.Tool, osName, arch, in.Opts,
-		auth.FromContext(r.Context()).ID).Scan(&id)
+	c, err := s.requiredCase(r.Context(), in.CaseID)
 	if err != nil {
 		return err
 	}
+	id, err := s.Cases.NewItem(r.Context(), cases.Collector, c.ID)
+	if err != nil {
+		return err
+	}
+	if _, err := c.DB.Exec(r.Context(), `INSERT INTO collectors (id, name, tool, os, arch, options, created_by)
+		VALUES ($1,$2,$3,$4,$5,$6,$7)`, id, in.Name, in.Tool, osName, arch, in.Opts, auth.FromContext(r.Context()).ID); err != nil {
+		_ = s.Cases.DropItems(r.Context(), cases.Collector, id)
+		return err
+	}
+	s.Cases.Touch(c.ID)
 	if _, err := s.Q.Enqueue(r.Context(), jobs.KindCollectorBuild, map[string]int64{"collector_id": id}); err != nil {
 		return err
 	}
-	auth.Audit(r.Context(), s.DB, "collector.create", in.Name, map[string]any{"id": id, "tool": in.Tool, "os": osName, "arch": arch})
-	k, err := scanCollector(s.DB.QueryRow(r.Context(), collectorSelect+` WHERE k.id=$1`, id))
+	s.Cases.Audit(r.Context(), c, "collector.create", in.Name, map[string]any{"id": id, "tool": in.Tool, "os": osName, "arch": arch})
+	k, err := scanCollector(c, c.DB.QueryRow(r.Context(), collectorSelect+` AND k.id=$1`, id))
 	if err != nil {
 		return err
 	}
@@ -255,11 +253,11 @@ func (s *Server) createCollector(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) rebuildCollector(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.PathID(r, "id")
+	c, id, err := s.pathItem(r, cases.Collector)
 	if err != nil {
 		return err
 	}
-	tag, err := s.DB.Exec(r.Context(), `UPDATE collectors SET status='queued', error='' WHERE id=$1 AND status IN ('ready','failed') AND deleting_at IS NULL`, id)
+	tag, err := c.DB.Exec(r.Context(), `UPDATE collectors SET status='queued', error='' WHERE id=$1 AND status IN ('ready','failed') AND deleting_at IS NULL`, id)
 	if err != nil {
 		return err
 	}
@@ -269,38 +267,47 @@ func (s *Server) rebuildCollector(w http.ResponseWriter, r *http.Request) error 
 	if _, err := s.Q.Enqueue(r.Context(), jobs.KindCollectorBuild, map[string]int64{"collector_id": id}); err != nil {
 		return err
 	}
-	auth.Audit(r.Context(), s.DB, "collector.rebuild", "", map[string]any{"id": id})
+	s.Cases.Audit(r.Context(), c, "collector.rebuild", "", map[string]any{"id": id})
 	return s.getCollector(w, r)
 }
 
-func (s *Server) collectorDir(id int64) string {
-	return s.Cfg.Path("collectors", fmt.Sprint(id))
-}
-
 func (s *Server) downloadCollector(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.PathID(r, "id")
+	c, id, err := s.pathItem(r, cases.Collector)
 	if err != nil {
 		return err
 	}
 	var name, status string
-	if err := s.DB.QueryRow(r.Context(), `SELECT file_name, status FROM collectors WHERE id=$1`, id).Scan(&name, &status); err != nil {
+	if err := c.DB.QueryRow(r.Context(), `SELECT file_name, status FROM collectors WHERE id=$1`, id).Scan(&name, &status); err != nil {
 		return err
 	}
 	if status != "ready" || name == "" {
 		return httpx.Errorf(http.StatusConflict, "collecteur non disponible")
 	}
-	path := filepath.Join(s.collectorDir(id), filepath.Base(name))
+	path := filepath.Join(c.CollectorDir(id), filepath.Base(name))
 	f, err := os.Open(path)
 	if err != nil {
 		return httpx.ErrNotFound
 	}
 	defer f.Close()
 	st, _ := f.Stat()
-	auth.Audit(r.Context(), s.DB, "collector.download", name, map[string]any{"id": id})
+	s.Cases.Audit(r.Context(), c, "collector.download", name, map[string]any{"id": id})
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, name))
 	http.ServeContent(w, r, name, st.ModTime(), f)
 	return nil
+}
+
+// AbandonCollector marks a collector given up by the queue as failed.
+func (s *Server) AbandonCollector(ctx context.Context, raw json.RawMessage, msg string) {
+	var p struct {
+		CollectorID int64 `json:"collector_id"`
+	}
+	if json.Unmarshal(raw, &p) != nil {
+		return
+	}
+	if c, err := s.Cases.ForItem(ctx, cases.Collector, p.CollectorID); err == nil {
+		_, _ = c.DB.Exec(ctx, `UPDATE collectors SET status='failed', error=$2 WHERE id=$1`, p.CollectorID, msg)
+	}
 }
 
 // BuildCollector is the job handler generating a collector binary.
@@ -313,19 +320,23 @@ func (s *Server) BuildCollector(ctx context.Context, raw json.RawMessage) error 
 	}
 	ctx, end := s.Analysis.Active.Begin(ctx, active.Collector(p.CollectorID))
 	defer end()
-	k, err := scanCollector(s.DB.QueryRow(ctx, collectorSelect+` WHERE k.id=$1 AND k.deleting_at IS NULL`, p.CollectorID))
+	c, err := s.Cases.ForItem(ctx, cases.Collector, p.CollectorID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil // deleted meanwhile
 	}
 	if err != nil {
 		return err
 	}
-	_, _ = s.DB.Exec(ctx, `UPDATE collectors SET status='building', error='', log='' WHERE id=$1`, k.ID)
-	fail := func(err error) error {
-		_, _ = s.DB.Exec(context.WithoutCancel(ctx), `UPDATE collectors SET status='failed', error=$2 WHERE id=$1`, k.ID, err.Error())
+	k, err := scanCollector(c, c.DB.QueryRow(ctx, collectorSelect+` AND k.id=$1`, p.CollectorID))
+	if err != nil {
 		return err
 	}
-	dir := s.collectorDir(k.ID)
+	_, _ = c.DB.Exec(ctx, `UPDATE collectors SET status='building', error='', log='' WHERE id=$1`, k.ID)
+	fail := func(err error) error {
+		_, _ = c.DB.Exec(context.WithoutCancel(ctx), `UPDATE collectors SET status='failed', error=$2 WHERE id=$1`, k.ID, err.Error())
+		return err
+	}
+	dir := c.CollectorDir(k.ID)
 	_ = os.RemoveAll(dir)
 	base := reSafeName.ReplaceAllString(k.Name, "_")
 	var (
@@ -386,7 +397,7 @@ func (s *Server) BuildCollector(ctx context.Context, raw json.RawMessage) error 
 	if len(log) > 64<<10 {
 		log = log[len(log)-64<<10:]
 	}
-	_, err = s.DB.Exec(ctx, `UPDATE collectors SET status='ready', file_name=$2, file_size=$3, sha256=$4, tool_versions=$5,
+	_, err = c.DB.Exec(ctx, `UPDATE collectors SET status='ready', file_name=$2, file_size=$3, sha256=$4, tool_versions=$5,
 		log=$6, built_at=now() WHERE id=$1`, k.ID, fileName, size, sum, versions, log)
 	return err
 }

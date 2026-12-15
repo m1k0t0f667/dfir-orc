@@ -83,7 +83,7 @@ type listCollectionsInput struct {
 
 type uploadInput struct {
 	Path     string `json:"path" jsonschema:"chemin local du fichier à importer (zip Velociraptor, archives ORC_*.7z, zip d'EVTX)"`
-	CaseID   int64  `json:"case_id,omitempty" jsonschema:"dossier de rattachement"`
+	CaseID   int64  `json:"case_id" jsonschema:"dossier auquel la collecte appartient (obligatoire, voir list_cases / create_case)"`
 	Name     string `json:"name,omitempty" jsonschema:"nom affiché (par défaut le nom du fichier)"`
 	Hostname string `json:"hostname,omitempty" jsonschema:"machine, si elle n'est pas détectée automatiquement"`
 	Password string `json:"password,omitempty" jsonschema:"mot de passe si l'archive est chiffrée par mot de passe (inutile pour une collecte scellée par certificat)"`
@@ -91,7 +91,7 @@ type uploadInput struct {
 
 type updateCollectionInput struct {
 	ID       int64  `json:"id" jsonschema:"identifiant de la collecte"`
-	CaseID   *int64 `json:"case_id,omitempty" jsonschema:"rattacher à ce dossier (0 pour détacher)"`
+	CaseID   *int64 `json:"case_id,omitempty" jsonschema:"déplacer vers ce dossier (en arrière-plan, la collecte passe à l'état moving)"`
 	Name     string `json:"name,omitempty" jsonschema:"nouveau nom"`
 	Hostname string `json:"hostname,omitempty" jsonschema:"nouveau nom de machine"`
 }
@@ -152,7 +152,7 @@ type buildCollectorInput struct {
 	OS         string `json:"os,omitempty" jsonschema:"cible : windows, linux ou darwin (défaut : celle du profil)"`
 	Arch       string `json:"arch,omitempty" jsonschema:"amd64 ou arm64 (défaut : celle du profil)"`
 	Name       string `json:"name,omitempty" jsonschema:"nom du collecteur (défaut : nom du profil)"`
-	CaseID     int64  `json:"case_id,omitempty" jsonschema:"dossier de rattachement"`
+	CaseID     int64  `json:"case_id" jsonschema:"dossier auquel le collecteur appartient (obligatoire)"`
 	Wait       bool   `json:"wait,omitempty" jsonschema:"attendre la fin de la génération (jusqu'à 10 minutes)"`
 }
 
@@ -200,10 +200,11 @@ func (t *tools) register(s *mcp.Server) {
 			if in.Path == "" {
 				return nil, errors.New("path est requis")
 			}
-			fields := map[string]string{"name": in.Name, "hostname": in.Hostname, "password": in.Password}
-			if in.CaseID > 0 {
-				fields["case_id"] = strconv.FormatInt(in.CaseID, 10)
+			if in.CaseID <= 0 {
+				return nil, errors.New("case_id est requis : toute collecte appartient à un dossier")
 			}
+			fields := map[string]string{"name": in.Name, "hostname": in.Hostname, "password": in.Password,
+				"case_id": strconv.FormatInt(in.CaseID, 10)}
 			var out map[string]any
 			if err := t.c.Upload(ctx, in.Path, fields, &out); err != nil {
 				return nil, err
@@ -212,7 +213,7 @@ func (t *tools) register(s *mcp.Server) {
 			return out, nil
 		})
 
-	add(s, "update_collection", "Renomme une collecte, change sa machine ou la rattache à un dossier.",
+	add(s, "update_collection", "Renomme une collecte, change sa machine ou la déplace vers un autre dossier.",
 		write("Modifier une collecte", true), func(ctx context.Context, in updateCollectionInput) (any, error) {
 			body := map[string]any{}
 			if in.CaseID != nil {
@@ -472,6 +473,9 @@ func (t *tools) list(ctx context.Context, path string, q url.Values, key string,
 }
 
 func (t *tools) buildCollector(ctx context.Context, in buildCollectorInput) (any, error) {
+	if in.CaseID <= 0 {
+		return nil, errors.New("case_id est requis : tout collecteur appartient à un dossier")
+	}
 	var body map[string]any
 	if in.UACProfile != "" {
 		name := in.Name
@@ -486,9 +490,7 @@ func (t *tools) buildCollector(ctx context.Context, in buildCollectorInput) (any
 		}
 		body = b
 	}
-	if in.CaseID > 0 {
-		body["case_id"] = in.CaseID
-	}
+	body["case_id"] = in.CaseID
 	return t.createCollector(ctx, body, in.Wait)
 }
 

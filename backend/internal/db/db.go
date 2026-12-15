@@ -1,4 +1,5 @@
-// Package db opens the PostgreSQL pool and applies embedded migrations.
+// Package db opens the PostgreSQL pools and applies embedded migrations: one
+// set for the control database, one for the database of each case (ADR 0021).
 package db
 
 import (
@@ -12,7 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-//go:embed migrations/*.sql
+//go:embed migrations/*.sql casemigrations/*.sql
 var migrations embed.FS
 
 func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
@@ -40,12 +41,20 @@ func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	return nil, fmt.Errorf("connect to database: %w", err)
 }
 
-func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
+// Migrate brings the control database up to date.
+func Migrate(ctx context.Context, pool *pgxpool.Pool) error { return migrate(ctx, pool, "migrations") }
+
+// MigrateCase brings the database of a case up to date.
+func MigrateCase(ctx context.Context, pool *pgxpool.Pool) error {
+	return migrate(ctx, pool, "casemigrations")
+}
+
+func migrate(ctx context.Context, pool *pgxpool.Pool, dir string) error {
 	if _, err := pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
 		return err
 	}
-	names, err := fs.Glob(migrations, "migrations/*.sql")
+	names, err := fs.Glob(migrations, dir+"/*.sql")
 	if err != nil {
 		return err
 	}

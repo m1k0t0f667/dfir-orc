@@ -62,7 +62,7 @@ type pivotInput struct {
 }
 
 type triageInput struct {
-	FindingIDs   []int64 `json:"finding_ids,omitempty" jsonschema:"détections à qualifier (identifiants renvoyés par list_findings / list_case_findings)"`
+	FindingIDs   []int64 `json:"finding_ids,omitempty" jsonschema:"détections à qualifier (identifiants renvoyés par list_findings / list_case_findings, numérotées dans chaque dossier : indiquer aussi case_id ou collection_id)"`
 	RuleTitle    string  `json:"rule_title,omitempty" jsonschema:"ou : toutes les détections de cette règle (avec engine et case_id ou collection_id)"`
 	Engine       string  `json:"engine,omitempty" jsonschema:"moteur de la règle"`
 	CaseID       int64   `json:"case_id,omitempty" jsonschema:"périmètre : dossier"`
@@ -249,9 +249,12 @@ func (t *tools) registerInvestigation(s *mcp.Server) {
 			if in.Note != nil {
 				body["note"] = *in.Note
 			}
+			if in.CaseID <= 0 && in.CollectionID <= 0 {
+				return nil, fmt.Errorf("indiquer case_id ou collection_id")
+			}
 			switch {
 			case len(in.FindingIDs) > 0:
-				body["finding_ids"] = in.FindingIDs
+				body["finding_ids"], body["case_id"], body["collection_id"] = in.FindingIDs, in.CaseID, in.CollectionID
 			case in.RuleTitle != "":
 				body["rule"] = map[string]any{"engine": in.Engine, "rule_title": in.RuleTitle, "case_id": in.CaseID, "collection_id": in.CollectionID}
 			default:

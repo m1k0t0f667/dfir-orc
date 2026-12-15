@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hbriffaux/dfir-orc/backend/internal/analysis"
+	"github.com/hbriffaux/dfir-orc/backend/internal/cases"
 	"github.com/hbriffaux/dfir-orc/backend/internal/httpx"
 )
 
@@ -19,8 +20,8 @@ const maxCaseTimelineDepth = 10000
 
 // caseCollectionIDs returns the collections of a case, optionally narrowed
 // to a requested subset.
-func (s *Server) caseCollectionIDs(r *http.Request, caseID int64) ([]int64, error) {
-	rows, err := s.DB.Query(r.Context(), `SELECT id FROM collections WHERE case_id=$1 ORDER BY id`, caseID)
+func caseCollectionIDs(r *http.Request, c *cases.Case) ([]int64, error) {
+	rows, err := c.DB.Query(r.Context(), `SELECT id FROM collections WHERE deleting_at IS NULL ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -81,11 +82,11 @@ func eventFilters(r *http.Request, f *filterBuilder, coll string, collArg ...any
 // rows, then the already sorted lists are merged: the cost depends on the
 // page, not on the size of the case.
 func (s *Server) caseTimeline(w http.ResponseWriter, r *http.Request) error {
-	caseID, err := httpx.PathID(r, "case")
+	c, err := s.pathCase(r)
 	if err != nil {
 		return err
 	}
-	ids, err := s.caseCollectionIDs(r, caseID)
+	ids, err := caseCollectionIDs(r, c)
 	if err != nil {
 		return err
 	}
@@ -107,7 +108,7 @@ func (s *Server) caseTimeline(w http.ResponseWriter, r *http.Request) error {
 
 	var total int64
 	cf := eventFilters(r, &filterBuilder{}, "collection_id = ANY(?)", ids)
-	if err := s.DB.QueryRow(r.Context(), `SELECT count(*) FROM (SELECT 1 FROM events`+cf.where()+` LIMIT 100001) t`, cf.args...).Scan(&total); err != nil {
+	if err := c.DB.QueryRow(r.Context(), `SELECT count(*) FROM (SELECT 1 FROM events`+cf.where()+` LIMIT 100001) t`, cf.args...).Scan(&total); err != nil {
 		return err
 	}
 
@@ -116,7 +117,7 @@ func (s *Server) caseTimeline(w http.ResponseWriter, r *http.Request) error {
 	where := f.where()
 	args := append(f.args, offset+limit, limit, offset)
 	n := len(args)
-	rows, err := s.DB.Query(r.Context(), fmt.Sprintf(`SELECT e.id, e.collection_id, c.name, c.hostname, e.ts, e.artifact, e.message, e.data
+	rows, err := c.DB.Query(r.Context(), fmt.Sprintf(`SELECT e.id, e.collection_id, c.name, c.hostname, e.ts, e.artifact, e.message, e.data
 		FROM unnest($1::bigint[]) AS cid(id)
 		JOIN collections c ON c.id = cid.id
 		CROSS JOIN LATERAL (SELECT id, collection_id, ts, artifact, message, data FROM events %s ORDER BY %s LIMIT $%d) e
@@ -139,15 +140,15 @@ func (s *Server) caseTimeline(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) caseArtifacts(w http.ResponseWriter, r *http.Request) error {
-	caseID, err := httpx.PathID(r, "case")
+	c, err := s.pathCase(r)
 	if err != nil {
 		return err
 	}
-	ids, err := s.caseCollectionIDs(r, caseID)
+	ids, err := caseCollectionIDs(r, c)
 	if err != nil {
 		return err
 	}
-	rows, err := s.DB.Query(r.Context(), `SELECT artifact, count(*), count(DISTINCT collection_id) FROM events
+	rows, err := c.DB.Query(r.Context(), `SELECT artifact, count(*), count(DISTINCT collection_id) FROM events
 		WHERE collection_id = ANY($1) GROUP BY artifact ORDER BY artifact`, ids)
 	if err != nil {
 		return err
@@ -173,7 +174,7 @@ func (s *Server) caseArtifacts(w http.ResponseWriter, r *http.Request) error {
 // caseSearch is the pivot: for an indicator, per machine of the case, how
 // many events and findings contain it, first and last seen.
 func (s *Server) caseSearch(w http.ResponseWriter, r *http.Request) error {
-	caseID, err := httpx.PathID(r, "case")
+	c, err := s.pathCase(r)
 	if err != nil {
 		return err
 	}
@@ -209,13 +210,13 @@ func (s *Server) caseSearch(w http.ResponseWriter, r *http.Request) error {
 		FindingsFirst  *time.Time `json:"findings_first"`
 		FindingsLast   *time.Time `json:"findings_last"`
 	}
-	rows, err := s.DB.Query(r.Context(), `SELECT c.id, c.name, c.hostname, ev.n, ev.first, ev.last, fi.n, fi.first, fi.last
+	rows, err := c.DB.Query(r.Context(), `SELECT c.id, c.name, c.hostname, ev.n, ev.first, ev.last, fi.n, fi.first, fi.last
 		FROM collections c
-		CROSS JOIN LATERAL (SELECT count(*) n, min(ts) first, max(ts) last FROM events WHERE collection_id=c.id AND message `+op+` $2) ev
+		CROSS JOIN LATERAL (SELECT count(*) n, min(ts) first, max(ts) last FROM events WHERE collection_id=c.id AND message `+op+` $1) ev
 		CROSS JOIN LATERAL (SELECT count(*) n, min(ts) first, max(ts) last FROM findings
-			WHERE collection_id=c.id AND (rule_title `+op+` $2 OR target `+op+` $2 OR data::text `+op+` $2)) fi
-		WHERE c.case_id=$1
-		ORDER BY LEAST(ev.first, fi.first) NULLS LAST, c.id`, caseID, pat)
+			WHERE collection_id=c.id AND (rule_title `+op+` $1 OR target `+op+` $1 OR data::text `+op+` $1)) fi
+		WHERE c.deleting_at IS NULL
+		ORDER BY LEAST(ev.first, fi.first) NULLS LAST, c.id`, pat)
 	if err != nil {
 		return err
 	}

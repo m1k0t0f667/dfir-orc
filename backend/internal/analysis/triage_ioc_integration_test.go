@@ -9,67 +9,32 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5"
 
-	"github.com/hbriffaux/dfir-orc/backend/internal/db"
+	"github.com/hbriffaux/dfir-orc/backend/internal/cases"
+	"github.com/hbriffaux/dfir-orc/backend/internal/casestest"
 	"github.com/hbriffaux/dfir-orc/backend/internal/jobs"
 )
 
-// Runs against a disposable database:
-//
-//	DFIRLAB_TEST_DB=postgres://postgres:test@127.0.0.1:55432/t go test ./internal/analysis -run Integration -v
-func testDB(t *testing.T) *pgxpool.Pool {
-	url := os.Getenv("DFIRLAB_TEST_DB")
-	if url == "" {
-		t.Skip("set DFIRLAB_TEST_DB to run database tests")
-	}
-	ctx := context.Background()
-	pool, err := db.Open(ctx, url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Migrate(ctx, pool); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	return pool
-}
-
-func mustExec(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) {
-	t.Helper()
-	if _, err := pool.Exec(context.Background(), sql, args...); err != nil {
-		t.Fatalf("%s: %v", sql, err)
-	}
-}
-
-func mustInt(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) int64 {
-	t.Helper()
-	var n int64
-	if err := pool.QueryRow(context.Background(), sql, args...).Scan(&n); err != nil {
-		t.Fatalf("%s: %v", sql, err)
-	}
-	return n
-}
+var mustExec, mustInt = casestest.Exec, casestest.Int
 
 func TestIntegrationTriageAndIOC(t *testing.T) {
-	pool := testDB(t)
+	m := casestest.New(t)
 	ctx := context.Background()
-	mustExec(t, pool, `TRUNCATE users, cases, collections, iocs, finding_suppressions, jobs RESTART IDENTITY CASCADE`)
-	uid := mustInt(t, pool, `INSERT INTO users (username, password_hash, role) VALUES ('ana','x','analyst') RETURNING id`)
-	caseID := mustInt(t, pool, `INSERT INTO cases (name) VALUES ('CMNSMS') RETURNING id`)
-	other := mustInt(t, pool, `INSERT INTO cases (name) VALUES ('autre') RETURNING id`)
-	c1 := mustInt(t, pool, `INSERT INTO collections (case_id, name, original_filename, hostname, status) VALUES ($1,'s92','a.zip','s92','ready') RETURNING id`, caseID)
-	c2 := mustInt(t, pool, `INSERT INTO collections (case_id, name, original_filename, hostname, status) VALUES ($1,'s75','b.zip','s75','ready') RETURNING id`, caseID)
-	c3 := mustInt(t, pool, `INSERT INTO collections (case_id, name, original_filename, hostname, status) VALUES ($1,'x','c.zip','x','ready') RETURNING id`, other)
+	uid := casestest.User(t, m, "ana", "x", "analyst")
+	ca, other := casestest.Case(t, m, "CMNSMS"), casestest.Case(t, m, "autre")
+	c1, c2, c3 := casestest.Collection(t, m, ca, "s92"), casestest.Collection(t, m, ca, "s75"), casestest.Collection(t, m, other, "x")
+	of := map[int64]*cases.Case{c1: ca, c2: ca, c3: other}
+	pool := ca.DB
 
 	run := func(coll int64, engine string) int64 {
-		return mustInt(t, pool, `INSERT INTO analysis_runs (collection_id, engine, status) VALUES ($1,$2,'done') RETURNING id`, coll, engine)
+		return mustInt(t, of[coll].DB, `INSERT INTO analysis_runs (collection_id, engine, status) VALUES ($1,$2,'done') RETURNING id`, coll, engine)
 	}
 	ts := time.Date(2026, 11, 13, 14, 1, 25, 0, time.UTC)
 	for _, c := range []int64{c1, c2, c3} {
 		r := run(c, EngineWebLogs)
 		for i, msg := range []string{"POST /93/model/x.php → 500 | client: 10.1.2.3", "GET / → 200 | client: 10.1.2.30", "client: 110.1.2.3"} {
-			mustExec(t, pool, `INSERT INTO events (collection_id, run_id, ts, artifact, message, data) VALUES ($1,$2,$3,'WebLogs.Access',$4,'{}')`,
+			mustExec(t, of[c].DB, `INSERT INTO events (collection_id, run_id, ts, artifact, message, data) VALUES ($1,$2,$3,'WebLogs.Access',$4,'{}')`,
 				c, r, ts.Add(time.Duration(i)*time.Second), msg)
 		}
 	}
@@ -88,7 +53,7 @@ func TestIntegrationTriageAndIOC(t *testing.T) {
 		t.Fatalf("fingerprint not set: %q", fp)
 	}
 	mustExec(t, pool, `INSERT INTO finding_triage (collection_id, fingerprint, status, note, updated_by) VALUES ($1,$2,'true_positive','confirmé',$3)`, c1, fp, uid)
-	mustExec(t, pool, `INSERT INTO finding_suppressions (case_id, engine, rule_title, reason) VALUES ($1,'hayabusa','Noisy','bruit connu')`, caseID)
+	casestest.Item(t, m, ca, cases.Suppression, `INSERT INTO finding_suppressions (id, engine, rule_title, reason) VALUES ($1,'hayabusa','Noisy','bruit connu')`)
 
 	// A new run replaces the findings (ADR 0006): triage and suppression survive.
 	r2 := run(c1, EngineHayabusa)
@@ -109,27 +74,22 @@ func TestIntegrationTriageAndIOC(t *testing.T) {
 	}
 
 	// IOC engine: boundaries, case scope, findings of other engines.
-	dir := t.TempDir()
-	s := &Service{DB: pool, Q: jobs.New(pool), Root: dir}
-	for _, c := range []int64{c1, c2, c3} {
-		_ = os.MkdirAll(s.FilesDir(c), 0o755)
+	s := &Service{DB: m.DB, Cases: m, Q: jobs.New(m.DB)}
+	for id, c := range of {
+		_ = os.MkdirAll(c.FilesDir(id), 0o755)
 	}
-	mustExec(t, pool, `INSERT INTO iocs (case_id, type, value, created_by) VALUES ($1,'ip','10.1.2.3',$2)`, caseID, uid)
-	n, err := s.HuntIOCs(ctx, &caseID)
+	casestest.Item(t, m, ca, cases.IOC, `INSERT INTO iocs (id, type, value, created_by) VALUES ($1,'ip','10.1.2.3',$2)`, uid)
+	n, err := s.HuntIOCs(ctx, ca)
 	if err != nil || n != 2 {
 		t.Fatalf("HuntIOCs = %d, %v", n, err)
 	}
 	runPending := func() {
-		rows, _ := pool.Query(ctx, `SELECT id FROM analysis_runs WHERE engine='ioc' AND status='queued'`)
-		var ids []int64
-		for rows.Next() {
-			var id int64
-			_ = rows.Scan(&id)
-			ids = append(ids, id)
+		rows, _ := m.DB.Query(ctx, `DELETE FROM jobs WHERE kind='analysis.run' RETURNING payload`)
+		list, err := pgx.CollectRows(rows, pgx.RowTo[json.RawMessage])
+		if err != nil {
+			t.Fatal(err)
 		}
-		rows.Close()
-		for _, id := range ids {
-			p, _ := json.Marshal(RunPayload{RunID: id})
+		for _, p := range list {
 			if err := s.Run(ctx, p); err != nil {
 				t.Fatal(err)
 			}
@@ -138,33 +98,40 @@ func TestIntegrationTriageAndIOC(t *testing.T) {
 	runPending()
 	// c1: one event + one hayabusa finding (data contains the IP); c2: one event; c3: other case.
 	for coll, want := range map[int64]int64{c1: 2, c2: 1, c3: 0} {
-		if got := mustInt(t, pool, `SELECT count(*) FROM findings WHERE engine='ioc' AND collection_id=$1`, coll); got != want {
+		if got := mustInt(t, of[coll].DB, `SELECT count(*) FROM findings WHERE engine='ioc' AND collection_id=$1`, coll); got != want {
 			t.Errorf("collection %d: %d IOC findings, want %d", coll, got, want)
 		}
 	}
 	// Outdated() of the other engines needs the source registry: out of scope here.
 	mustExec(t, pool, `UPDATE analysis_runs SET status='failed' WHERE engine<>'ioc'`)
-	out, err := s.Outdated(ctx, c1)
+	out, err := s.Outdated(ctx, ca, c1)
 	if err != nil || out[EngineIOC] {
 		t.Fatalf("ioc should be up to date: %v %v", out, err)
 	}
-	// A new IOC makes the run outdated; a global IOC applies to every case.
-	mustExec(t, pool, `INSERT INTO iocs (type, value) VALUES ('domain','evil.example.com')`)
-	if out, _ := s.Outdated(ctx, c1); !out[EngineIOC] {
+	// A new IOC makes the run outdated; a global IOC applies to every case,
+	// which copies it the next time it is opened.
+	mustExec(t, m.DB, `INSERT INTO iocs (type, value) VALUES ('domain','evil.example.com')`)
+	if ca, err = m.Open(ctx, ca.ID); err != nil {
+		t.Fatal(err)
+	}
+	if other, err = m.Open(ctx, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := s.Outdated(ctx, ca, c1); !out[EngineIOC] {
 		t.Fatalf("ioc run should be outdated after a new IOC")
 	}
 	// Any other engine finishing chains the IOC engine.
 	r3 := run(c3, EngineTimeline)
-	mustExec(t, pool, `UPDATE analysis_runs SET status='running' WHERE id=$1`, r3)
-	if err := s.finish(ctx, r3, c3, EngineTimeline, nil, nil, "", nil); err != nil {
+	mustExec(t, other.DB, `UPDATE analysis_runs SET status='running' WHERE id=$1`, r3)
+	if err := s.finish(ctx, other, r3, c3, EngineTimeline, nil, nil, "", nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := mustInt(t, pool, `SELECT count(*) FROM analysis_runs WHERE collection_id=$1 AND engine='ioc' AND status='queued'`, c3); got != 1 {
+	if got := mustInt(t, other.DB, `SELECT count(*) FROM analysis_runs WHERE collection_id=$1 AND engine='ioc' AND status='queued'`, c3); got != 1 {
 		t.Fatalf("IOC engine not chained: %d", got)
 	}
 	// Re-running keeps the IOC finding triage (stable fingerprint).
 	mustExec(t, pool, `INSERT INTO finding_triage (collection_id, fingerprint, status) SELECT collection_id, fingerprint, 'benign' FROM findings WHERE engine='ioc' AND collection_id=$1`, c2)
-	if _, err := s.Start(ctx, c2, []string{EngineIOC}, nil); err != nil {
+	if _, err := s.Start(ctx, ca, c2, []string{EngineIOC}, nil); err != nil {
 		t.Fatal(err)
 	}
 	runPending()
@@ -176,11 +143,10 @@ func TestIntegrationTriageAndIOC(t *testing.T) {
 // A Linux Velociraptor row with NUL characters used to fail the whole
 // Timeline run: "invalid byte sequence for encoding UTF8: 0x00 (SQLSTATE 22021)".
 func TestIntegrationNULBytes(t *testing.T) {
-	pool := testDB(t)
+	m := casestest.New(t)
 	ctx := context.Background()
-	mustExec(t, pool, `TRUNCATE cases, collections RESTART IDENTITY CASCADE`)
-	caseID := mustInt(t, pool, `INSERT INTO cases (name) VALUES ('nul') RETURNING id`)
-	coll := mustInt(t, pool, `INSERT INTO collections (case_id, name, original_filename, hostname, status) VALUES ($1,'l','l.zip','l','ready') RETURNING id`, caseID)
+	c := casestest.Case(t, m, "nul")
+	coll, pool := casestest.Collection(t, m, c, "l"), c.DB
 	run := mustInt(t, pool, `INSERT INTO analysis_runs (collection_id, engine, status) VALUES ($1,$2,'running') RETURNING id`, coll, EngineTimeline)
 
 	dir := t.TempDir()
@@ -203,7 +169,7 @@ func TestIntegrationNULBytes(t *testing.T) {
 		t.Fatalf("got %q %q %q", art, msg, path)
 	}
 	// The run log and error are text columns too.
-	if err := (&Service{DB: pool}).finish(ctx, run, coll, EngineTimeline, nil, map[string]any{"a\x00": 1}, "log\x00"+strings.Repeat("é", 40000), errors.New("boom\x00")); err == nil {
+	if err := (&Service{DB: m.DB, Cases: m}).finish(ctx, c, run, coll, EngineTimeline, nil, map[string]any{"a\x00": 1}, "log\x00"+strings.Repeat("é", 40000), errors.New("boom\x00")); err == nil {
 		t.Fatal("finish must return the run error")
 	}
 	if n := mustInt(t, pool, `SELECT count(*) FROM analysis_runs WHERE id=$1 AND status='failed' AND error='boom'`, run); n != 1 {
