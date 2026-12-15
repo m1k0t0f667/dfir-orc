@@ -2,10 +2,11 @@ import { useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, upload } from "../api";
 import { useAuth } from "../auth";
+import { CaseSelect } from "../components/CaseSelect";
 import { Empty, ErrorNote, Modal, SevBar, SevCounts, Status, fmtDate, fmtSize, osLabel, useLoad } from "../components/ui";
-import { Case, Collection } from "../types";
+import { Collection } from "../types";
 
-const busy = (c: Collection) => ["uploading", "uploaded", "extracting"].includes(c.status) || c.active_runs > 0;
+const busy = (c: Collection) => ["uploading", "uploaded", "extracting", "moving"].includes(c.status) || c.active_runs > 0;
 
 export const formatLabel: Record<string, string> = {
   velociraptor: "Velociraptor",
@@ -76,7 +77,6 @@ export function CollectionsTable({ caseId, refreshKey }: { caseId?: number; refr
 }
 
 function UploadDialog({ caseId, onClose, onDone }: { caseId?: string; onClose: () => void; onDone: (c: Collection) => void }) {
-  const cases = useLoad(() => api.get<Case[]>("/cases"), []);
   const [file, setFile] = useState<File | null>(null);
   const [name, setName] = useState("");
   const [hostname, setHostname] = useState("");
@@ -87,10 +87,10 @@ function UploadDialog({ caseId, onClose, onDone }: { caseId?: string; onClose: (
   const abortRef = useRef<() => void>(undefined);
 
   const start = () => {
-    if (!file) return;
+    if (!file || !cid) return;
     const form = new FormData();
     // Text fields first: the server reads them before streaming the file.
-    if (cid) form.append("case_id", cid);
+    form.append("case_id", cid);
     if (name) form.append("name", name);
     if (hostname) form.append("hostname", hostname);
     if (password) form.append("password", password);
@@ -113,7 +113,7 @@ function UploadDialog({ caseId, onClose, onDone }: { caseId?: string; onClose: (
         onClose();
       }}
       footer={
-        <button className="primary" disabled={!file || progress !== null} onClick={start}>
+        <button className="primary" disabled={!file || !cid || progress !== null} onClick={start}>
           Importer et analyser
         </button>
       }
@@ -145,17 +145,7 @@ function UploadDialog({ caseId, onClose, onDone }: { caseId?: string; onClose: (
             Mot de passe <span className="hint">si l'archive est chiffrée</span>
             <input value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" />
           </label>
-          <label className="field">
-            Dossier
-            <select value={cid} onChange={(e) => setCid(e.target.value)}>
-              <option value="">Aucun</option>
-              {cases.data?.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <CaseSelect value={cid} onChange={setCid} />
         </div>
         {progress !== null && (
           <div className="stack-s">

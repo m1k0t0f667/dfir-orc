@@ -140,7 +140,7 @@ function Triage({
       .run(() =>
         api.post<{ updated: number }>("/findings/triage", {
           ...(one
-            ? { finding_ids: [one.id] }
+            ? { finding_ids: [one.id], ...target }
             : { rule: { engine: rule.engine, rule_title: rule.rule, ...target } }),
           status: status !== initial.status ? (status ?? undefined) : undefined,
           assignee_id: assignee !== initial.assignee ? assignee : undefined,

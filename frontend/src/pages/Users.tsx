@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api } from "../api";
 import { useAuth } from "../auth";
+import { AuditTable } from "../components/AuditTable";
 import { ErrorNote, Modal, fmtAgo, fmtDate, useAction, useLoad } from "../components/ui";
 import { Role, User } from "../types";
 
@@ -67,10 +68,6 @@ export default function UsersPage() {
   const [editing, setEditing] = useState<User | "new" | null>(null);
   const [tab, setTab] = useState<"users" | "audit">("users");
   const { data, error, reload } = useLoad(() => api.get<User[]>("/users"), []);
-  const audit = useLoad(
-    () => api.get<{ id: number; username: string; action: string; target: string; details: any; created_at: string }[]>("/audit"),
-    [tab],
-  );
   const act = useAction();
   return (
     <div className="stack">
@@ -137,31 +134,12 @@ export default function UsersPage() {
           </table>
         </section>
       ) : (
-        <section className="panel table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Date</th>
-                <th>Utilisateur</th>
-                <th>Action</th>
-                <th>Cible</th>
-                <th>Détails</th>
-              </tr>
-            </thead>
-            <tbody>
-              {audit.data?.map((a) => (
-                <tr key={a.id}>
-                  <td className="small nowrap">{fmtDate(a.created_at)}</td>
-                  <td>{a.username || "—"}</td>
-                  <td className="mono small">{a.action}</td>
-                  <td className="small">{a.target}</td>
-                  <td className="mono small" style={{ maxWidth: 420, overflowWrap: "anywhere" }}>
-                    {Object.keys(a.details ?? {}).length ? JSON.stringify(a.details) : ""}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <section className="panel">
+          <p className="muted small">
+            Les actions sur les preuves n'apparaissent ici qu'avec des numéros. Les noms et chemins sont dans le journal de chaque dossier (menu
+            « … » du dossier), effacé avec lui.
+          </p>
+          <AuditTable path="/audit" />
         </section>
       )}
       {editing && (

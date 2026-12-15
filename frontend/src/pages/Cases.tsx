@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
+import { AuditTable } from "../components/AuditTable";
 import { DeleteCaseDialog, DeletionsPanel } from "../components/Deletions";
 import FindingsPanel from "../components/Findings";
 import { Icon } from "../components/icons";
@@ -52,11 +53,29 @@ function CaseDialog({ initial, onClose, onSaved }: { initial?: Case; onClose: ()
   );
 }
 
+const converting = (c: Case) => c.state !== "ready" && !c.state_error;
+
+/** A case from an older version whose evidence is not in its own database yet. */
+function CaseState({ c }: { c: Case }) {
+  if (c.state_error)
+    return (
+      <div className="notice err">
+        <b>La conversion du dossier a échoué.</b> {c.state_error}. Ses données d'origine sont conservées ; un nouvel essai a lieu à chaque
+        démarrage du serveur.
+      </div>
+    );
+  return (
+    <div className="notice">
+      <b>Conversion en cours.</b> Les données de ce dossier sont copiées dans sa propre base. Il s'ouvrira dès la fin de la copie.
+    </div>
+  );
+}
+
 export default function Cases() {
   const { can } = useAuth();
   const nav = useNavigate();
   const [creating, setCreating] = useState(false);
-  const { data, error } = useLoad(() => api.get<Case[]>("/cases"), []);
+  const { data, error } = useLoad(() => api.get<Case[]>("/cases"), [], { pollMs: 3000, pollWhile: (d) => d.some(converting) });
   return (
     <Pane
       flush
@@ -96,10 +115,12 @@ export default function Cases() {
                       {c.description && <div className="muted small">{c.description.slice(0, 120)}</div>}
                     </td>
                     <td>
-                      <span className={`badge ${c.status === "open" ? "warn" : ""}`}>{c.status === "open" ? "Ouvert" : "Clos"}</span>
+                      <span className={`badge ${c.status === "open" ? "warn" : ""}`}>{c.status === "open" ? "Ouvert" : "Clos"}</span>{" "}
+                      {c.state !== "ready" &&
+                        (c.state_error ? <span className="badge err">Conversion échouée</span> : <span className="badge busy">Conversion</span>)}
                     </td>
-                    <td className="num">{c.collections}</td>
-                    <td className="num">{c.collectors}</td>
+                    <td className="num">{c.state === "ready" ? c.collections : "—"}</td>
+                    <td className="num">{c.state === "ready" ? c.collectors : "—"}</td>
                     <td className="num">{c.critical ? <SevCount s="critical" n={c.critical} /> : "—"}</td>
                     <td className="num">{c.high ? <SevCount s="high" n={c.high} /> : "—"}</td>
                     <td className="nowrap">
@@ -191,18 +212,26 @@ export function CaseDetail() {
   const [editing, setEditing] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [auditing, setAuditing] = useState(false);
   const [params, setParams] = useSearchParams();
   const asked = params.get("tab") ?? "";
   const tab: CaseView = asked in caseViews ? (asked as CaseView) : "overview";
   const pivot = (q: string, type: string) => setParams({ tab: "pivot", q, type });
-  const { data, error, reload } = useLoad(() => api.get<Case>(`/cases/${id}`), [id]);
-  const colls = useLoad(() => api.get<Collection[]>("/collections", { case_id: id }), [id]);
+  const { data, error, reload } = useLoad(() => api.get<Case>(`/cases/${id}`), [id], { pollMs: 3000, pollWhile: converting });
+  const ready = data?.id === Number(id) && data.state === "ready";
+  const colls = useLoad(() => (ready ? api.get<Collection[]>("/collections", { case_id: id }) : Promise.resolve([])), [id, ready]);
   const hosts = (colls.data ?? []).map((c) => ({ id: c.id, label: c.hostname || c.name }));
   const act = useAction();
   if (!data || data.id !== Number(id))
     return (
       <Pane head={<PaneHead title="Dossier" back={{ to: "/cases", label: "Tous les dossiers" }} />}>
         <ErrorNote error={error} />
+      </Pane>
+    );
+  if (!ready)
+    return (
+      <Pane head={<PaneHead title={data.name} back={{ to: "/cases", label: "Tous les dossiers" }} />}>
+        <CaseState c={data} />
       </Pane>
     );
   const closed = data.status === "closed";
@@ -233,6 +262,7 @@ export function CaseDetail() {
       : []),
     ...(can("admin")
       ? ([
+          { label: "Journal du dossier…", onSelect: () => setAuditing(true) },
           {
             label: "Supprimer le dossier…",
             danger: true,
@@ -311,6 +341,11 @@ export function CaseDetail() {
         </Pane>
       )}
       {deleting && <DeleteCaseDialog c={data} onClose={() => setDeleting(false)} onDone={() => nav("/cases")} />}
+      {auditing && (
+        <Modal title="Journal du dossier" wide onClose={() => setAuditing(false)}>
+          <AuditTable path={`/cases/${id}/audit`} />
+        </Modal>
+      )}
       {exporting && <ExportDialog caseId={id!} onClose={() => setExporting(false)} />}
       {editing && (
         <CaseDialog

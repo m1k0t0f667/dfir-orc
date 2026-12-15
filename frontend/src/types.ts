@@ -17,6 +17,9 @@ export interface Case {
   name: string;
   description: string;
   status: "open" | "closed";
+  /** "legacy": evidence not moved yet to the case's own database. */
+  state: "legacy" | "creating" | "ready";
+  state_error: string;
   created_by: string;
   created_at: string;
   collections: number;
@@ -88,7 +91,7 @@ export interface UacOptions {
 
 export interface Collector {
   id: number;
-  case_id: number | null;
+  case_id: number;
   case_name: string;
   name: string;
   tool: "velociraptor" | "orc" | "uac";
@@ -149,14 +152,14 @@ export interface Run {
 
 export interface Collection {
   id: number;
-  case_id: number | null;
+  case_id: number;
   case_name: string;
   name: string;
   original_filename: string;
   format: string;
   hostname: string;
   os: string;
-  status: "uploading" | "uploaded" | "extracting" | "ready" | "failed";
+  status: "uploading" | "uploaded" | "extracting" | "moving" | "ready" | "failed";
   error: string;
   size: number;
   sha256: string;

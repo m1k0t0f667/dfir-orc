@@ -185,7 +185,7 @@ export default function FindingsPanel({ scope, hosts, head }: { scope: FindingSc
       return n;
     });
   const bulk = (status: string) =>
-    act.run(() => api.post<{ updated: number }>("/findings/triage", { finding_ids: [...selected], status })).then((r) => {
+    act.run(() => api.post<{ updated: number }>("/findings/triage", { finding_ids: [...selected], ...target, status })).then((r) => {
       if (!r) return;
       done(`${plural(selected.size, "détection")} : ${triageLabel[status]}.`);
       setSelected(new Set());
