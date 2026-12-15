@@ -517,7 +517,7 @@ function Files({ c }: { c: Collection }) {
   );
 }
 
-const tabs: Record<Tab, string> = { summary: "Résumé", findings: "Détections ouvertes", timeline: "Timeline", files: "Fichiers" };
+const tabs: Record<Tab, string> = { summary: "Résumé", findings: "Détections", timeline: "Timeline", files: "Fichiers" };
 
 export default function CollectionDetail() {
   const { id } = useParams();
@@ -590,6 +590,19 @@ export default function CollectionDetail() {
       </nav>
     </>
   );
+  if (tab === "findings")
+    return (
+      <FindingsPanel
+        key={c.id}
+        scope={{ collectionId: c.id, caseId: c.case_id }}
+        head={
+          <>
+            {head}
+            <ErrorNote error={act.error} />
+          </>
+        }
+      />
+    );
   return (
     <Pane head={head} flush={tab !== "summary"}>
       <ErrorNote error={act.error} />
@@ -599,7 +612,6 @@ export default function CollectionDetail() {
         </div>
       )}
       {tab === "summary" && <Summary c={c} reload={reload} />}
-      {tab === "findings" && <FindingsPanel scope={{ collectionId: c.id, caseId: c.case_id }} />}
       {tab === "timeline" && <Timeline c={c} />}
       {tab === "files" && <Files c={c} />}
     </Pane>

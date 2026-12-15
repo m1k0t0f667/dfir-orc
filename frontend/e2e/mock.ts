@@ -1,0 +1,218 @@
+import { Page, Route } from "@playwright/test";
+import type { Case, Collection, Finding, RuleSummary, Severity, TriageStatus, User } from "../src/types";
+
+// A stand-in for the API, in the browser: same routes, same filters and same
+// triage rules as backend/internal/api/findings.go, on made-up data only
+// (.example domains, RFC 5737 addresses).
+
+const HOSTS = ["SRV-IIS01", "PC-COMPTA-07", "SRV-DC01", "SRV-FIC02", "web-prod-02.ateliers-morvan.example"];
+
+type Seed = [Severity, string, string, number, number[], string, string, string, TriageStatus?];
+const SEEDS: Seed[] = [
+  ["critical", "yara", "Web shell ASPX créé sous inetpub", 2, [0], "2026-12-03T21:47:12Z", "2026-12-03T21:52:40Z", "C:\\inetpub\\wwwroot\\intranet\\uploads\\img_0412.aspx"],
+  ["critical", "hayabusa", "Shadow Copies Deletion Using Operating Systems Utilities", 3, [3, 2], "2026-12-04T02:11:08Z", "2026-12-04T02:11:31Z", "vssadmin.exe"],
+  ["critical", "chainsaw", "LSASS Process Memory Access via Comsvcs", 1, [2], "2026-12-04T00:38:55Z", "2026-12-04T00:38:55Z", "rundll32.exe → lsass.exe"],
+  ["critical", "ioc", "IOC : 203.0.113.47", 41, [0, 1, 4], "2026-12-03T21:44:03Z", "2026-12-04T02:20:17Z", "203.0.113.47:443"],
+  ["high", "hayabusa", "Suspicious Encoded PowerShell Command Line", 7, [0, 1], "2026-12-03T22:03:19Z", "2026-12-04T00:12:44Z", "powershell.exe -nop -w hidden -enc …"],
+  ["high", "hayabusa", "PsExec Service Installation", 4, [1, 2, 3], "2026-12-04T00:31:02Z", "2026-12-04T01:58:49Z", "PSEXESVC"],
+  ["high", "chainsaw", "Security Eventlog Cleared", 2, [2, 3], "2026-12-04T02:24:10Z", "2026-12-04T02:24:58Z", "Security"],
+  ["high", "hayabusa", "External Remote RDP Logon from Public IP", 1, [1], "2026-12-03T23:40:27Z", "2026-12-03T23:40:27Z", "MORVAN\\svc_sauvegarde depuis 198.51.100.23", "in_progress"],
+  ["high", "memory", "Process injecté : exécutable PE en mémoire privée", 1, [1], "2026-12-04T00:12:51Z", "2026-12-04T00:12:51Z", "explorer.exe (PID 4812)"],
+  ["medium", "hayabusa", "Scheduled Task Creation From Potential Suspicious Parent Process With A Rather Long Community Title", 2, [1], "2026-12-03T22:09:33Z", "2026-12-03T22:09:34Z", "\\Microsoft\\Windows\\UpdateOrchestrator\\MajCompta"],
+  ["medium", "chainsaw", "Rclone Execution via Command Line", 6, [3], "2026-12-04T01:02:16Z", "2026-12-04T01:49:03Z", "C:\\ProgramData\\svc\\rclone.exe copy D:\\Partages"],
+  ["medium", "linuxlogs", "Force brute SSH : échecs répétés", 318, [4], "2026-12-02T04:12:00Z", "2026-12-03T19:58:41Z", "sshd : root depuis 203.0.113.0/24"],
+  ["medium", "weblogs", "Suspicious User-Agent", 60, [0, 4], "2026-12-03T20:58:04Z", "2026-12-03T21:46:55Z", "GET /intranet/uploads/"],
+  ["medium", "weblogs", "Module IIS hors des emplacements attendus", 1, [0], "2026-12-03T22:31:00Z", "2026-12-03T22:31:00Z", "applicationHost.config"],
+  ["low", "hayabusa", "Local User Creation", 1, [2], "2026-12-04T00:44:12Z", "2026-12-04T00:44:12Z", "MORVAN\\support_2"],
+  ["low", "chainsaw", "Net.exe Execution", 38, [1, 2, 3], "2026-12-03T22:15:40Z", "2026-12-04T01:12:09Z", "net.exe"],
+  ["low", "linuxlogs", "Sudo Command Execution", 94, [4], "2026-12-01T07:02:11Z", "2026-12-04T06:30:00Z", "/usr/bin/systemctl"],
+];
+const ORDER: Severity[] = ["critical", "high", "medium", "low", "informational"];
+const USERS = ["c.martel", "l.nguyen", "s.okafor"];
+
+function seedFindings(): Finding[] {
+  let id = 0;
+  return SEEDS.flatMap(([severity, engine, rule, n, hosts, first, last, target, status]) =>
+    Array.from({ length: n }, (_, i): Finding => {
+      const h = hosts[i % hosts.length];
+      const [a, b] = [Date.parse(first), Date.parse(last)];
+      return {
+        id: ++id,
+        collection_id: 11 + h,
+        collection_name: `${HOSTS[h]}_2026-12-04`,
+        collection_host: HOSTS[h],
+        engine,
+        ts: new Date(n > 1 ? a + ((b - a) * i) / (n - 1) : a).toISOString(),
+        severity,
+        rule_title: rule,
+        rule_id: `regle-${engine}-${n}`,
+        host: HOSTS[h],
+        target,
+        data: { Computer: HOSTS[h], Details: { Target: target, User: "MORVAN\\support_2" }, Tags: ["attack.t1003", "attack.credential_access"] },
+        fingerprint: `f${id}`,
+        triage_status: status ?? "new",
+        triage_note: "",
+        assignee_id: null,
+        assignee: "",
+        triage_updated_at: null,
+        triage_updated_by: "",
+      };
+    }),
+  );
+}
+
+export interface Mock {
+  findings: Finding[];
+  /** Bodies sent by the page, in order. */
+  sent: { method: string; path: string; body: any }[];
+  /** Milliseconds to hold the answer to a request. */
+  delay: (url: URL) => number;
+  fail: (url: URL) => boolean;
+}
+
+export async function mockApi(page: Page, role: User["role"] = "admin"): Promise<Mock> {
+  const mock: Mock = { findings: seedFindings(), sent: [], delay: () => 0, fail: () => false };
+  const suppressions: any[] = [];
+  const cases: Case[] = [
+    ["INC-2026-058 — Rançongiciel, Ateliers Morvan", "open", 5],
+    ["INC-2026-061 — Messagerie compromise, cabinet Roussel", "open", 2],
+    ["Poste nomade perdu puis retrouvé à la gare de Besançon, vérification avant remise en service", "open", 1],
+    ["INC-2026-049 — Hameçonnage ciblé, direction financière", "closed", 4],
+  ].map(([name, status, collections], i) => ({
+    id: i + 1,
+    name: name as string,
+    description: i ? "" : "Chiffrement constaté le 4 décembre à 6 h sur le serveur de fichiers.",
+    status: status as Case["status"],
+    created_by: "c.martel",
+    created_at: "2026-12-04T07:42:00Z",
+    collections: collections as number,
+    collectors: 2,
+    critical: i === 0 ? 47 : 0,
+    high: i < 2 ? 3 : 0,
+  }));
+  const collections = HOSTS.map((h, i) => ({
+    id: 11 + i,
+    case_id: 1,
+    case_name: cases[0].name,
+    name: `${h}_2026-12-04`,
+    original_filename: `${h}.zip`,
+    format: i === 4 ? "uac" : "orc",
+    hostname: h,
+    os: i === 4 ? "linux" : "windows",
+    status: "ready",
+    error: "",
+    size: 7.1e8,
+    sha256: "",
+    uploaded_by: "c.martel",
+    created_at: "2026-12-04T09:12:00Z",
+    findings: { critical: 2, high: 4, medium: 9, low: 12 },
+    events: 412877,
+    active_runs: 0,
+    runs: [],
+  })) as Collection[];
+
+  const select = (path: string, q: URLSearchParams) => {
+    const [, kind, id] = path.split("/");
+    const sev = q.getAll("severity");
+    const status = q.getAll("status");
+    const text = (q.get("q") ?? "").toLowerCase();
+    const by = q.get("assignee");
+    const open = ["new", "in_progress", "true_positive"];
+    return mock.findings.filter(
+      (f) =>
+        (kind === "cases" ? id === "1" : f.collection_id === Number(id)) &&
+        (!q.get("collection_id") || f.collection_id === Number(q.get("collection_id"))) &&
+        (!sev.length || sev.includes(f.severity)) &&
+        (!q.get("engine") || f.engine === q.get("engine")) &&
+        (!q.get("rule") || f.rule_title === q.get("rule")) &&
+        (!text || [f.rule_title, f.target, f.host, JSON.stringify(f.data)].some((x) => x.toLowerCase().includes(text))) &&
+        (!by || (by === "none" ? !f.assignee_id : f.assignee_id === (by === "me" ? 1 : Number(by)))) &&
+        (status[0] === "all" || (status.length ? status : open).includes(f.triage_status)),
+    );
+  };
+
+  const answer = (method: string, path: string, q: URLSearchParams, body: any): unknown => {
+    if (path === "/auth/me") return { id: 1, username: USERS[0], role };
+    if (path === "/cases") return cases;
+    if (/^\/cases\/\d+$/.test(path)) return cases.find((c) => c.id === Number(path.slice(7)));
+    if (path === "/collections") return q.get("case_id") && q.get("case_id") !== "1" ? [] : collections;
+    if (/^\/collections\/\d+$/.test(path)) return collections.find((c) => c.id === Number(path.slice(13)));
+    if (path === "/deletions") return { items: [], orphans: [] };
+    if (path === "/users/directory") return USERS.map((username, i) => ({ id: i + 1, username }));
+    if (path === "/dashboard")
+      return {
+        open_cases: 3,
+        collections: 5,
+        collectors: 2,
+        active_jobs: 0,
+        severities: { critical: 47, high: 15 },
+        top_findings: [{ collection_id: 13, collection: "x", hostname: HOSTS[2], rule: "PsExec Service Installation", engine: "hayabusa", severity: "high", count: 1 }],
+        sources: { total: 14, updates_available: 2, errors: 0, not_installed: 0 },
+        last_auto_update: "2026-12-15T06:00:00Z",
+      };
+    if (path.endsWith("/timeline")) return { total: 0, total_capped: false, max_depth: 10000, items: [] };
+    if (path.endsWith("/findings/summary")) {
+      const groups = new Map<string, RuleSummary>();
+      const hosts = new Map<string, Set<number>>();
+      for (const f of select(path, q)) {
+        const k = [f.rule_title, f.engine, f.severity].join("|");
+        const g = groups.get(k) ?? { rule: f.rule_title, engine: f.engine, severity: f.severity, count: 0, open: 0, hosts: 0, first: f.ts, last: f.ts };
+        g.count++;
+        g.first = f.ts! < g.first! ? f.ts : g.first;
+        g.last = f.ts! > g.last! ? f.ts : g.last;
+        g.hosts = (hosts.get(k) ?? hosts.set(k, new Set()).get(k)!).add(f.collection_id).size;
+        groups.set(k, g);
+      }
+      return [...groups.values()].sort((a, b) => ORDER.indexOf(a.severity) - ORDER.indexOf(b.severity));
+    }
+    if (path === "/findings/triage") {
+      const hit = mock.findings.filter((f) =>
+        body.finding_ids
+          ? body.finding_ids.includes(f.id)
+          : f.rule_title === body.rule.rule_title && f.engine === body.rule.engine && (body.rule.case_id === 1 || f.collection_id === body.rule.collection_id),
+      );
+      for (const f of hit) {
+        if (body.status) f.triage_status = body.status;
+        if (body.note !== undefined) f.triage_note = body.note;
+        if (body.assignee_id !== undefined) [f.assignee_id, f.assignee] = [body.assignee_id || null, USERS[body.assignee_id - 1] ?? ""];
+        f.triage_updated_at = "2026-12-15T10:00:00Z";
+        f.triage_updated_by = USERS[0];
+      }
+      return { updated: hit.length };
+    }
+    if (path.endsWith("/findings")) {
+      const items = select(path, q);
+      items.sort((a, b) =>
+        q.get("sort") === "time"
+          ? a.ts!.localeCompare(b.ts!)
+          : ORDER.indexOf(a.severity) - ORDER.indexOf(b.severity) || b.ts!.localeCompare(a.ts!),
+      );
+      const [limit, offset] = [Number(q.get("limit") ?? 100), Number(q.get("offset") ?? 0)];
+      return { total: items.length, items: items.slice(offset, offset + limit) };
+    }
+    if (path === "/suppressions") {
+      if (method === "GET") return suppressions;
+      const id = suppressions.length + 1;
+      const hit = mock.findings.filter((f) => f.rule_title === body.rule_title && f.engine === body.engine && f.triage_status === "new");
+      for (const f of hit) f.triage_status = "suppressed";
+      suppressions.push({ ...body, id, case_name: cases[0].name, created_by: USERS[0], created_at: "2026-12-15T10:00:00Z", matches: hit.length });
+      return { id };
+    }
+    return [];
+  };
+
+  await page.route("**/api/**", async (route: Route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const path = url.pathname.replace(/^\/api/, "");
+    const body = req.postDataJSON();
+    if (req.method() !== "GET") mock.sent.push({ method: req.method(), path, body });
+    const ms = mock.delay(url);
+    if (ms) await new Promise((r) => setTimeout(r, ms));
+    if (mock.fail(url)) return route.fulfill({ status: 500, json: { error: "base de données indisponible" } }).catch(() => undefined);
+    const data = answer(req.method(), path, url.searchParams, body);
+    // The page may have left meanwhile.
+    return (data === undefined ? route.fulfill({ status: 404, json: { error: "introuvable" } }) : route.fulfill({ json: data })).catch(() => undefined);
+  });
+  return mock;
+}

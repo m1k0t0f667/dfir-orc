@@ -6,6 +6,13 @@ Plateforme web (Go + React, PostgreSQL, Docker) pour **générer des collecteurs
 
 Tout ce dont dépendent la collecte et la détection (binaires, règles, définitions de collecte) est géré comme des **sources versionnées mises à jour automatiquement** : une nouvelle règle Sigma, une nouvelle version de Hayabusa ou un nouvel artefact Velociraptor est pris en compte sans reconstruire l'image ni redémarrer.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/detections-sombre.png">
+  <img src="docs/images/detections-clair.png" alt="Détections d'un dossier : les règles à gauche, groupées par sévérité, la preuve et le tri à droite">
+</picture>
+
+*Les détections d'un dossier, données fictives. L'interface suit le thème clair ou sombre du système.*
+
 ## Démarrage
 
 ```sh
@@ -29,7 +36,7 @@ make push IMAGE=registry.example.com/dfirlab TAG=1.0   # linux/amd64 + linux/arm
 
 ### Intégration continue
 
-Le workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) lance `go vet`, les tests Go (dont les tests d'intégration sur un PostgreSQL 18 jetable), la compilation du serveur MCP pour toutes les plateformes, et le build du frontend. Il construit ensuite l'image pour linux/amd64 et linux/arm64 :
+Le workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) lance `go vet`, les tests Go (dont les tests d'intégration sur un PostgreSQL 18 jetable), la compilation du serveur MCP pour toutes les plateformes, le build du frontend et ses tests de bout en bout (`npm run e2e`, API simulée et données fictives). Il construit ensuite l'image pour linux/amd64 et linux/arm64 :
 
 - sur une pull request ouverte depuis ce dépôt, l'image est construite sans *seed* et publiée sur `ghcr.io/m1k0t0f667/dfir-orc` sous les tags `pr-<numéro>` et `sha-…` (une pull request venant d'un fork est construite mais pas publiée) ;
 - sur `main`, un tag `v*` ou un lancement manuel, l'image complète est publiée (tags `latest`, `main`, `sha-…`, et `1.2.3` / `1.2` pour un tag `v1.2.3`).
@@ -115,11 +122,13 @@ Chaque vue travaille sur toutes les machines à la fois :
 
 **Tri des détections** : statut (à traiter, en cours, vrai positif, faux positif, bénin), analyste assigné et commentaire, par détection, par sélection ou pour toute une règle. Une règle bruyante peut être *masquée* pour un dossier (ou toute la plateforme, par un administrateur) : ses détections présentes et futures sortent de la liste à traiter, rien n'est effacé, et la règle se réactive à tout moment. Le tri est rattaché à une empreinte stable de la détection : il survit aux relances d'analyse et aux mises à jour de règles. Les compteurs n'affichent que les détections ouvertes.
 
+La liste et la preuve sont côte à côte : `J` et `K` (ou les flèches) passent d'une règle à l'autre, `/` cherche et surligne ce qu'on cherche. La barre de période place chaque règle entre la première et la dernière détection de la liste. Le bouton annonce toujours le nombre de détections concernées avant d'appliquer un tri. Les filtres et la règle ouverte sont dans l'adresse : un lien envoyé à un collègue ouvre la même vue. Toutes les touches : [`frontend/README.md`](frontend/README.md#clavier).
+
 **Rapport d'incident** : « Rapport », dans la barre latérale du dossier, produit une page imprimable (enregistrable en PDF depuis le navigateur). « Rapport en Markdown », dans le menu « … », donne le même rapport à éditer. Il reprend les détections triées *vrai positif* : synthèse par gravité et période d'activité, machines et empreintes SHA-256 des collectes, détections par règle avec les notes d'analyse, chronologie, IOC du dossier (et IOC globaux ayant trouvé une correspondance) neutralisés (`hxxp`, `[.]`), puis moteurs et versions de règles utilisés. Tant que des détections restent à qualifier, le rapport est marqué « provisoire ». Chaque génération est journalisée.
 
 **Partage des IOC** : « Exporter les IOC » (vue IOC ou menu « … ») produit un événement MISP (distribution « votre organisation », tag TLP) ou un bundle STIX 2.1 (indicateurs, marquage TLP, rapport). Seuls les indicateurs sortent : ni machines, ni événements, ni détections ; les comptes utilisateurs sont exclus sauf demande. Les UUID sont stables : réexporter un dossier met à jour le même événement dans MISP. En sens inverse, un événement MISP ou un bundle STIX reçu se colle ou se charge dans « Ajouter des IOC ».
 
-Les choix d'architecture sont consignés dans [`docs/adr/`](docs/adr/README.md).
+Les choix d'architecture sont consignés dans [`docs/adr/`](docs/adr/README.md), la direction de l'interface dans [`docs/design/`](docs/design/refonte-ui/direction.md).
 
 ### Suppression définitive
 
