@@ -3,7 +3,10 @@ import { SEVERITIES, Severity } from "../types";
 
 // ------------------------------------------------------------------ hooks
 
-/** Loads data and optionally re-polls while `pollWhile` returns true. */
+/**
+ * Loads data and optionally re-polls while `pollWhile` returns true. Only the
+ * last request counts: an answer that arrives late never replaces a newer one.
+ */
 export function useLoad<T>(
   fn: () => Promise<T>,
   deps: unknown[],
@@ -17,17 +20,23 @@ export function useLoad<T>(
   const optsRef = useRef(opts);
   optsRef.current = opts;
 
+  const last = useRef(0);
+
   const reload = useCallback(async () => {
+    const n = ++last.current;
+    const latest = () => n === last.current;
     try {
       const d = await fnRef.current();
-      setData(d);
-      setError(null);
+      if (latest()) {
+        setData(d);
+        setError(null);
+      }
       return d;
     } catch (e: any) {
-      setError(e?.message ?? String(e));
+      if (latest()) setError(e?.message ?? String(e));
       return null;
     } finally {
-      setLoading(false);
+      if (latest()) setLoading(false);
     }
   }, []);
 
@@ -51,6 +60,16 @@ export function useLoad<T>(
   }, deps);
 
   return { data, error, loading, reload, setData };
+}
+
+/** `value`, once it has stopped changing for `ms`. */
+export function useSettled<T>(value: T, ms: number): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const t = window.setTimeout(() => setSettled(value), ms);
+    return () => window.clearTimeout(t);
+  }, [value, ms]);
+  return settled;
 }
 
 /** Runs an action, tracking its pending state and error. */
@@ -80,6 +99,13 @@ export function fmtDate(s?: string | null): string {
   if (!s) return "—";
   const d = new Date(s);
   return isNaN(d.getTime()) ? s : dtf.format(d) + " UTC";
+}
+
+/** Sortable UTC form, to the second: what evidence lists show. */
+export function fmtIso(s?: string | null): string {
+  if (!s) return "—";
+  const d = new Date(s);
+  return isNaN(d.getTime()) ? s : d.toISOString().slice(0, 19).replace("T", " ");
 }
 
 export function fmtAgo(s?: string | null): string {
@@ -541,6 +567,26 @@ export function Pager({
         </>
       )}
     </nav>
+  );
+}
+
+/** Text with every occurrence of the search highlighted. */
+export function Highlight({ text, q }: { text: string; q: string }) {
+  const needle = q.trim().toLowerCase();
+  const hay = text.toLowerCase();
+  // Lowercasing can change the length of some scripts: the offsets would be wrong.
+  if (needle.length < 2 || hay.length !== text.length) return <>{text}</>;
+  const out: ReactNode[] = [];
+  let from = 0;
+  for (let at = hay.indexOf(needle); at >= 0; at = hay.indexOf(needle, from)) {
+    out.push(text.slice(from, at), <mark key={at}>{text.slice(at, at + needle.length)}</mark>);
+    from = at + needle.length;
+  }
+  return (
+    <>
+      {out}
+      {text.slice(from)}
+    </>
   );
 }
 

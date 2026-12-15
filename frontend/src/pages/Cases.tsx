@@ -263,7 +263,19 @@ export function CaseDetail() {
   );
   return (
     <>
-      {tab === "overview" ? (
+      {tab === "findings" ? (
+        <FindingsPanel
+          key={id}
+          scope={{ caseId: Number(id) }}
+          hosts={hosts}
+          head={
+            <>
+              {head}
+              <ErrorNote error={act.error} />
+            </>
+          }
+        />
+      ) : tab === "overview" ? (
         <Pane head={head}>
           <div className="stack">
             <ErrorNote error={act.error} />
@@ -285,7 +297,6 @@ export function CaseDetail() {
       ) : (
         <Pane head={head} flush>
           <ErrorNote error={act.error} />
-          {tab === "findings" && <FindingsPanel scope={{ caseId: Number(id) }} hosts={hosts} />}
           {tab === "timeline" && <CaseTimeline caseId={Number(id)} hosts={hosts} initialQuery={params.get("q") ?? ""} />}
           {tab === "pivot" && (
             <CasePivot

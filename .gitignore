@@ -6,3 +6,6 @@ frontend/dist/
 
 # Rapports d'incident (données sensibles, hors dépôt)
 /investigations/
+
+# Tests de bout en bout du front
+frontend/test-results/

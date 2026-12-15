@@ -1,6 +1,6 @@
 # Refonte de l'interface : direction
 
-Ce document garde l'étude : audit, références, tokens et plan. La décision et ses conséquences sont dans l'[ADR 0022](../../adr/0022-dossier-espace-de-travail.md).
+Ce document garde l'étude : audit, références, tokens et plan. La décision et ses conséquences sont dans l'[ADR 0022](../../adr/0022-dossier-espace-de-travail.md), les règles à suivre en codant dans [`frontend/README.md`](../../../frontend/README.md).
 
 - **Statut** : direction validée le 15 décembre 2026 (jaune en surligneur seulement, lignes de 32 px). Les étapes 1 à 3 sont faites, les suivantes sont prévues.
 - **Maquette** : [maquette.html](maquette.html), à télécharger puis ouvrir dans un navigateur. Elle montre aussi ce qui reste à faire.
