@@ -1,7 +1,10 @@
-import { useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import FindingsPanel from "../components/Findings";
+import { Icon } from "../components/icons";
+import { Menu, MenuItem } from "../components/Menu";
+import { Pane, PaneHead } from "../components/Shell";
 import { useAuth } from "../auth";
 import {
   Drawer,
@@ -24,6 +27,7 @@ import {
 } from "../components/ui";
 import { Collection, Run, SEVERITIES, TimelineEvent } from "../types";
 import { formatLabel } from "./Collections";
+import { useWorkspace } from "../workspace";
 
 type Tab = "summary" | "findings" | "timeline" | "files";
 
@@ -513,92 +517,91 @@ function Files({ c }: { c: Collection }) {
   );
 }
 
+const tabs: Record<Tab, string> = { summary: "Résumé", findings: "Détections ouvertes", timeline: "Timeline", files: "Fichiers" };
+
 export default function CollectionDetail() {
   const { id } = useParams();
   const { can } = useAuth();
   const nav = useNavigate();
+  const { enter, setInCollection } = useWorkspace();
   const [params, setParams] = useSearchParams();
-  const tab = (params.get("tab") as Tab) || "summary";
+  const asked = params.get("tab") ?? "";
+  const tab: Tab = asked in tabs ? (asked as Tab) : "summary";
   const act = useAction();
   const { data, error, reload } = useLoad(() => api.get<Collection>(`/collections/${id}`), [id], {
     pollMs: 3000,
     pollWhile: (d) => ["uploading", "uploaded", "extracting"].includes(d.status) || d.active_runs > 0,
   });
-  if (!data) return <ErrorNote error={error} />;
+  // A collection is worked on inside its case: the sidebar follows.
+  const caseId = data?.case_id ?? null;
+  useEffect(() => {
+    if (!caseId) return;
+    enter(caseId);
+    setInCollection(true);
+    return () => setInCollection(false);
+  }, [caseId, enter, setInCollection]);
+  const back = caseId ? { to: `/cases/${caseId}`, label: "Machines et collectes du dossier" } : { to: "/collections", label: "Toutes les collectes" };
+  if (!data || data.id !== Number(id))
+    return (
+      <Pane head={<PaneHead title="Collecte" back={back} />}>
+        <ErrorNote error={error} />
+      </Pane>
+    );
   const c = data;
-  const setTab = (t: Tab) => {
-    params.set("tab", t);
-    if (t !== "findings") params.delete("rule");
-    setParams(params);
-  };
   const total = Object.values(c.findings).reduce((a, b) => a + (b ?? 0), 0);
+  const counts: Partial<Record<Tab, number>> = { findings: total, timeline: c.events };
+  const actions: MenuItem[] = [
+    {
+      label: "Ré-extraire et relancer les analyses…",
+      onSelect: () =>
+        window.confirm("Ré-extraire l'archive et relancer toutes les analyses ?") &&
+        act.run(() => api.post(`/collections/${c.id}/analyze`, { reingest: true })).then(reload),
+    },
+    "separator",
+    {
+      label: "Supprimer la collecte…",
+      danger: true,
+      onSelect: () =>
+        window.confirm("Supprimer définitivement la collecte, ses fichiers et ses résultats ? Les analyses en cours sont arrêtées.") &&
+        act.run(() => api.del(`/collections/${c.id}`).then(() => true)).then((ok) => ok && nav(back.to)),
+    },
+  ];
+  const head = (
+    <>
+      <PaneHead title={c.name} back={back}>
+        <span className="muted ellipsis">
+          {c.hostname || "Machine inconnue"}, {formatLabel[c.format] ?? c.format}
+        </span>
+        <span className="spacer" />
+        {c.status === "ready" && c.active_runs > 0 ? <Status s="running" label="Analyse en cours" /> : <Status s={c.status} />}
+        {can("analyst") && (
+          <Menu label="Actions de la collecte" items={actions}>
+            <Icon n="more" />
+          </Menu>
+        )}
+      </PaneHead>
+      <nav className="pane-bar tabs" aria-label="Vues de la collecte">
+        {(Object.keys(tabs) as Tab[]).map((t) => (
+          <button key={t} className={tab === t ? "on" : ""} aria-current={tab === t ? "page" : undefined} onClick={() => setParams({ tab: t })}>
+            {tabs[t]}
+            {!!counts[t] && <span className="count">{counts[t]!.toLocaleString("fr-FR")}</span>}
+          </button>
+        ))}
+      </nav>
+    </>
+  );
   return (
-    <div className="stack">
-      <div className="page-head">
-        <div>
-          <Link to="/collections" className="small">
-            Collectes
-          </Link>
-          <h1>{c.name}</h1>
-          <p>
-            {c.hostname || "Machine inconnue"} — {formatLabel[c.format] ?? c.format}
-            {c.case_name && (
-              <>
-                {" "}
-                — dossier <Link to={`/cases/${c.case_id}`}>{c.case_name}</Link>
-              </>
-            )}
-          </p>
-        </div>
-        <div className="spacer row">
-          {c.status === "ready" && c.active_runs > 0 ? <Status s="running" label="Analyse en cours" /> : <Status s={c.status} />}
-          {can("analyst") && (
-            <button
-              onClick={() =>
-                window.confirm("Ré-extraire l'archive et relancer toutes les analyses ?") &&
-                act.run(() => api.post(`/collections/${c.id}/analyze`, { reingest: true })).then(reload)
-              }
-            >
-              Ré-extraire
-            </button>
-          )}
-          {can("analyst") && (
-            <button
-              className="danger"
-              onClick={() =>
-                window.confirm("Supprimer définitivement la collecte, ses fichiers et ses résultats ? Les analyses en cours sont arrêtées.") &&
-                act.run(() => api.del(`/collections/${c.id}`)).then((d) => d !== undefined && nav("/collections"))
-              }
-            >
-              Supprimer
-            </button>
-          )}
-        </div>
-      </div>
+    <Pane head={head} flush={tab !== "summary"}>
       <ErrorNote error={act.error} />
       {c.status === "failed" && (
         <div className="notice err">
           <b>L'extraction a échoué.</b> {c.error}
         </div>
       )}
-      <div className="tabs" role="tablist">
-        <button className={tab === "summary" ? "on" : ""} onClick={() => setTab("summary")}>
-          Résumé
-        </button>
-        <button className={tab === "findings" ? "on" : ""} onClick={() => setTab("findings")}>
-          Détections ouvertes ({total.toLocaleString("fr-FR")})
-        </button>
-        <button className={tab === "timeline" ? "on" : ""} onClick={() => setTab("timeline")}>
-          Timeline ({c.events.toLocaleString("fr-FR")})
-        </button>
-        <button className={tab === "files" ? "on" : ""} onClick={() => setTab("files")}>
-          Fichiers
-        </button>
-      </div>
       {tab === "summary" && <Summary c={c} reload={reload} />}
       {tab === "findings" && <FindingsPanel scope={{ collectionId: c.id, caseId: c.case_id }} />}
       {tab === "timeline" && <Timeline c={c} />}
       {tab === "files" && <Files c={c} />}
-    </div>
+    </Pane>
   );
 }

@@ -219,7 +219,7 @@ export default function SigmaPage() {
     <div className="stack">
       <div className="page-head">
         <div>
-          <h1>Règles Sigma</h1>
+          <h1 className="sr-only">Règles Sigma</h1>
           <p>
             Règles maison ou importées (nouvelle CVE, règle d'un CERT), appliquées à côté des règles plateforme et des{" "}
             <Link to="/sources">sources Sigma</Link> : journaux web (Apache, nginx, IIS), journaux Linux, et journaux Windows EVTX via Chainsaw. Une

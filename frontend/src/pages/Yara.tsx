@@ -95,7 +95,7 @@ export default function YaraPage() {
     <div className="stack">
       <div className="page-head">
         <div>
-          <h1>Règles YARA</h1>
+          <h1 className="sr-only">Règles YARA</h1>
           <p>
             Compilées avec les <Link to="/sources">sources YARA</Link> en un seul jeu, appliqué aux fichiers des collectes. Embarquables dans un
             collecteur DFIR-ORC.

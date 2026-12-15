@@ -75,7 +75,7 @@ export default function Collectors() {
     <div className="stack">
       <div className="page-head">
         <div>
-          <h1>Collecteurs</h1>
+          <h1 className="sr-only">Collecteurs</h1>
           <p>
             À lancer sur les machines à investiguer. L'archive produite s'importe dans <Link to="/collections">Collectes</Link>.
           </p>

@@ -1,8 +1,10 @@
 import { FormEvent, useState } from "react";
-import { NavLink, Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes } from "react-router-dom";
 import { useAuth } from "./auth";
 import { api } from "./api";
-import { ErrorNote, Modal, useAction, useLoad } from "./components/ui";
+import { Frame, Zone } from "./components/Shell";
+import { ErrorNote, Modal, useAction } from "./components/ui";
+import { WorkspaceProvider } from "./workspace";
 import Dashboard from "./pages/Dashboard";
 import Cases, { CaseDetail } from "./pages/Cases";
 import Collectors, { CollectorDetail } from "./pages/Collectors";
@@ -94,76 +96,69 @@ function PasswordDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-const roleLabel = { admin: "Administrateur", analyst: "Analyste", viewer: "Lecteur" };
-
 function Shell() {
-  const { user, logout, can } = useAuth();
+  const { can } = useAuth();
   const [pw, setPw] = useState(false);
-  const dash = useLoad(() => api.get<{ sources: { updates_available: number } }>("/dashboard"), [], { pollMs: 60000 });
-  const updates = dash.data?.sources.updates_available ?? 0;
   return (
-    <div className="shell">
-      <nav className="rail" aria-label="Navigation principale">
-        <div className="brand">
-          <img src="/icon.svg" alt="" />
-          DFIR Lab
-        </div>
-        <NavLink to="/" end>
-          Tableau de bord
-        </NavLink>
-        <NavLink to="/cases">Dossiers</NavLink>
-        <div className="rail-group">Collecte</div>
-        <NavLink to="/collectors">Collecteurs</NavLink>
-        <NavLink to="/library">Bibliothèque</NavLink>
-        <NavLink to="/collections">Collectes</NavLink>
-        <div className="rail-group">Détection</div>
-        <NavLink to="/sources">
-          Sources et mises à jour
-          {updates > 0 && <span className="count">{updates}</span>}
-        </NavLink>
-        <NavLink to="/yara">Règles YARA</NavLink>
-        <NavLink to="/sigma">Règles Sigma</NavLink>
-        <NavLink to="/iocs">IOC</NavLink>
-        <div className="rail-group">Plateforme</div>
-        <NavLink to="/jobs">Tâches</NavLink>
-        {can("admin") && <NavLink to="/users">Utilisateurs</NavLink>}
-        <div className="rail-foot stack-s">
-          <div>
-            <b>{user?.username}</b>
-            <div className="muted">{user && roleLabel[user.role]}</div>
-          </div>
-          <div className="row">
-            <button className="small" onClick={() => setPw(true)}>
-              Mot de passe
-            </button>
-            <button className="small" onClick={logout}>
-              Déconnexion
-            </button>
-          </div>
-        </div>
-      </nav>
-      <main className="main">
+    <WorkspaceProvider>
+      <Frame onPassword={() => setPw(true)}>
         <Routes>
           <Route path="/" element={<Dashboard />} />
           <Route path="/cases" element={<Cases />} />
           <Route path="/cases/:id" element={<CaseDetail />} />
-          <Route path="/collectors" element={<Collectors />} />
-          <Route path="/collectors/new" element={<CollectorBuilder />} />
-          <Route path="/collectors/:id" element={<CollectorDetail />} />
-          <Route path="/collections" element={<Collections />} />
           <Route path="/collections/:id" element={<CollectionDetail />} />
-          <Route path="/library" element={<LibraryPage />} />
-          <Route path="/sources" element={<SourcesPage />} />
-          <Route path="/yara" element={<YaraPage />} />
-          <Route path="/sigma" element={<SigmaPage />} />
-          <Route path="/iocs" element={<IocsPage />} />
-          <Route path="/jobs" element={<JobsPage />} />
-          <Route path="/users" element={can("admin") ? <UsersPage /> : <Navigate to="/" />} />
+          <Route
+            element={
+              <Zone
+                label="Collecte"
+                pages={[
+                  ["/collectors", "Collecteurs"],
+                  ["/library", "Bibliothèque"],
+                  ["/collections", "Collectes"],
+                ]}
+              />
+            }
+          >
+            <Route path="/collectors" element={<Collectors />} />
+            <Route path="/collectors/new" element={<CollectorBuilder />} />
+            <Route path="/collectors/:id" element={<CollectorDetail />} />
+            <Route path="/collections" element={<Collections />} />
+            <Route path="/library" element={<LibraryPage />} />
+          </Route>
+          <Route
+            element={
+              <Zone
+                label="Règles et sources"
+                pages={[
+                  ["/sources", "Sources et mises à jour"],
+                  ["/yara", "Règles YARA"],
+                  ["/sigma", "Règles Sigma"],
+                  ["/iocs", "IOC"],
+                ]}
+              />
+            }
+          >
+            <Route path="/sources" element={<SourcesPage />} />
+            <Route path="/yara" element={<YaraPage />} />
+            <Route path="/sigma" element={<SigmaPage />} />
+            <Route path="/iocs" element={<IocsPage />} />
+          </Route>
+          <Route
+            element={
+              <Zone
+                label="Administration"
+                pages={can("admin") ? [["/jobs", "Tâches"], ["/users", "Utilisateurs"]] : [["/jobs", "Tâches"]]}
+              />
+            }
+          >
+            <Route path="/jobs" element={<JobsPage />} />
+            <Route path="/users" element={can("admin") ? <UsersPage /> : <Navigate to="/" />} />
+          </Route>
           <Route path="*" element={<Navigate to="/" />} />
         </Routes>
-      </main>
+      </Frame>
       {pw && <PasswordDialog onClose={() => setPw(false)} />}
-    </div>
+    </WorkspaceProvider>
   );
 }
 
