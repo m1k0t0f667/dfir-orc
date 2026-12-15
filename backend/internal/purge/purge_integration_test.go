@@ -301,3 +301,50 @@ func TestIntegrationIncompleteThenRetry(t *testing.T) {
 		t.Fatalf("orphans left %v", l)
 	}
 }
+
+// Names are not unique: deleting an item must not blank the audit entries of
+// another item of the same name.
+func TestIntegrationAuditHomonyms(t *testing.T) {
+	s, pool := setup(t)
+	ctx := context.Background()
+	uid := count(t, pool, `INSERT INTO users (username, password_hash, role) VALUES ('ana','x','analyst') RETURNING id`)
+	caseID := count(t, pool, `INSERT INTO cases (name) VALUES ('homonyme') RETURNING id`)
+	collector := func() int64 {
+		id := count(t, pool, `INSERT INTO collectors (case_id, name, tool, os, arch) VALUES ($1,'homonyme','uac','unix','any') RETURNING id`, caseID)
+		exec(t, pool, `INSERT INTO audit_log (action, target, details) VALUES ('collector.create','homonyme',jsonb_build_object('id',$1::bigint))`, id)
+		return id
+	}
+	first, second := collector(), collector()
+	exec(t, pool, `INSERT INTO audit_log (action, target, created_at) VALUES
+		('case.create','homonyme',now()-interval '1 day'), ('case.create','homonyme',now()), ('collector.export_velociraptor','homonyme',now())`)
+	named := func(action string) int64 {
+		return count(t, pool, `SELECT count(*) FROM audit_log WHERE action=$1 AND target='homonyme'`, action)
+	}
+	run := func(kind string, id int64, name string) {
+		t.Helper()
+		d, err := s.Request(ctx, kind, id, name, uid, "ana")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Drain(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if d, err = s.Get(ctx, d.ID); err != nil || d.Status != "done" {
+			t.Fatalf("status %s %q, %v", d.Status, d.Error, err)
+		}
+	}
+
+	run(KindCollector, first, "")
+	if n := count(t, pool, `SELECT count(*) FROM audit_log WHERE target='homonyme' AND details->>'id'=$1::text`, itoa(second)); n != 1 {
+		t.Fatal("entry of the other collector blanked")
+	}
+	if a, b, c := named("collector.create"), named("collector.export_velociraptor"), named("case.create"); a != 1 || b != 1 || c != 2 {
+		t.Fatalf("after the collector: %d %d %d entries named, want 1 1 2", a, b, c)
+	}
+
+	// The whole case, by an administrator: the older case keeps its entry.
+	run(KindCase, caseID, "homonyme")
+	if a, b, c := named("collector.create"), named("collector.export_velociraptor"), named("case.create"); a != 0 || b != 0 || c != 1 {
+		t.Fatalf("after the case: %d %d %d entries named, want 0 0 1", a, b, c)
+	}
+}

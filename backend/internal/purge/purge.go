@@ -408,16 +408,19 @@ func (s *Service) deleteRows(ctx context.Context, d *Deletion) error {
 		{`DELETE FROM jobs WHERE (payload->>'collection_id')::bigint = ANY($1) OR (payload->>'collector_id')::bigint = ANY($2)
 			OR (payload->>'run_id')::bigint IN (SELECT id FROM analysis_runs WHERE collection_id = ANY($1))`, []any{d.CollectionIDs, d.CollectorIDs}},
 		// The audit log keeps who did what and when, without names, paths or
-		// indicators. Rows written before this version have no id: they are
-		// found by name.
+		// indicators. Rows are matched by id. Names are not unique, so they
+		// only serve for rows without an id, when an administrator deletes a
+		// whole case: an analyst must not be able to blank the trace of
+		// someone else's work by deleting an item of the same name.
 		{`UPDATE audit_log a SET target='', details=(SELECT COALESCE(jsonb_object_agg(k, v), '{}') FROM jsonb_each(a.details) e(k, v) WHERE k = ANY($4))
 			WHERE (a.action LIKE 'collection.%' AND a.details->>'id' IN (SELECT unnest($1::bigint[])::text))
-			   OR (a.action LIKE 'collector.%' AND (a.details->>'id' IN (SELECT unnest($2::bigint[])::text)
-			       OR (NOT a.details ? 'id' AND a.target IN (SELECT name FROM collectors WHERE id = ANY($2)))))
+			   OR (a.action LIKE 'collector.%' AND a.details->>'id' IN (SELECT unnest($2::bigint[])::text))
 			   OR (a.action LIKE 'finding.%' AND a.details->>'collection_id' IN (SELECT unnest($1::bigint[])::text))
 			   OR ($3 > 0 AND (a.details->>'case_id' = $3::text
+			       OR (a.action LIKE 'collector.%' AND NOT a.details ? 'id' AND a.target IN (SELECT name FROM collectors WHERE id = ANY($2)))
 			       OR (a.action LIKE 'case.%' AND (a.details->>'id' = $3::text
-			           OR (NOT a.details ? 'id' AND a.target IN (SELECT name FROM cases WHERE id = $3))))
+			           OR (NOT a.details ? 'id' AND EXISTS (SELECT 1 FROM cases c WHERE c.id = $3 AND c.name = a.target
+			               AND a.created_at BETWEEN c.created_at AND c.created_at + interval '1 minute'))))
 			       OR (a.action LIKE 'ioc.%' AND a.details->>'id' IN (SELECT id::text FROM iocs WHERE case_id = $3))
 			       OR (a.action LIKE 'finding.%' AND a.details->>'id' IN (SELECT id::text FROM finding_suppressions WHERE case_id = $3))))`,
 			[]any{d.CollectionIDs, d.CollectorIDs, caseID, auditKept}},
