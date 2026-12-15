@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type Error struct {
@@ -26,6 +27,10 @@ var (
 	ErrUnauthorized = Errorf(http.StatusUnauthorized, "authentification requise")
 )
 
+// CodeDeleting is raised by the database when something is added to a case or
+// a collection being deleted (migration 008).
+const CodeDeleting = "DL001"
+
 func JSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
@@ -34,9 +39,12 @@ func JSON(w http.ResponseWriter, status int, v any) {
 
 func Fail(w http.ResponseWriter, r *http.Request, err error) {
 	var he *Error
+	var pe *pgconn.PgError
 	switch {
 	case errors.As(err, &he):
 		JSON(w, he.Status, map[string]string{"error": he.Message})
+	case errors.As(err, &pe) && pe.Code == CodeDeleting:
+		JSON(w, http.StatusConflict, map[string]string{"error": pe.Message})
 	case errors.Is(err, pgx.ErrNoRows):
 		JSON(w, http.StatusNotFound, map[string]string{"error": "introuvable"})
 	default:

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hbriffaux/dfir-orc/backend/internal/active"
 	"github.com/hbriffaux/dfir-orc/backend/internal/analysis"
 	"github.com/hbriffaux/dfir-orc/backend/internal/archive"
 	"github.com/hbriffaux/dfir-orc/backend/internal/auth"
@@ -72,10 +73,10 @@ func scanCollection(sc interface{ Scan(...any) error }) (collectionRow, error) {
 }
 
 func (s *Server) listCollections(w http.ResponseWriter, r *http.Request) error {
-	q := collectionSelect
+	q := collectionSelect + ` WHERE x.deleting_at IS NULL`
 	args := []any{}
 	if c := r.URL.Query().Get("case_id"); c != "" {
-		q += ` WHERE x.case_id=$1`
+		q += ` AND x.case_id=$1`
 		args = append(args, c)
 	}
 	rows, err := s.DB.Query(r.Context(), q+` ORDER BY x.id DESC`, args...)
@@ -102,7 +103,7 @@ func (s *Server) getCollection(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	ctx := r.Context()
-	x, err := scanCollection(s.DB.QueryRow(ctx, collectionSelect+` WHERE x.id=$1`, id))
+	x, err := scanCollection(s.DB.QueryRow(ctx, collectionSelect+` WHERE x.id=$1 AND x.deleting_at IS NULL`, id))
 	if err != nil {
 		return err
 	}
@@ -171,8 +172,8 @@ func (s *Server) uploadCollection(w http.ResponseWriter, r *http.Request) error 
 	)
 	cleanup := func() {
 		if id != 0 {
-			_, _ = s.DB.Exec(ctx, `DELETE FROM collections WHERE id=$1`, id)
 			_ = os.RemoveAll(s.Analysis.CollectionDir(id))
+			_, _ = s.DB.Exec(context.WithoutCancel(ctx), `DELETE FROM collections WHERE id=$1`, id)
 		}
 	}
 	for {
@@ -209,6 +210,14 @@ func (s *Server) uploadCollection(w http.ResponseWriter, r *http.Request) error 
 			auth.FromContext(ctx).ID).Scan(&id); err != nil {
 			return err
 		}
+		// From here on a deletion of the collection stops the upload.
+		var end func()
+		ctx, end = s.Analysis.Active.Begin(ctx, active.Collection(id))
+		defer end()
+		var open bool
+		if err := s.DB.QueryRow(ctx, `SELECT deleting_at IS NULL FROM collections WHERE id=$1`, id).Scan(&open); err != nil || !open {
+			return httpx.Errorf(http.StatusConflict, "collecte supprimée pendant l'envoi")
+		}
 		dir := s.Analysis.UploadDir(id)
 		if err := os.MkdirAll(dir, 0o750); err != nil {
 			cleanup()
@@ -220,7 +229,7 @@ func (s *Server) uploadCollection(w http.ResponseWriter, r *http.Request) error 
 			return err
 		}
 		h := sha256.New()
-		size, err = io.Copy(io.MultiWriter(f, h), part)
+		size, err = io.Copy(io.MultiWriter(f, h), active.Reader(ctx, part))
 		if cerr := f.Close(); err == nil {
 			err = cerr
 		}
@@ -284,20 +293,6 @@ func (s *Server) updateCollection(w http.ResponseWriter, r *http.Request) error 
 		s.Analysis.ChainIOC(r.Context(), id)
 	}
 	return s.getCollection(w, r)
-}
-
-func (s *Server) deleteCollection(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.PathID(r, "id")
-	if err != nil {
-		return err
-	}
-	if _, err := s.DB.Exec(r.Context(), `DELETE FROM collections WHERE id=$1`, id); err != nil {
-		return err
-	}
-	_ = os.RemoveAll(s.Analysis.CollectionDir(id))
-	auth.Audit(r.Context(), s.DB, "collection.delete", "", map[string]any{"id": id})
-	w.WriteHeader(http.StatusNoContent)
-	return nil
 }
 
 func (s *Server) analyzeCollection(w http.ResponseWriter, r *http.Request) error {

@@ -45,3 +45,4 @@ d'implémentation n'en a pas besoin.
 | [0018](0018-analyse-memoire-volatility.md) | Analyse des images mémoire avec Volatility 3 | Acceptée |
 | [0019](0019-capture-et-yara-memoire.md) | Capture de la mémoire et YARA en mémoire | Acceptée |
 | [0020](0020-serveurs-iis-et-regles-sigma-maison.md) | Serveurs IIS et règles Sigma maison | Acceptée |
+| [0021](0021-cloisonnement-par-dossier-et-suppression.md) | Une base et un répertoire par dossier, suppression définitive | Acceptée |

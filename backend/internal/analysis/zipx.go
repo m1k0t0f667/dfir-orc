@@ -13,6 +13,7 @@ import (
 
 	"github.com/alexmullins/zip" // AES-capable fork of archive/zip, used by Velociraptor itself
 
+	"github.com/hbriffaux/dfir-orc/backend/internal/active"
 	"github.com/hbriffaux/dfir-orc/backend/internal/archive"
 )
 
@@ -101,7 +102,7 @@ func extractZip(ctx context.Context, src, dest, password string) (*ZipReport, er
 			if password == "" {
 				return nil, fmt.Errorf("%s : archive chiffrée, mot de passe requis", f.Name)
 			}
-			if err := verifyAES(raw, f, password); err != nil {
+			if err := verifyAES(ctx, raw, f, password); err != nil {
 				return nil, fmt.Errorf("%s : %w", f.Name, err)
 			}
 			// Already authenticated: the library's default would buffer the
@@ -109,7 +110,7 @@ func extractZip(ctx context.Context, src, dest, password string) (*ZipReport, er
 			f.SetPassword(password)
 			f.DeferAuth = true
 		}
-		if err := writeEntry(f, target); err != nil {
+		if err := writeEntry(ctx, f, target); err != nil {
 			return nil, fmt.Errorf("%s : %w", f.Name, err)
 		}
 		rep.Files++
@@ -118,7 +119,7 @@ func extractZip(ctx context.Context, src, dest, password string) (*ZipReport, er
 	return rep, nil
 }
 
-func writeEntry(f *zip.File, target string) error {
+func writeEntry(ctx context.Context, f *zip.File, target string) error {
 	rc, err := f.Open()
 	if err != nil {
 		return err
@@ -129,7 +130,7 @@ func writeEntry(f *zip.File, target string) error {
 		return err
 	}
 	// Reading to EOF also verifies the CRC / AES authentication code.
-	if _, err := io.Copy(out, rc); err != nil {
+	if _, err := io.Copy(out, active.Reader(ctx, rc)); err != nil {
 		out.Close()
 		os.Remove(target)
 		if strings.Contains(err.Error(), "authentication") || strings.Contains(err.Error(), "password") {

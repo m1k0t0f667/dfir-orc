@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
+import { DeleteCaseDialog, DeletionsPanel } from "../components/Deletions";
 import FindingsPanel from "../components/Findings";
 import { Drawer, Empty, ErrorNote, JsonView, Modal, Pager, fmtDate, iocTypeLabel, useAction, useLoad, usePager } from "../components/ui";
 import { Case, CaseEvent, Collection, IOC_TYPES, PivotHost } from "../types";
@@ -107,6 +108,7 @@ export default function Cases() {
           </div>
         )}
       </section>
+      {can("analyst") && <DeletionsPanel />}
       {creating && <CaseDialog onClose={() => setCreating(false)} onSaved={(c) => nav(`/cases/${c.id}`)} />}
     </div>
   );
@@ -182,6 +184,7 @@ export function CaseDetail() {
   const nav = useNavigate();
   const [editing, setEditing] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [params, setParams] = useSearchParams();
   const tab = (params.get("tab") as CaseTab) || "overview";
   const setTab = (t: CaseTab) => {
@@ -241,13 +244,7 @@ export function CaseDetail() {
             </>
           )}
           {can("admin") && (
-            <button
-              className="danger"
-              onClick={() =>
-                window.confirm("Supprimer ce dossier ? Les collectes et collecteurs sont conservés, sans dossier.") &&
-                act.run(() => api.del(`/cases/${id}`)).then(() => nav("/cases"))
-              }
-            >
+            <button className="danger" onClick={() => setDeleting(true)}>
               Supprimer
             </button>
           )}
@@ -294,6 +291,7 @@ export function CaseDetail() {
       )}
       {tab === "rare" && <CaseStack caseId={Number(id)} onPivot={(q) => pivot(q, "")} />}
       {tab === "iocs" && <IocPanel caseId={Number(id)} onPivot={pivot} />}
+      {deleting && <DeleteCaseDialog c={data} onClose={() => setDeleting(false)} onDone={() => nav("/cases")} />}
       {exporting && <ExportDialog caseId={id!} onClose={() => setExporting(false)} />}
       {editing && (
         <CaseDialog

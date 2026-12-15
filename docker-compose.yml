@@ -7,6 +7,24 @@ services:
   db:
     image: postgres:18-alpine
     restart: unless-stopped
+    # Deleted evidence must not survive (ADR 0021): old WAL segments are
+    # removed instead of being renamed with their content, and the server log
+    # quotes neither statements nor the rows that failed.
+    command:
+      - postgres
+      - -c
+      - wal_recycle=off
+      - -c
+      - min_wal_size=32MB
+      - -c
+      - log_min_error_statement=panic
+      - -c
+      - log_error_verbosity=terse
+    logging: &logs
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
     environment:
       POSTGRES_DB: dfirlab
       POSTGRES_USER: dfirlab
@@ -26,6 +44,7 @@ services:
       args:
         SEED: ${SEED:-true}
     restart: unless-stopped
+    logging: *logs
     depends_on:
       db:
         condition: service_healthy

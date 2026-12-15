@@ -15,6 +15,7 @@ import (
 	"github.com/hbriffaux/dfir-orc/backend/internal/httpx"
 	"github.com/hbriffaux/dfir-orc/backend/internal/jobs"
 	"github.com/hbriffaux/dfir-orc/backend/internal/orc"
+	"github.com/hbriffaux/dfir-orc/backend/internal/purge"
 	"github.com/hbriffaux/dfir-orc/backend/internal/settings"
 	"github.com/hbriffaux/dfir-orc/backend/internal/sources"
 	"github.com/hbriffaux/dfir-orc/backend/internal/uac"
@@ -32,6 +33,7 @@ type Server struct {
 	UAC      *uac.Service
 	Analysis *analysis.Service
 	Settings *settings.Store
+	Purge    *purge.Service
 }
 
 func (s *Server) Handler() http.Handler {
@@ -66,6 +68,11 @@ func (s *Server) Handler() http.Handler {
 	h("GET /api/cases/{case}/stack/fields", V, s.stackFields)
 	h("GET /api/cases/{case}/report", V, s.caseReport)
 	h("GET /api/cases/{case}/export", V, s.exportCase)
+
+	h("GET /api/deletions", R, s.listDeletions)
+	h("POST /api/deletions/{id}/retry", R, s.retryDeletion)
+	h("GET /api/deletions/{id}/report", R, s.deletionReport)
+	h("POST /api/deletions-actions/erase-orphans", A, s.eraseOrphans)
 
 	h("POST /api/findings/triage", R, s.triageFindings)
 	h("GET /api/suppressions", V, s.listSuppressions)

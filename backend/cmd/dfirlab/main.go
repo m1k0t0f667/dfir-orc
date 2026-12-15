@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hbriffaux/dfir-orc/backend/internal/active"
 	"github.com/hbriffaux/dfir-orc/backend/internal/analysis"
 	"github.com/hbriffaux/dfir-orc/backend/internal/api"
 	"github.com/hbriffaux/dfir-orc/backend/internal/auth"
@@ -24,6 +25,7 @@ import (
 	"github.com/hbriffaux/dfir-orc/backend/internal/db"
 	"github.com/hbriffaux/dfir-orc/backend/internal/jobs"
 	"github.com/hbriffaux/dfir-orc/backend/internal/orc"
+	"github.com/hbriffaux/dfir-orc/backend/internal/purge"
 	"github.com/hbriffaux/dfir-orc/backend/internal/settings"
 	"github.com/hbriffaux/dfir-orc/backend/internal/sources"
 	"github.com/hbriffaux/dfir-orc/backend/internal/uac"
@@ -114,9 +116,12 @@ func serve(ctx context.Context) error {
 	yara := analysis.NewYara(pool, reg, cfg.Path("yara"))
 	an := &analysis.Service{DB: pool, Reg: reg, Q: queue, Yara: yara, Root: cfg.Path("collections"), MinFreeBytes: cfg.MinFreeBytes,
 		Vol: analysis.VolatilityConfig{CacheDir: cfg.Path("cache", "volatility3"), ISFURL: cfg.VolatilityISFURL, Offline: cfg.VolatilityOffline}}
+	an.Active = active.New()
+	del := purge.New(pool, an.Active, an.Root, cfg.Path("collectors"), cfg.MinFreeBytes)
+	del.Startup(ctx)
 	st := &settings.Store{DB: pool, Defaults: settings.Settings{AutoUpdate: true, UpdateIntervalHours: int(cfg.UpdateInterval.Hours())}}
 
-	srv := &api.Server{Cfg: cfg, DB: pool, Auth: authSvc, Q: queue, Reg: reg, Velo: veloSvc, Orc: orcSvc, UAC: uacSvc, Analysis: an, Settings: st}
+	srv := &api.Server{Cfg: cfg, DB: pool, Auth: authSvc, Q: queue, Reg: reg, Velo: veloSvc, Orc: orcSvc, UAC: uacSvc, Analysis: an, Settings: st, Purge: del}
 
 	veloSvc.Custom = srv.CustomArtifacts
 
@@ -162,6 +167,7 @@ func serve(ctx context.Context) error {
 
 	go queue.Run(ctx, cfg.Workers)
 	go srv.Scheduler(ctx)
+	go del.Run(ctx)
 
 	httpSrv := &http.Server{
 		Addr:              cfg.ListenAddr,

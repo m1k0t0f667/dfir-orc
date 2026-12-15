@@ -1,6 +1,7 @@
 package analysis
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/pbkdf2"
 	"crypto/sha1"
@@ -11,6 +12,8 @@ import (
 	"io"
 
 	"github.com/alexmullins/zip"
+
+	"github.com/hbriffaux/dfir-orc/backend/internal/active"
 )
 
 // errAESAuth reports a WinZip AES entry whose password or data is wrong.
@@ -25,7 +28,7 @@ var errAESAuth = errors.New("mot de passe incorrect ou données altérées")
 // of the compressed stream without reading the data to EOF, and AE-2 entries
 // carry no CRC. Entries are therefore verified here, then opened with
 // DeferAuth.
-func verifyAES(ra io.ReaderAt, f *zip.File, password string) error {
+func verifyAES(ctx context.Context, ra io.ReaderAt, f *zip.File, password string) error {
 	keyLen, ok := aesKeyLength(f.Extra)
 	if !ok {
 		// Traditional ZipCrypto (UAC's zip -P): left to 7-Zip.
@@ -53,7 +56,7 @@ func verifyAES(ra io.ReaderAt, f *zip.File, password string) error {
 		return errAESAuth
 	}
 	mac := hmac.New(sha1.New, key[keyLen:2*keyLen])
-	if _, err := io.Copy(mac, io.NewSectionReader(ra, off+int64(saltLen)+2, dataLen)); err != nil {
+	if _, err := io.Copy(mac, active.Reader(ctx, io.NewSectionReader(ra, off+int64(saltLen)+2, dataLen))); err != nil {
 		return err
 	}
 	code := make([]byte, 10)

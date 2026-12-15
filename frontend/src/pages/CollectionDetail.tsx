@@ -566,8 +566,8 @@ export default function CollectionDetail() {
             <button
               className="danger"
               onClick={() =>
-                window.confirm("Supprimer la collecte, ses fichiers et ses résultats ?") &&
-                act.run(() => api.del(`/collections/${c.id}`)).then(() => nav("/collections"))
+                window.confirm("Supprimer définitivement la collecte, ses fichiers et ses résultats ? Les analyses en cours sont arrêtées.") &&
+                act.run(() => api.del(`/collections/${c.id}`)).then((d) => d !== undefined && nav("/collections"))
               }
             >
               Supprimer

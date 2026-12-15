@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/hbriffaux/dfir-orc/backend/internal/active"
 )
 
 // UAC collections (ADR 0017): uac-<hostname>-<os>-<timestamp>.tar.gz (or .zip)
@@ -109,7 +111,7 @@ func extractTar(ctx context.Context, archivePath, dest string, st *extractStats)
 				st.Renamed = append(st.Renamed, name+" (ignoré : "+err.Error()+")")
 				continue
 			}
-			_, err = io.Copy(out, tr)
+			_, err = io.Copy(out, active.Reader(ctx, tr))
 			if cerr := out.Close(); err == nil {
 				err = cerr
 			}

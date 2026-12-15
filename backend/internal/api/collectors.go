@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +15,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
+	"github.com/hbriffaux/dfir-orc/backend/internal/active"
 	"github.com/hbriffaux/dfir-orc/backend/internal/auth"
 	"github.com/hbriffaux/dfir-orc/backend/internal/httpx"
 	"github.com/hbriffaux/dfir-orc/backend/internal/jobs"
@@ -122,10 +126,10 @@ func (s *Server) markOutdated(ctx context.Context, rows []collectorRow) {
 }
 
 func (s *Server) listCollectors(w http.ResponseWriter, r *http.Request) error {
-	q := collectorSelect
+	q := collectorSelect + ` WHERE k.deleting_at IS NULL`
 	args := []any{}
 	if c := r.URL.Query().Get("case_id"); c != "" {
-		q += ` WHERE k.case_id=$1`
+		q += ` AND k.case_id=$1`
 		args = append(args, c)
 	}
 	rows, err := s.DB.Query(r.Context(), q+` ORDER BY k.id DESC`, args...)
@@ -155,7 +159,7 @@ func (s *Server) getCollector(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	k, err := scanCollector(s.DB.QueryRow(r.Context(), collectorSelect+` WHERE k.id=$1`, id))
+	k, err := scanCollector(s.DB.QueryRow(r.Context(), collectorSelect+` WHERE k.id=$1 AND k.deleting_at IS NULL`, id))
 	if err != nil {
 		return err
 	}
@@ -255,7 +259,7 @@ func (s *Server) rebuildCollector(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		return err
 	}
-	tag, err := s.DB.Exec(r.Context(), `UPDATE collectors SET status='queued', error='' WHERE id=$1 AND status IN ('ready','failed')`, id)
+	tag, err := s.DB.Exec(r.Context(), `UPDATE collectors SET status='queued', error='' WHERE id=$1 AND status IN ('ready','failed') AND deleting_at IS NULL`, id)
 	if err != nil {
 		return err
 	}
@@ -299,20 +303,6 @@ func (s *Server) downloadCollector(w http.ResponseWriter, r *http.Request) error
 	return nil
 }
 
-func (s *Server) deleteCollector(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.PathID(r, "id")
-	if err != nil {
-		return err
-	}
-	if _, err := s.DB.Exec(r.Context(), `DELETE FROM collectors WHERE id=$1`, id); err != nil {
-		return err
-	}
-	_ = os.RemoveAll(s.collectorDir(id))
-	auth.Audit(r.Context(), s.DB, "collector.delete", "", map[string]any{"id": id})
-	w.WriteHeader(http.StatusNoContent)
-	return nil
-}
-
 // BuildCollector is the job handler generating a collector binary.
 func (s *Server) BuildCollector(ctx context.Context, raw json.RawMessage) error {
 	var p struct {
@@ -321,7 +311,12 @@ func (s *Server) BuildCollector(ctx context.Context, raw json.RawMessage) error 
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return err
 	}
-	k, err := scanCollector(s.DB.QueryRow(ctx, collectorSelect+` WHERE k.id=$1`, p.CollectorID))
+	ctx, end := s.Analysis.Active.Begin(ctx, active.Collector(p.CollectorID))
+	defer end()
+	k, err := scanCollector(s.DB.QueryRow(ctx, collectorSelect+` WHERE k.id=$1 AND k.deleting_at IS NULL`, p.CollectorID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil // deleted meanwhile
+	}
 	if err != nil {
 		return err
 	}
