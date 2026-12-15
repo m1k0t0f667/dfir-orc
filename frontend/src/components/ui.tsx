@@ -140,7 +140,7 @@ export const triageLabel: Record<string, string> = {
   true_positive: "Vrai positif",
   false_positive: "Faux positif",
   benign: "Bénin",
-  suppressed: "Supprimée (règle)",
+  suppressed: "Masquée (règle)",
 };
 
 export const iocTypeLabel: Record<string, string> = {
@@ -163,8 +163,53 @@ export function TriageBadge({ s }: { s: string }) {
 
 // ------------------------------------------------------------------ components
 
+const sevLevel: Record<string, number> = { high: 3, medium: 2, low: 1 };
+
+/** Severity sign: bars by level, a filled square for critical. Readable without its colour. */
+export function SevSign({ s, label = true }: { s: Severity; label?: boolean }) {
+  const a11y = label ? { role: "img", "aria-label": sevLabel[s] ?? s } : { "aria-hidden": true };
+  if (s === "critical")
+    return (
+      <svg className="sev-sign sev-critical" viewBox="0 0 14 14" {...a11y}>
+        <rect x="1" y="1" width="12" height="12" rx="3" fill="currentColor" />
+        <path d="M7 3.8v3.8M7 10h.01" stroke="var(--panel)" strokeWidth="1.7" strokeLinecap="round" />
+      </svg>
+    );
+  return (
+    <svg className={`sev-sign sev-${s}`} viewBox="0 0 14 14" {...a11y}>
+      {[0, 1, 2].map((i) => (
+        <rect
+          key={i}
+          x={1 + i * 4.5}
+          y={9 - i * 3.5}
+          width="3"
+          height={4 + i * 3.5}
+          rx="1"
+          fill="currentColor"
+          opacity={i < (sevLevel[s] ?? 0) ? 1 : 0.25}
+        />
+      ))}
+    </svg>
+  );
+}
+
 export function SevBadge({ s }: { s: Severity }) {
-  return <span className={`sev sev-${s}`}>{sevLabel[s] ?? s}</span>;
+  return (
+    <span className="sev">
+      <SevSign s={s} label={false} />
+      {sevLabel[s] ?? s}
+    </span>
+  );
+}
+
+/** A number of findings of one severity. */
+export function SevCount({ s, n }: { s: Severity; n: number }) {
+  return (
+    <span className="sev" title={sevLabel[s]}>
+      <SevSign s={s} />
+      {n.toLocaleString("fr-FR")}
+    </span>
+  );
 }
 
 const sevVar: Record<Severity, string> = {
@@ -172,7 +217,7 @@ const sevVar: Record<Severity, string> = {
   high: "var(--sev-high)",
   medium: "var(--sev-medium)",
   low: "var(--sev-low)",
-  informational: "var(--sev-info)",
+  informational: "var(--line-3)",
 };
 
 export function SevBar({ counts }: { counts: Partial<Record<Severity, number>> }) {
@@ -198,9 +243,7 @@ export function SevCounts({ counts }: { counts: Partial<Record<Severity, number>
   return (
     <span className="sevcounts">
       {shown.map((s) => (
-        <span key={s} className={`sev sev-${s}`} title={sevLabel[s]}>
-          {counts[s]}
-        </span>
+        <SevCount key={s} s={s} n={counts[s] ?? 0} />
       ))}
     </span>
   );

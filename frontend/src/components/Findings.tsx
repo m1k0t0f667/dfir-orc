@@ -33,7 +33,7 @@ const STATUS_FILTERS: { v: StatusFilter; label: string }[] = [
   { v: "true_positive", label: "Vrais positifs" },
   { v: "false_positive", label: "Faux positifs" },
   { v: "benign", label: "Bénignes" },
-  { v: "suppressed", label: "Supprimées (règle)" },
+  { v: "suppressed", label: "Masquées (règle)" },
   { v: "all", label: "Toutes" },
 ];
 
@@ -260,7 +260,7 @@ export default function FindingsPanel({ scope, hosts }: { scope: FindingScope; h
                           Qualifier
                         </button>
                         <button className="small ghost" onClick={() => setRuleAction({ r: h, kind: "suppress" })}>
-                          Supprimer la règle
+                          Masquer la règle
                         </button>
                       </td>
                     )}
@@ -337,7 +337,7 @@ export default function FindingsPanel({ scope, hosts }: { scope: FindingScope; h
                         {f.assignee && <div className="muted small">{f.assignee}</div>}
                         {f.triage_note && (
                           <div className="muted small" title={f.triage_note}>
-                            💬
+                            Commentée
                           </div>
                         )}
                       </td>
@@ -355,7 +355,7 @@ export default function FindingsPanel({ scope, hosts }: { scope: FindingScope; h
 
       <div className="panel-body">
         <button className="small ghost" onClick={() => setShowSupp((x) => !x)}>
-          {showSupp ? "Masquer" : "Voir"} les règles supprimées ({supps.data?.length ?? 0})
+          {showSupp ? "Replier" : "Voir"} les règles masquées ({supps.data?.length ?? 0})
         </button>
         {showSupp && <SuppressionList items={supps.data ?? []} onChange={reloadAll} />}
       </div>
@@ -495,14 +495,14 @@ function FindingDrawer({
             <h3>Tri</h3>
             {f.triage_status === "suppressed" && (
               <div className="notice warn small">
-                Masquée par une règle de suppression. Choisir un statut ici la qualifie individuellement.
+                Masquée avec sa règle. Choisir un statut ici la qualifie individuellement.
               </div>
             )}
             <div className="row">
               <label className="field grow">
                 Statut
                 <select value={status} onChange={(e) => setStatus(e.target.value)}>
-                  {f.triage_status === "suppressed" && <option value="">Supprimée (règle)</option>}
+                  {f.triage_status === "suppressed" && <option value="">Masquée (règle)</option>}
                   {SETTABLE.map((s) => (
                     <option key={s} value={s}>
                       {triageLabel[s]}
@@ -532,7 +532,7 @@ function FindingDrawer({
                 Enregistrer le tri
               </button>
               <button className="ghost spacer" onClick={onSuppress}>
-                Supprimer cette règle…
+                Masquer cette règle…
               </button>
             </div>
             <p className="muted small">Le tri est conservé quand l'analyse est relancée ou que les règles sont mises à jour.</p>
@@ -601,7 +601,7 @@ function RuleTriageDialog({
       <div className="stack">
         <p>
           Toutes les détections actuelles de « <b>{r.rule}</b> » ({engineLabel[r.engine] ?? r.engine}) sur {where}.
-          Les détections futures de cette règle ne sont pas concernées : pour elles, utilisez « Supprimer la règle ».
+          Les détections futures de cette règle ne sont pas concernées : pour elles, utilisez « Masquer la règle ».
         </p>
         <label className="field">
           Statut
@@ -656,7 +656,7 @@ function SuppressDialog({
   const act = useAction();
   return (
     <Modal
-      title="Supprimer une règle bruyante"
+      title="Masquer une règle bruyante"
       onClose={onClose}
       footer={
         <button
@@ -677,14 +677,14 @@ function SuppressDialog({
               .then((x) => x !== undefined && onDone())
           }
         >
-          Supprimer la règle
+          Masquer la règle
         </button>
       }
     >
       <div className="stack">
         <p>
           Les détections de « <b>{r.rule}</b> » ({engineLabel[r.engine] ?? r.engine}) seront masquées, <b>y compris celles des analyses futures</b>.
-          Elles restent consultables avec le filtre « Supprimées ». Une détection déjà qualifiée garde son statut.
+          Elles restent consultables avec le filtre « Masquées ». Une détection déjà qualifiée garde son statut.
         </p>
         {caseId ? (
           <label className="check">
@@ -693,7 +693,7 @@ function SuppressDialog({
           </label>
         ) : (
           <div className="notice warn small">
-            Cette collecte n'est rattachée à aucun dossier : la suppression s'appliquera à toute la plateforme
+            Cette collecte n'est rattachée à aucun dossier : la règle sera masquée sur toute la plateforme
             {!can("admin") && " et demande un compte administrateur"}.
           </div>
         )}
@@ -718,7 +718,7 @@ function SuppressDialog({
 function SuppressionList({ items, onChange }: { items: Suppression[]; onChange: () => void }) {
   const { can } = useAuth();
   const act = useAction();
-  if (items.length === 0) return <p className="muted small">Aucune règle supprimée.</p>;
+  if (items.length === 0) return <p className="muted small">Aucune règle masquée.</p>;
   return (
     <div className="table-wrap">
       <ErrorNote error={act.error} />
