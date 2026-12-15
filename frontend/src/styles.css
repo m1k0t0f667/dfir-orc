@@ -201,133 +201,363 @@ pre {
 
 /* ------------------------------------------------------------ shell */
 
-.shell {
+/* A tinted frame holds the sidebar and one or more panels. The frame never
+   scrolls; each panel does. */
+.app {
   display: grid;
-  grid-template-columns: 228px 1fr;
-  min-height: 100%;
+  grid-template-columns: 212px minmax(0, 1fr);
+  height: 100%;
+  overflow: hidden;
+  background: var(--chrome);
 }
 
-.rail {
-  background: var(--chrome);
-  border-right: 1px solid var(--line);
-  padding: 20px 12px;
+.icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.icon-btn {
+  padding: 5px;
+  color: var(--ink-2);
+}
+.ellipsis {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.count {
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.side {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  position: sticky;
-  top: 0;
-  height: 100vh;
+  gap: 1px;
+  min-height: 0;
+  padding: 12px 8px 10px;
+  overflow-y: auto;
+  background: var(--chrome);
 }
-
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 0 10px 18px;
-  font-weight: 700;
-  font-size: 15px;
-  letter-spacing: -0.01em;
+  align-self: flex-start;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 2px 8px;
+  border-radius: var(--radius-s);
+  font-weight: 600;
+  text-decoration: none;
 }
 .brand img {
-  width: 22px;
-  height: 22px;
+  width: 18px;
+  height: 18px;
 }
-
-.rail-group {
-  margin: 16px 10px 4px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ink-3);
-}
-
-.rail a {
+.nav-item {
   display: flex;
+  flex: none;
   align-items: center;
-  gap: 10px;
-  padding: 5px 10px;
+  gap: 8px;
+  height: 27px;
+  padding: 0 8px;
   border-radius: var(--radius-s);
   color: var(--ink-2);
   text-decoration: none;
 }
-.rail a:hover {
+.nav-item .count {
+  margin-left: auto;
+}
+.nav-item[aria-current] {
+  background: var(--active);
   color: var(--ink);
+  font-weight: 500;
+}
+.side-group {
+  padding: 14px 8px 4px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.side-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-top: auto;
+  padding-top: 14px;
+}
+.case-btn {
+  justify-content: space-between;
+  margin-bottom: 8px;
+  padding: 7px 8px;
+  border: none;
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px var(--line);
+  text-align: left;
+  white-space: normal;
+}
+.case-btn .icon {
+  align-self: flex-start;
+  width: 14px;
+  color: var(--ink-3);
+}
+.case-btn-text {
+  min-width: 0;
+}
+.case-btn-text b {
+  display: -webkit-box;
+  overflow: hidden;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.case-btn-text .mono {
+  display: block;
+  color: var(--ink-3);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 15px;
+}
+.me {
+  justify-content: space-between;
+  margin-top: 8px;
+  padding: 5px 8px;
+  border-color: transparent;
+  background: none;
+  color: var(--ink-2);
+  font-weight: 400;
 }
 @media (hover: hover) and (pointer: fine) {
-  .rail a:hover {
+  .nav-item:not([aria-current]):hover,
+  .brand:hover,
+  .me:hover {
     background: var(--hover);
   }
 }
-.rail a.active {
-  color: var(--ink);
-  font-weight: 500;
-  background: var(--active);
-}
-.rail .count {
-  margin-left: auto;
-  font-size: 12px;
-  color: var(--ink-3);
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
+
+.topbar,
+.side-veil {
+  display: none;
 }
 
-.rail-foot {
-  margin-top: auto;
-  padding: 12px 10px 0;
-  border-top: 1px solid var(--line);
-  font-size: 13px;
-}
-.rail-foot button.small {
-  border-color: transparent;
-  background: transparent;
-  color: var(--ink-3);
-  padding: 2px 0;
-  font-weight: 500;
-}
-.rail-foot button.small:hover {
-  background: transparent;
-  color: var(--ink);
-}
-
-.main {
-  padding: 24px 36px 64px;
+.panes {
+  display: flex;
+  gap: 6px;
   min-width: 0;
+  min-height: 0;
+  padding: 8px 8px 8px 0;
+}
+.pane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: var(--radius-m);
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--line);
+}
+.pane-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 7px 8px 7px 14px;
+}
+.pane-head > * {
+  flex: none;
+}
+.pane-head > .ellipsis {
+  flex: 0 1 auto;
+}
+.pane-head h1 {
+  font-size: 13px;
+  line-height: 18px;
+  letter-spacing: 0;
+}
+.pane-head > .icon-btn:first-child {
+  margin-left: -6px;
+}
+.pane-head.tabs,
+.pane-bar {
+  margin: 0;
+  padding-left: 8px;
+}
+.pane-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px 8px;
+}
+.scroll {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-3) transparent;
+}
+.scroll.page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 6px 14px 32px;
+}
+.scroll.page > * {
+  flex: none;
   max-width: 1480px;
+}
+/* A section that fills its panel needs no box of its own. */
+.scroll.flush {
+  border-top: 1px solid var(--line-2);
+}
+.scroll.flush > .panel {
+  border: none;
+  border-radius: 0;
+}
+.scroll.flush > .notice {
+  margin: 10px 14px;
+}
+.case-desc {
+  margin: 0;
+  max-width: 72ch;
+  color: var(--ink-2);
+  white-space: pre-line;
 }
 
 .page-head {
   display: flex;
-  align-items: flex-end;
-  gap: 16px;
   flex-wrap: wrap;
-  margin-bottom: 18px;
-  min-height: 34px;
+  align-items: center;
+  gap: 8px 16px;
 }
 .page-head p {
-  margin: 4px 0 0;
-  color: var(--ink-3);
+  margin: 0;
   max-width: 72ch;
+  color: var(--ink-3);
+}
+.page-head h1 + p {
+  margin-top: 4px;
+}
+.page-head h1.sr-only + p {
+  margin-top: 0;
+}
+/* Nothing but a heading already shown by the tab. */
+.page-head:not(:has(p, button, .btn, h1:not(.sr-only))) {
+  display: contents;
+}
+
+.menu {
+  position: fixed;
+  z-index: 60;
+  min-width: 210px;
+  max-width: min(360px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  padding: 5px;
+  border-radius: var(--radius-m);
+  background: var(--pop);
+  box-shadow: var(--shadow);
+  transition:
+    opacity 150ms var(--ease-out),
+    transform 150ms var(--ease-out);
+}
+@starting-style {
+  .menu {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+.menu hr {
+  margin: 5px 8px;
+  border: none;
+  border-top: 1px solid var(--line);
+}
+.menu-item,
+.menu-item:hover {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 29px;
+  padding: 5px 8px;
+  border: none;
+  border-radius: var(--radius-s);
+  background: none;
+  font-weight: 400;
+  text-align: left;
+  text-decoration: none;
+  white-space: normal;
+}
+.menu-item > .icon:last-child:not(:first-child) {
+  margin-left: auto;
+}
+.menu-item:focus,
+.menu-item:hover {
+  outline: none;
+  background: var(--active);
 }
 
 @media (max-width: 860px) {
-  .shell {
-    grid-template-columns: 1fr;
+  .app {
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
   }
-  .rail {
-    position: static;
-    height: auto;
-    flex-direction: row;
+  .topbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px 0 8px;
+    font-weight: 500;
+  }
+  .panes {
+    padding: 6px;
+  }
+  .side {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 45;
+    width: min(280px, 85vw);
+    box-shadow: var(--shadow);
+    visibility: hidden;
+    transform: translateX(-100%);
+    transition:
+      transform 200ms var(--ease-out),
+      visibility 200ms;
+  }
+  .nav-item {
+    height: 36px;
+  }
+  .app[data-nav="open"] .side {
+    visibility: visible;
+    transform: none;
+  }
+  .app[data-nav="open"] .side-veil {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 44;
+    background: rgb(10 11 14 / 0.35);
+  }
+  .pane-head {
     flex-wrap: wrap;
-    padding: 10px 12px;
-  }
-  .rail-group,
-  .rail-foot {
-    display: none;
-  }
-  .brand {
-    padding: 0 10px 0 0;
-  }
-  .main {
-    padding: 20px 16px 48px;
   }
 }
 
@@ -566,19 +796,25 @@ label.check {
   margin-bottom: 4px;
   overflow-x: auto;
 }
-.tabs button {
+.tabs button,
+.tabs a {
   border: none;
   background: none;
+  flex: none;
   padding: 4px 9px;
+  border-radius: var(--radius-s);
   color: var(--ink-2);
   font-weight: 400;
+  text-decoration: none;
 }
 @media (hover: hover) and (pointer: fine) {
-  .tabs button:hover {
+  .tabs button:hover,
+  .tabs a:hover {
     background: var(--hover);
   }
 }
-.tabs button.on {
+.tabs button.on,
+.tabs a.active {
   background: var(--active);
   color: var(--ink);
   font-weight: 500;
@@ -788,25 +1024,39 @@ a.stat:hover span {
   color: var(--ink);
 }
 
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgb(10 11 14 / 0.35);
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding: 6vh 16px;
-  z-index: 50;
-  overflow-y: auto;
-}
 .modal {
-  background: var(--panel);
+  width: min(720px, calc(100% - 32px));
+  max-width: none;
+  max-height: 88vh;
+  margin: 6vh auto auto;
+  padding: 0;
+  border: none;
   border-radius: 12px;
-  width: min(720px, 100%);
+  background: var(--panel);
+  color: inherit;
   box-shadow: var(--shadow);
+  transition:
+    opacity 200ms var(--ease-out),
+    transform 200ms var(--ease-out);
+}
+.modal:focus {
+  outline: none;
 }
 .modal.wide {
-  width: min(1040px, 100%);
+  width: min(1040px, calc(100% - 32px));
+}
+.modal::backdrop {
+  background: rgb(10 11 14 / 0.35);
+  transition: opacity 200ms var(--ease-out);
+}
+@starting-style {
+  .modal[open] {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+  .modal[open]::backdrop {
+    opacity: 0;
+  }
 }
 .modal-foot {
   display: flex;
@@ -818,12 +1068,10 @@ a.stat:hover span {
 
 .drawer {
   position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: min(680px, 100%);
+  inset: 8px 8px 8px auto;
+  width: min(560px, 100% - 16px);
+  border-radius: var(--radius-m);
   background: var(--panel);
-  border-left: 1px solid var(--line);
   box-shadow: var(--shadow);
   z-index: 40;
   display: flex;
@@ -911,6 +1159,7 @@ a.stat:hover span {
 
 .login {
   min-height: 100%;
+  background: var(--chrome);
   display: grid;
   place-items: center;
   padding: 16px;
@@ -972,13 +1221,14 @@ a.stat:hover span {
 /* Machine marker in case-wide views. */
 .hostchip {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
   font-weight: 500;
   color: var(--ink);
 }
 .hostchip::before {
   content: "";
+  align-self: center;
   width: 4px;
   height: 14px;
   border-radius: 2px;

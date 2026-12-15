@@ -378,7 +378,7 @@ export default function SourcesPage() {
     <div className="stack">
       <div className="page-head">
         <div>
-          <h1>Sources et mises à jour</h1>
+          <h1 className="sr-only">Sources et mises à jour</h1>
           <p>
             Binaires, règles et définitions, versionnés. Une nouvelle version sert dès la prochaine génération ou analyse, sans redémarrage.
           </p>

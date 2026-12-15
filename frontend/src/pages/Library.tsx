@@ -478,7 +478,7 @@ export default function LibraryPage() {
     <div className="stack">
       <div className="page-head">
         <div>
-          <h1>Bibliothèque</h1>
+          <h1 className="sr-only">Bibliothèque</h1>
         </div>
       </div>
       <div className="tabs">

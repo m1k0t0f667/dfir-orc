@@ -4,12 +4,16 @@ import { api } from "../api";
 import { useAuth } from "../auth";
 import { DeleteCaseDialog, DeletionsPanel } from "../components/Deletions";
 import FindingsPanel from "../components/Findings";
+import { Icon } from "../components/icons";
+import { Menu, MenuItem } from "../components/Menu";
+import { CaseView, Pane, PaneHead, caseViews } from "../components/Shell";
 import { Drawer, Empty, ErrorNote, JsonView, Modal, Pager, SevCount, fmtDate, iocTypeLabel, useAction, useLoad, usePager } from "../components/ui";
 import { Case, CaseEvent, Collection, IOC_TYPES, PivotHost } from "../types";
 import { CollectionsTable } from "./Collections";
 import { CollectorsTable } from "./Collectors";
 import { CaseStack } from "./CaseStack";
 import { IocPanel } from "./Iocs";
+import { useWorkspace } from "../workspace";
 
 function CaseDialog({ initial, onClose, onSaved }: { initial?: Case; onClose: () => void; onSaved: (c: Case) => void }) {
   const [name, setName] = useState(initial?.name ?? "");
@@ -54,17 +58,18 @@ export default function Cases() {
   const [creating, setCreating] = useState(false);
   const { data, error } = useLoad(() => api.get<Case[]>("/cases"), []);
   return (
-    <div className="stack">
-      <div className="page-head">
-        <div>
-          <h1>Dossiers</h1>
-        </div>
-        {can("analyst") && (
-          <button className="primary spacer" onClick={() => setCreating(true)}>
-            Nouveau dossier
-          </button>
-        )}
-      </div>
+    <Pane
+      flush
+      head={
+        <PaneHead title="Dossiers">
+          {can("analyst") && (
+            <button className="primary spacer" onClick={() => setCreating(true)}>
+              Nouveau dossier
+            </button>
+          )}
+        </PaneHead>
+      }
+    >
       <ErrorNote error={error} />
       <section className="panel">
         {data && data.length === 0 ? (
@@ -110,7 +115,7 @@ export default function Cases() {
       </section>
       {can("analyst") && <DeletionsPanel />}
       {creating && <CaseDialog onClose={() => setCreating(false)} onSaved={(c) => nav(`/cases/${c.id}`)} />}
-    </div>
+    </Pane>
   );
 }
 
@@ -182,115 +187,118 @@ export function CaseDetail() {
   const { id } = useParams();
   const { can } = useAuth();
   const nav = useNavigate();
+  const workspace = useWorkspace();
   const [editing, setEditing] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [params, setParams] = useSearchParams();
-  const tab = (params.get("tab") as CaseTab) || "overview";
-  const setTab = (t: CaseTab) => {
-    params.set("tab", t);
-    params.delete("q");
-    params.delete("type");
-    params.delete("rule");
-    setParams(params);
-  };
-  const pivot = (q: string, type: string) => {
-    params.set("tab", "pivot");
-    params.set("q", q);
-    params.set("type", type);
-    setParams(params);
-  };
+  const asked = params.get("tab") ?? "";
+  const tab: CaseView = asked in caseViews ? (asked as CaseView) : "overview";
+  const pivot = (q: string, type: string) => setParams({ tab: "pivot", q, type });
   const { data, error, reload } = useLoad(() => api.get<Case>(`/cases/${id}`), [id]);
   const colls = useLoad(() => api.get<Collection[]>("/collections", { case_id: id }), [id]);
   const hosts = (colls.data ?? []).map((c) => ({ id: c.id, label: c.hostname || c.name }));
   const act = useAction();
-  if (!data) return <ErrorNote error={error} />;
-  return (
-    <div className="stack">
-      <div className="page-head">
-        <div>
-          <Link to="/cases" className="small">
-            Dossiers
-          </Link>
-          <h1>{data.name}</h1>
-          {data.description && <p>{data.description}</p>}
-        </div>
-        <div className="spacer row">
-          <a className="btn" href={`/api/cases/${id}/report`} target="_blank" rel="noopener" title="Détections confirmées, chronologie, IOC et versions ; imprimable en PDF">
-            Rapport d'incident
-          </a>
-          <a className="btn" href={`/api/cases/${id}/report?format=md`} title="Rapport au format Markdown">
-            Markdown
-          </a>
-          <button onClick={() => setExporting(true)} title="IOC du dossier pour MISP ou STIX 2.1">
-            Exporter les IOC
-          </button>
-          {can("analyst") && (
-            <>
-              <button onClick={() => setEditing(true)}>Modifier</button>
-              <button
-                onClick={() =>
-                  act.run(() => api.patch(`/cases/${id}`, { status: data.status === "open" ? "closed" : "open" })).then(reload)
-                }
-              >
-                {data.status === "open" ? "Clore le dossier" : "Rouvrir le dossier"}
-              </button>
-              <Link className="btn" to={`/collections?case_id=${id}`}>
-                Importer une collecte
-              </Link>
-              <Link className="btn primary" to={`/collectors/new?case_id=${id}`}>
-                Créer un collecteur
-              </Link>
-            </>
-          )}
-          {can("admin") && (
-            <button className="danger" onClick={() => setDeleting(true)}>
-              Supprimer
-            </button>
-          )}
-        </div>
-      </div>
-      <ErrorNote error={act.error} />
-      <div className="tabs" role="tablist">
-        {(Object.keys(caseTabs) as CaseTab[]).map((t) => (
-          <button key={t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>
-            {caseTabs[t]}
-            {t === "findings" && data.critical + data.high > 0 ? ` (${data.critical + data.high} critiques/élevées)` : ""}
-          </button>
-        ))}
-      </div>
-      {tab === "overview" && (
+  if (!data || data.id !== Number(id))
+    return (
+      <Pane head={<PaneHead title="Dossier" back={{ to: "/cases", label: "Tous les dossiers" }} />}>
+        <ErrorNote error={error} />
+      </Pane>
+    );
+  const closed = data.status === "closed";
+  const refresh = () => {
+    reload();
+    workspace.reload();
+  };
+  const actions: MenuItem[] = [
+    ...(can("analyst")
+      ? ([
+          { label: "Modifier le dossier…", onSelect: () => setEditing(true) },
+          { label: "Importer une collecte…", to: `/collections?case_id=${id}` },
+          { label: "Créer un collecteur…", to: `/collectors/new?case_id=${id}` },
+          "separator",
+        ] satisfies MenuItem[])
+      : []),
+    { label: "Exporter les IOC…", onSelect: () => setExporting(true) },
+    { label: "Rapport d'incident", href: `/api/cases/${id}/report`, newTab: true },
+    { label: "Rapport en Markdown", href: `/api/cases/${id}/report?format=md` },
+    ...(can("analyst")
+      ? ([
+          "separator",
+          {
+            label: closed ? "Rouvrir le dossier" : "Clore le dossier",
+            onSelect: () => act.run(() => api.patch(`/cases/${id}`, { status: closed ? "open" : "closed" })).then(refresh),
+          },
+        ] satisfies MenuItem[])
+      : []),
+    ...(can("admin")
+      ? ([
+          {
+            label: "Supprimer le dossier…",
+            danger: true,
+            onSelect: () => setDeleting(true),
+          },
+        ] satisfies MenuItem[])
+      : []),
+  ];
+  const head = (
+    <PaneHead title={caseViews[tab].label}>
+      {closed && <span className="badge">Dossier clos</span>}
+      <span className="spacer" />
+      {tab === "overview" && can("analyst") && (
         <>
-          <section className="panel">
-            <div className="panel-head">
-              <h2>Collectes</h2>
-            </div>
-            <CollectionsTable caseId={Number(id)} />
-          </section>
-          <section className="panel">
-            <div className="panel-head">
-              <h2>Collecteurs</h2>
-            </div>
-            <CollectorsTable caseId={Number(id)} />
-          </section>
+          <Link className="btn" to={`/collections?case_id=${id}`}>
+            Importer une collecte
+          </Link>
+          <Link className="btn primary" to={`/collectors/new?case_id=${id}`}>
+            Créer un collecteur
+          </Link>
         </>
       )}
-      {tab === "findings" && <FindingsPanel scope={{ caseId: Number(id) }} hosts={hosts} />}
-      {tab === "timeline" && <CaseTimeline caseId={Number(id)} hosts={hosts} initialQuery={params.get("q") ?? ""} />}
-      {tab === "pivot" && (
-        <CasePivot
-          caseId={Number(id)}
-          initial={params.get("q") ?? ""}
-          initialType={params.get("type") ?? "auto"}
-          onTimeline={(q) => {
-            params.set("tab", "timeline");
-            params.set("q", q);
-            setParams(params);
-          }}
-        />
+      {tab === "iocs" && <button onClick={() => setExporting(true)}>Exporter les IOC</button>}
+      <Menu label="Actions du dossier" items={actions}>
+        <Icon n="more" />
+      </Menu>
+    </PaneHead>
+  );
+  return (
+    <>
+      {tab === "overview" ? (
+        <Pane head={head}>
+          <div className="stack">
+            <ErrorNote error={act.error} />
+            {data.description && <p className="case-desc">{data.description}</p>}
+            <section className="panel">
+              <div className="panel-head">
+                <h2>Collectes</h2>
+              </div>
+              <CollectionsTable caseId={Number(id)} />
+            </section>
+            <section className="panel">
+              <div className="panel-head">
+                <h2>Collecteurs</h2>
+              </div>
+              <CollectorsTable caseId={Number(id)} />
+            </section>
+          </div>
+        </Pane>
+      ) : (
+        <Pane head={head} flush>
+          <ErrorNote error={act.error} />
+          {tab === "findings" && <FindingsPanel scope={{ caseId: Number(id) }} hosts={hosts} />}
+          {tab === "timeline" && <CaseTimeline caseId={Number(id)} hosts={hosts} initialQuery={params.get("q") ?? ""} />}
+          {tab === "pivot" && (
+            <CasePivot
+              caseId={Number(id)}
+              initial={params.get("q") ?? ""}
+              initialType={params.get("type") ?? "auto"}
+              onTimeline={(q) => setParams({ tab: "timeline", q })}
+            />
+          )}
+          {tab === "rare" && <CaseStack caseId={Number(id)} onPivot={(q) => pivot(q, "")} />}
+          {tab === "iocs" && <IocPanel caseId={Number(id)} onPivot={pivot} />}
+        </Pane>
       )}
-      {tab === "rare" && <CaseStack caseId={Number(id)} onPivot={(q) => pivot(q, "")} />}
-      {tab === "iocs" && <IocPanel caseId={Number(id)} onPivot={pivot} />}
       {deleting && <DeleteCaseDialog c={data} onClose={() => setDeleting(false)} onDone={() => nav("/cases")} />}
       {exporting && <ExportDialog caseId={id!} onClose={() => setExporting(false)} />}
       {editing && (
@@ -299,23 +307,13 @@ export function CaseDetail() {
           onClose={() => setEditing(false)}
           onSaved={() => {
             setEditing(false);
-            reload();
+            refresh();
           }}
         />
       )}
-    </div>
+    </>
   );
 }
-
-type CaseTab = "overview" | "findings" | "timeline" | "pivot" | "rare" | "iocs";
-const caseTabs: Record<CaseTab, string> = {
-  overview: "Vue d'ensemble",
-  findings: "Détections",
-  timeline: "Timeline du dossier",
-  pivot: "Pivot",
-  rare: "Valeurs rares",
-  iocs: "IOC",
-};
 
 /** Merged timeline of every machine of the case (ADR 0009). */
 function CaseTimeline({ caseId, hosts, initialQuery }: { caseId: number; hosts: { id: number; label: string }[]; initialQuery: string }) {

@@ -103,7 +103,9 @@ Chaque analyse enregistre la version exacte des moteurs et règles utilisés. Qu
 
 ### Enquête à l'échelle du dossier
 
-Un dossier regroupe les collectes de plusieurs machines ; ses onglets travaillent sur toutes à la fois :
+Un dossier regroupe les collectes de plusieurs machines. C'est l'espace de travail : on l'ouvre une fois, la barre latérale montre ses vues, et il reste courant quand on passe par les collecteurs ou les règles. Le nom du dossier, en haut, permet d'en changer. Ses actions (modifier, importer, exporter, clore, supprimer) sont dans le menu « … ».
+
+Chaque vue travaille sur toutes les machines à la fois :
 
 - **Détections** de toutes les machines, regroupées par règle avec le nombre de machines touchées.
 - **Timeline du dossier** : les timelines fusionnées, chaque événement marqué de sa machine.
@@ -113,9 +115,9 @@ Un dossier regroupe les collectes de plusieurs machines ; ses onglets travaillen
 
 **Tri des détections** : statut (à traiter, en cours, vrai positif, faux positif, bénin), analyste assigné et commentaire, par détection, par sélection ou pour toute une règle. Une règle bruyante peut être *masquée* pour un dossier (ou toute la plateforme, par un administrateur) : ses détections présentes et futures sortent de la liste à traiter, rien n'est effacé, et la règle se réactive à tout moment. Le tri est rattaché à une empreinte stable de la détection : il survit aux relances d'analyse et aux mises à jour de règles. Les compteurs n'affichent que les détections ouvertes.
 
-**Rapport d'incident** : le bouton « Rapport d'incident » d'un dossier produit une page imprimable (enregistrable en PDF depuis le navigateur), et « Markdown » le même rapport à éditer. Il reprend les détections triées *vrai positif* : synthèse par gravité et période d'activité, machines et empreintes SHA-256 des collectes, détections par règle avec les notes d'analyse, chronologie, IOC du dossier (et IOC globaux ayant trouvé une correspondance) neutralisés (`hxxp`, `[.]`), puis moteurs et versions de règles utilisés. Tant que des détections restent à qualifier, le rapport est marqué « provisoire ». Chaque génération est journalisée.
+**Rapport d'incident** : « Rapport », dans la barre latérale du dossier, produit une page imprimable (enregistrable en PDF depuis le navigateur). « Rapport en Markdown », dans le menu « … », donne le même rapport à éditer. Il reprend les détections triées *vrai positif* : synthèse par gravité et période d'activité, machines et empreintes SHA-256 des collectes, détections par règle avec les notes d'analyse, chronologie, IOC du dossier (et IOC globaux ayant trouvé une correspondance) neutralisés (`hxxp`, `[.]`), puis moteurs et versions de règles utilisés. Tant que des détections restent à qualifier, le rapport est marqué « provisoire ». Chaque génération est journalisée.
 
-**Partage des IOC** : « Exporter les IOC » produit un événement MISP (distribution « votre organisation », tag TLP) ou un bundle STIX 2.1 (indicateurs, marquage TLP, rapport). Seuls les indicateurs sortent : ni machines, ni événements, ni détections ; les comptes utilisateurs sont exclus sauf demande. Les UUID sont stables : réexporter un dossier met à jour le même événement dans MISP. En sens inverse, un événement MISP ou un bundle STIX reçu se colle ou se charge dans « Ajouter des IOC ».
+**Partage des IOC** : « Exporter les IOC » (vue IOC ou menu « … ») produit un événement MISP (distribution « votre organisation », tag TLP) ou un bundle STIX 2.1 (indicateurs, marquage TLP, rapport). Seuls les indicateurs sortent : ni machines, ni événements, ni détections ; les comptes utilisateurs sont exclus sauf demande. Les UUID sont stables : réexporter un dossier met à jour le même événement dans MISP. En sens inverse, un événement MISP ou un bundle STIX reçu se colle ou se charge dans « Ajouter des IOC ».
 
 Les choix d'architecture sont consignés dans [`docs/adr/`](docs/adr/README.md).
 

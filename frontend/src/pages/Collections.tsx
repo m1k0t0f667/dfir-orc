@@ -182,7 +182,7 @@ export default function Collections() {
     <div className="stack">
       <div className="page-head">
         <div>
-          <h1>Collectes</h1>
+          <h1 className="sr-only">Collectes</h1>
           <p>
             Analysées à l'import : Hayabusa et Chainsaw sur les EVTX, YARA sur les fichiers, Sigma sur les journaux Apache, nginx et PHP.
           </p>

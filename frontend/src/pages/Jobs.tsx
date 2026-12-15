@@ -36,7 +36,7 @@ export default function JobsPage() {
     <div className="stack">
       <div className="page-head">
         <div>
-          <h1>Tâches</h1>
+          <h1 className="sr-only">Tâches</h1>
         </div>
       </div>
       <ErrorNote error={error} />

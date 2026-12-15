@@ -1,4 +1,4 @@
-import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { SEVERITIES, Severity } from "../types";
 
 // ------------------------------------------------------------------ hooks
@@ -290,24 +290,40 @@ export function Modal({
   footer?: ReactNode;
   wide?: boolean;
 }) {
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, [onClose]);
+  const ref = useRef<HTMLDialogElement>(null);
+  // The browser's modal dialog keeps the focus inside, and gives it back on close.
+  useLayoutEffect(() => {
+    const d = ref.current!;
+    const before = document.activeElement as HTMLElement | null;
+    const wanted = d.contains(before) ? before : d.querySelector<HTMLElement>(".panel-body :is(input, select, textarea):not(:disabled)");
+    d.showModal();
+    (wanted ?? d).focus();
+    return () => {
+      d.close();
+      if (!d.contains(before)) before?.focus();
+    };
+  }, []);
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`modal${wide ? " wide" : ""}`} role="dialog" aria-modal="true" aria-label={title}>
-        <div className="panel-head">
-          <h2>{title}</h2>
-          <button className="ghost small spacer" onClick={onClose} aria-label="Fermer">
-            Fermer
-          </button>
-        </div>
-        <div className="panel-body">{children}</div>
-        {footer && <div className="modal-foot">{footer}</div>}
+    <dialog
+      ref={ref}
+      className={`modal${wide ? " wide" : ""}`}
+      aria-label={title}
+      tabIndex={-1}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <div className="panel-head">
+        <h2>{title}</h2>
+        <button className="ghost small spacer" onClick={onClose}>
+          Fermer
+        </button>
       </div>
-    </div>
+      <div className="panel-body">{children}</div>
+      {footer && <div className="modal-foot">{footer}</div>}
+    </dialog>
   );
 }
 
@@ -375,7 +391,10 @@ export function usePager(key: string, defaultLimit: number, resetOn: unknown[]) 
   const anchor = useRef<HTMLDivElement>(null);
   const scrollUp = () => {
     const el = anchor.current;
-    if (el && el.getBoundingClientRect().top < 0) el.scrollIntoView({ block: "start" });
+    const scroller = el?.closest(".scroll");
+    if (!el || !scroller) return;
+    if (el === scroller) el.scrollTop = 0;
+    else if (el.getBoundingClientRect().top < scroller.getBoundingClientRect().top) el.scrollIntoView({ block: "start" });
   };
   const go = (o: number) => {
     setOffset(Math.max(0, o));

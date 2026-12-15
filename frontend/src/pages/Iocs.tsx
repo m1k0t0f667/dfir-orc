@@ -315,7 +315,7 @@ export default function IocsPage() {
     <div className="stack">
       <div className="page-head">
         <div>
-          <h1>IOC</h1>
+          <h1 className="sr-only">IOC</h1>
           <p>Tous les indicateurs, globaux et par dossier. Les IOC propres à un dossier se gèrent aussi depuis son onglet « IOC ».</p>
         </div>
       </div>

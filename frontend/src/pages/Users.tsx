@@ -76,7 +76,7 @@ export default function UsersPage() {
     <div className="stack">
       <div className="page-head">
         <div>
-          <h1>Utilisateurs</h1>
+          <h1 className="sr-only">Utilisateurs</h1>
         </div>
         <button className="primary spacer" onClick={() => setEditing("new")}>
           Nouvel utilisateur
