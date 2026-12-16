@@ -104,11 +104,14 @@ func serve(ctx context.Context) error {
 		return err
 	}
 
-	authSvc := &auth.Service{DB: pool, TTL: cfg.SessionTTL, Secure: cfg.SecureCookies}
+	authSvc := &auth.Service{DB: pool, TTL: cfg.SessionTTL, Secure: cfg.SecureCookies, LocalLogin: cfg.LocalLogin}
 	if err := authSvc.EnsureRoles(ctx); err != nil {
 		return err
 	}
 	if err := authSvc.EnsureAdmin(ctx, cfg.AdminUsername, cfg.AdminPassword); err != nil {
+		return err
+	}
+	if err := authSvc.ApplyLocalLogin(ctx); err != nil {
 		return err
 	}
 	cs := cases.New(pool, cfg.Path("cases"))

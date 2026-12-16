@@ -37,6 +37,8 @@ export interface User {
   /** Signs in with a password; sso: through the identity provider. Both may be true. */
   has_password: boolean;
   sso: boolean;
+  /** The groups of the identity provider set the role at each sign-in. */
+  role_from_groups: boolean;
   /** Only for the signed-in user. */
   permissions?: Perm[];
 }
@@ -494,4 +496,29 @@ export interface Deletion {
   requested_by: string;
   requested_at: string;
   finished_at: string | null;
+}
+
+/** A group of the identity provider mapped to a role (Users page, Entra ID). */
+export interface GroupRole {
+  id: number;
+  value: string;
+  label: string;
+  role: string;
+  role_label: string;
+  position: number;
+  /** Accounts seen in this group at their last sign-in. */
+  accounts: number;
+}
+
+export interface GroupRoles {
+  claim: string;
+  mappings: GroupRole[];
+  /** Groups seen at sign-in and not mapped. */
+  seen: { value: string; accounts: number }[];
+}
+
+/** What the sign-in page offers. local: who signs in with a password. */
+export interface AuthConfig {
+  oidc: { label: string; login: string } | null;
+  local: "on" | "admin" | "off";
 }

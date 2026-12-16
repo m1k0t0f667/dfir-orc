@@ -83,6 +83,11 @@ func (s *Server) routes(h func(pattern, perm string, fn httpx.HandlerFunc)) {
 	h("POST /api/roles", auth.PermUsersManage, s.createRole)
 	h("PATCH /api/roles/{name}", auth.PermUsersManage, s.updateRole)
 	h("DELETE /api/roles/{name}", auth.PermUsersManage, s.deleteRole)
+	h("GET /api/sso/groups", auth.PermUsersManage, s.listGroupRoles)
+	h("POST /api/sso/groups", auth.PermUsersManage, s.createGroupRole)
+	h("PATCH /api/sso/groups/{id}", auth.PermUsersManage, s.updateGroupRole)
+	h("DELETE /api/sso/groups/{id}", auth.PermUsersManage, s.deleteGroupRole)
+	h("POST /api/sso/groups-order", auth.PermUsersManage, s.orderGroupRoles)
 	h("GET /api/audit", auth.PermAuditRead, s.listAudit)
 
 	h("GET /api/dashboard", auth.PermCaseRead, s.dashboard)

@@ -217,15 +217,21 @@ Données persistantes : volume `/data` (sources installées ; collectes et colle
 | `OIDC_REDIRECT_URL` | — | `https://<hôte>/api/auth/oidc/callback` |
 | `OIDC_LABEL` | `Microsoft Entra ID` | texte du bouton de connexion |
 | `OIDC_DEFAULT_ROLE` | `viewer` | rôle des comptes créés à la première connexion |
-| `OIDC_USERNAME_CLAIM` / `OIDC_SCOPES` | `preferred_username` / `openid profile email` | nom du compte créé, étendues demandées |
+| `OIDC_USERNAME_CLAIM` / `OIDC_SCOPES` | `preferred_username` / `openid profile email` | nom du compte créé (jamais l'e-mail), étendues demandées |
+| `OIDC_GROUPS_CLAIM` | `groups` | revendication des groupes (`roles` pour des rôles d'application) |
+| `LOCAL_LOGIN` | `admin` avec Entra ID, sinon `on` | connexion par mot de passe : `on` (tous), `admin` (administrateur de secours seulement), `off` (aucune) |
 
 ### Connexion Entra ID
 
 1. Dans Entra ID → *Inscriptions d'applications* → *Nouvelle inscription* : type de compte « ce locataire uniquement », URI de redirection **Web** `https://<hôte>/api/auth/oidc/callback`.
 2. *Certificats et secrets* → nouveau secret client ; reporter l'ID d'application (client), l'ID du locataire et le secret dans `.env` (`OIDC_CLIENT_ID`, `OIDC_ISSUER`, `OIDC_CLIENT_SECRET`), avec `SECURE_COOKIES=true` derrière TLS.
-3. Redémarrer : la page de connexion propose « Se connecter avec Microsoft Entra ID ».
+3. *Configuration du jeton* → *Ajouter une revendication de groupe* → « Groupes de sécurité » (ou « Groupes attribués à l'application », recommandé au-delà de quelques centaines de groupes : Entra ID n'en met que 200 dans un jeton et la connexion est alors refusée avec un message explicite).
+4. Redémarrer : la page de connexion propose « Se connecter avec Microsoft Entra ID ».
+5. *Utilisateurs* → onglet *Groupes Entra ID* : associer chaque groupe (identifiant d'objet) à un rôle. Les groupes vus à la connexion et non associés y sont listés.
 
-À la première connexion, un compte est créé avec `OIDC_DEFAULT_ROLE` ; il ne voit aucun dossier tant qu'un membre ne l'y ajoute pas. Le compte est retrouvé ensuite par son identifiant Entra (`sub`), même si son nom change. Un compte local du même nom n'est jamais repris : la connexion est refusée et un administrateur tranche. La déconnexion ferme la session DFIR Lab, pas la session Microsoft. Voir l'[ADR 0024](docs/adr/0024-connexion-entra-id.md).
+Tant qu'aucun groupe n'est associé, tout compte du locataire se connecte et est créé avec `OIDC_DEFAULT_ROLE`. Dès la première association, seuls les membres des groupes associés se connectent, et le rôle du compte est recalculé à chaque connexion : la première association trouvée, dans l'ordre de la liste, l'emporte. Un compte créé ne voit aucun dossier tant qu'un membre ne l'y ajoute pas. Le compte est retrouvé ensuite par son identifiant Entra (`sub`), même si son nom change. Un compte local du même nom n'est jamais repris : la connexion est refusée et un administrateur tranche. La déconnexion ferme la session DFIR Lab, pas la session Microsoft.
+
+Avec Entra ID, seul un administrateur se connecte par mot de passe (`LOCAL_LOGIN=admin`) : c'est le compte de secours, pour le jour où Entra ID est injoignable. Les sessions par mot de passe que la règle n'autorise plus sont fermées au démarrage. Le client MCP se connectant par mot de passe, gardez `LOCAL_LOGIN=on` si vous l'utilisez avec un compte non administrateur. Voir l'[ADR 0024](docs/adr/0024-connexion-entra-id.md).
 
 ## Serveur MCP (agents IA)
 

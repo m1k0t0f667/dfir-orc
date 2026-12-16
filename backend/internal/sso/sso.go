@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -42,6 +43,8 @@ const (
 	ErrCollision   = "collision"   // a local account already has this name
 	ErrDisabled    = "disabled"    // the account is disabled
 	ErrUnavailable = "unavailable" // provider unreachable
+	ErrNotAllowed  = "not_allowed" // in no group mapped to a role
+	ErrOverage     = "overage"     // too many groups for the token: configure the application
 )
 
 type Provider struct {
@@ -209,7 +212,9 @@ func (p *Provider) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if code != "" {
-		auth.Audit(ctx, p.DB, "login.oidc.refused", "", map[string]any{"reason": code, "subject": idt.Subject})
+		// The groups help an administrator map them.
+		auth.Audit(ctx, p.DB, "login.oidc.refused", cl.username(p.Cfg.UsernameClaim),
+			map[string]any{"reason": code, "subject": idt.Subject, "groups": cl.groups(p.Cfg.GroupsClaim)})
 		fail(w, r, code)
 		return
 	}
@@ -222,9 +227,58 @@ func (p *Provider) Callback(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
+// groups lists the values of the groups claim.
+func (cl claims) groups(claim string) []string {
+	out := []string{}
+	switch v := cl.raw[claim].(type) {
+	case []any:
+		for _, x := range v {
+			if s, ok := x.(string); ok && s != "" {
+				out = append(out, s)
+			}
+		}
+	case string:
+		out = append(out, v)
+	}
+	return out
+}
+
+// overage: Entra ID leaves the groups out of the token beyond 200 of them,
+// and points to Microsoft Graph instead.
+func (cl claims) overage(claim string) bool {
+	names, _ := cl.raw["_claim_names"].(map[string]any)
+	_, listed := names[claim]
+	has, _ := cl.raw["hasgroups"].(bool)
+	return listed || has
+}
+
+// roleFor gives the role of the first mapping matched by the groups. mapped
+// is false while no mapping exists: the default role then applies.
+func (p *Provider) roleFor(ctx context.Context, groups []string) (role string, mapped bool, err error) {
+	rows, err := p.DB.Query(ctx, `SELECT value, role FROM oidc_group_roles ORDER BY position, id`)
+	if err != nil {
+		return "", false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var v, r string
+		if err := rows.Scan(&v, &r); err != nil {
+			return "", false, err
+		}
+		mapped = true
+		if role == "" && slices.Contains(groups, v) {
+			role = r
+		}
+	}
+	return role, mapped, rows.Err()
+}
+
+// username names the account created at the first sign-in. It shows in the
+// logs and assignments: it comes from names the tenant manages, never from
+// the e-mail, which may be set elsewhere.
 func (cl claims) username(claim string) string {
 	v, _ := cl.raw[claim].(string)
-	for _, s := range []string{v, cl.PreferredUsername, cl.UPN, cl.Email} {
+	for _, s := range []string{v, cl.PreferredUsername, cl.UPN} {
 		if s = strings.ToLower(strings.TrimSpace(s)); s != "" {
 			return s
 		}
@@ -235,13 +289,38 @@ func (cl claims) username(claim string) string {
 // account finds the account of an identity, or creates it with the default
 // role. code is set when the sign-in is refused.
 func (p *Provider) account(ctx context.Context, issuer, subject string, cl claims) (id int64, code string, err error) {
-	var disabled bool
-	err = p.DB.QueryRow(ctx, `SELECT u.id, u.disabled FROM user_identities i JOIN users u ON u.id = i.user_id
-		WHERE i.issuer=$1 AND i.subject=$2`, issuer, subject).Scan(&id, &disabled)
+	// Once a group is mapped, the groups decide who signs in, and with which
+	// role, at every sign-in.
+	groups := cl.groups(p.Cfg.GroupsClaim)
+	role, mapped, err := p.roleFor(ctx, groups)
+	if err != nil {
+		return 0, "", err
+	}
+	if mapped && role == "" {
+		if cl.overage(p.Cfg.GroupsClaim) {
+			return 0, ErrOverage, nil
+		}
+		return 0, ErrNotAllowed, nil
+	}
+	if !mapped {
+		role = p.Cfg.DefaultRole
+	}
+	var (
+		disabled bool
+		current  string
+	)
+	err = p.DB.QueryRow(ctx, `SELECT u.id, u.disabled, u.role FROM user_identities i JOIN users u ON u.id = i.user_id
+		WHERE i.issuer=$1 AND i.subject=$2`, issuer, subject).Scan(&id, &disabled, &current)
 	switch {
 	case err == nil:
 		if disabled {
 			return 0, ErrDisabled, nil
+		}
+		if mapped && current != role {
+			if _, err := p.DB.Exec(ctx, `UPDATE users SET role=$2 WHERE id=$1`, id, role); err != nil {
+				return 0, "", err
+			}
+			auth.Audit(ctx, p.DB, "user.role.groups", "", map[string]any{"id": id, "before": current, "role": role})
 		}
 	case errors.Is(err, pgx.ErrNoRows):
 		name := cl.username(p.Cfg.UsernameClaim)
@@ -253,10 +332,17 @@ func (p *Provider) account(ctx context.Context, issuer, subject string, cl claim
 			return 0, "", err
 		}
 		defer func() { _ = tx.Rollback(ctx) }()
-		// A local account with the same name is never taken over: an
-		// administrator decides (rename it, or delete it).
+		// A local account with the same name, whatever its case, is never
+		// taken over: an administrator decides (rename it, or delete it).
+		var taken bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE lower(username) = lower($1))`, name).Scan(&taken); err != nil {
+			return 0, "", err
+		}
+		if taken {
+			return 0, ErrCollision, nil
+		}
 		err = tx.QueryRow(ctx, `INSERT INTO users (username, password_hash, role, display_name, email) VALUES ($1, NULL, $2, $3, $4)
-			RETURNING id`, name, p.Cfg.DefaultRole, cl.Name, cl.Email).Scan(&id)
+			RETURNING id`, name, role, cl.Name, cl.Email).Scan(&id)
 		var pe *pgconn.PgError
 		if errors.As(err, &pe) && pe.Code == "23505" {
 			return 0, ErrCollision, nil
@@ -270,11 +356,11 @@ func (p *Provider) account(ctx context.Context, issuer, subject string, cl claim
 		if err := tx.Commit(ctx); err != nil {
 			return 0, "", err
 		}
-		auth.Audit(ctx, p.DB, "user.create", name, map[string]any{"role": p.Cfg.DefaultRole, "source": "oidc"})
+		auth.Audit(ctx, p.DB, "user.create", name, map[string]any{"role": role, "source": "oidc"})
 	default:
 		return 0, "", err
 	}
-	_, err = p.DB.Exec(ctx, `UPDATE user_identities SET last_login_at=now() WHERE issuer=$1 AND subject=$2`, issuer, subject)
+	_, err = p.DB.Exec(ctx, `UPDATE user_identities SET last_login_at=now(), groups=$3 WHERE issuer=$1 AND subject=$2`, issuer, subject, groups)
 	if err == nil {
 		_, err = p.DB.Exec(ctx, `UPDATE users SET display_name=COALESCE(NULLIF($2, ''), display_name), email=COALESCE(NULLIF($3, ''), email)
 			WHERE id=$1`, id, cl.Name, cl.Email)

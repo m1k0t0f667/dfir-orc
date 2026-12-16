@@ -41,6 +41,10 @@ type Config struct {
 	// OIDC: sign-in through an identity provider (Microsoft Entra ID), off
 	// when OIDCIssuer is empty (ADR 0024).
 	OIDC OIDC
+	// LocalLogin: who signs in with a password. "on": everyone; "admin":
+	// the accounts with every permission only (break-glass); "off": nobody.
+	// Default: "admin" with OIDC, "on" without.
+	LocalLogin string
 }
 
 type OIDC struct {
@@ -52,8 +56,11 @@ type OIDC struct {
 	Label        string // shown on the sign-in button
 	// UsernameClaim names the account created at the first sign-in.
 	UsernameClaim string
-	// DefaultRole is given to the accounts it creates.
+	// DefaultRole is given to the accounts it creates while no group is
+	// mapped to a role.
 	DefaultRole string
+	// GroupsClaim carries the groups (or application roles) of the user.
+	GroupsClaim string
 }
 
 func (o OIDC) Enabled() bool { return o.Issuer != "" }
@@ -87,7 +94,21 @@ func Load() (*Config, error) {
 			Label:         env("OIDC_LABEL", "Microsoft Entra ID"),
 			UsernameClaim: env("OIDC_USERNAME_CLAIM", "preferred_username"),
 			DefaultRole:   env("OIDC_DEFAULT_ROLE", "viewer"),
+			GroupsClaim:   env("OIDC_GROUPS_CLAIM", "groups"),
 		},
+		LocalLogin: os.Getenv("LOCAL_LOGIN"),
+	}
+	if c.LocalLogin == "" {
+		c.LocalLogin = "on"
+		if c.OIDC.Enabled() {
+			c.LocalLogin = "admin"
+		}
+	}
+	if c.LocalLogin != "on" && c.LocalLogin != "admin" && c.LocalLogin != "off" {
+		return nil, fmt.Errorf("LOCAL_LOGIN must be on, admin or off")
+	}
+	if c.LocalLogin == "off" && !c.OIDC.Enabled() {
+		return nil, fmt.Errorf("LOCAL_LOGIN=off needs OIDC_ISSUER: nobody could sign in")
 	}
 	if c.OIDC.Enabled() {
 		if c.OIDC.ClientID == "" || c.OIDC.RedirectURL == "" {
