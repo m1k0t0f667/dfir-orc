@@ -30,12 +30,16 @@ configuration du serveur au moment de le construire.
   dossiers déclarés, sur leurs volumes, avec les clichés instantanés, et un
   rapport `webconf.json` de ce qu'il a lu.
 - Le constructeur ajoute à la fin de `ORC_config.xml` une archive optionnelle
-  `DFIRLab_WebConf` : l'outil, puis `GetThis /config=%windir%\Temp\…` (ORC
+  `DFIRLab_WebConf` : l'outil, puis `GetThis /config=%windir%\DFIRLab_WebConf\…` (ORC
   étend les variables d'environnement du chemin de configuration), puis la
   suppression du dossier. `concurrency="1"` et `queue="flush"` les enchaînent.
-  `Windows\Temp` laisse tout utilisateur y créer des entrées : l'outil écarte
-  ce qui porte déjà le nom du dossier (lien compris), le recrée avec une ACL
-  réservée à SYSTEM et aux administrateurs, et crée le fichier en exclusif.
+  Le dossier est sous `%windir%`, où seuls les administrateurs créent des
+  entrées : contrairement à `Windows\Temp` ou `ProgramData`, un utilisateur
+  ne peut pas y préparer un fichier ou un lien que GetThis lirait, même si
+  l'outil échoue. L'outil écarte un reste de passage précédent, recrée le
+  dossier avec une ACL réservée à SYSTEM et aux administrateurs et crée le
+  fichier en exclusif. `%ProgramFiles%` est écarté : il ne désigne pas le
+  même dossier pour l'outil 32 bits et pour ORC 64 bits.
 - Le `web.config` racine d'un site n'est lu que sur un volume local : lu sur
   un partage, il ferait s'authentifier le compte machine auprès du serveur
   distant. La configuration partagée (`redirection.config`) est lue là où IIS

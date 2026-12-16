@@ -65,10 +65,10 @@ func fsType(vol string) string {
 const privateDirSDDL = "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
 
 // writePrivateFile writes p in a directory only SYSTEM and Administrators
-// can modify. Its parent (Windows\Temp) lets any user create entries: an
-// existing directory or file of the same name, or a link, is moved aside
-// rather than trusted, then the directory is created with a restrictive
-// ACL and the file with exclusive creation.
+// can modify. Its parent is %windir%, where only administrators create
+// entries; a leftover of an earlier run (directory, file or link) is still
+// moved aside rather than trusted, then the directory is created with a
+// restrictive ACL and the file with exclusive creation.
 func writePrivateFile(p string, b []byte) error {
 	dir := filepath.Dir(p)
 	if err := moveAside(dir); err != nil {

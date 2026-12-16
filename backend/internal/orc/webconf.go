@@ -18,13 +18,15 @@ const WebConfTool = "dfirlab-webconf.exe"
 const webConfArchive = "DFIRLab"
 
 // webConfGetThis is where WebConfTool writes the GetThis configuration the
-// next command runs (ORC expands %windir% in the configuration path).
-// Windows\Temp lets any user create entries: the tool (re)creates the
-// directory with an ACL limited to SYSTEM and Administrators, so nobody
-// else can plant the file or a link in its place. The last command of the
-// archive removes the directory.
+// next command runs (ORC expands %windir% in the configuration path). Only
+// administrators can create entries in %windir% (unlike Windows\Temp or
+// ProgramData), so the path cannot be prepared by an unprivileged user,
+// even if the tool fails and GetThis runs anyway. %windir% is also the same
+// for the 32-bit tool and the 64-bit ORC (%ProgramFiles% is not). The tool
+// recreates the directory with an ACL limited to SYSTEM and Administrators;
+// the last command of the archive removes it.
 const (
-	webConfDir     = `%windir%\Temp\DFIRLab_WebConf`
+	webConfDir     = `%windir%\DFIRLab_WebConf`
 	webConfGetThis = webConfDir + `\GetThis.xml`
 )
 
