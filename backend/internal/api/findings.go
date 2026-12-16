@@ -441,7 +441,7 @@ func (s *Server) createSuppression(w http.ResponseWriter, r *http.Request) error
 		s.Cases.Touch(c.ID)
 		s.Cases.Audit(ctx, c, "finding.suppress", in.RuleTitle, details)
 	} else {
-		if !auth.FromContext(ctx).Can(auth.RoleAdmin) {
+		if !auth.FromContext(ctx).Can(auth.PermGlobalWrite) {
 			return httpx.Errorf(http.StatusForbidden, "seul un administrateur peut supprimer une règle sur toute la plateforme")
 		}
 		if err := s.DB.QueryRow(ctx, `INSERT INTO finding_suppressions (engine, rule_title, host, target_contains, reason, created_by)
@@ -462,7 +462,7 @@ func (s *Server) deleteSuppression(w http.ResponseWriter, r *http.Request) error
 		return err
 	}
 	ctx := r.Context()
-	if c == nil && !auth.FromContext(ctx).Can(auth.RoleAdmin) {
+	if c == nil && !auth.FromContext(ctx).Can(auth.PermGlobalWrite) {
 		return httpx.Errorf(http.StatusForbidden, "suppression globale : réservé aux administrateurs")
 	}
 	var rule string

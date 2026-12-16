@@ -69,7 +69,8 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) error {
-	rows, err := s.DB.Query(r.Context(), `SELECT id, username, role, disabled, created_at, last_login_at FROM users ORDER BY username`)
+	rows, err := s.DB.Query(r.Context(), `SELECT u.id, u.username, u.role, r.label, u.disabled, u.created_at, u.last_login_at
+		FROM users u JOIN roles r ON r.name=u.role ORDER BY u.username`)
 	if err != nil {
 		return err
 	}
@@ -77,7 +78,7 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) error {
 	out := []auth.User{}
 	for rows.Next() {
 		var u auth.User
-		if err := rows.Scan(&u.ID, &u.Username, &u.Role, &u.Disabled, &u.CreatedAt, &u.LastLoginAt); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.Role, &u.RoleLabel, &u.Disabled, &u.CreatedAt, &u.LastLoginAt); err != nil {
 			return err
 		}
 		out = append(out, u)
@@ -99,17 +100,19 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) error {
 	if len(in.Username) < 2 || len(in.Username) > 64 {
 		return httpx.Errorf(http.StatusBadRequest, "nom d'utilisateur invalide")
 	}
-	if !auth.ValidRole(in.Role) {
-		return httpx.Errorf(http.StatusBadRequest, "rôle invalide")
+	if err := s.grantableRole(r.Context(), in.Role); err != nil {
+		return err
 	}
 	hash, err := auth.HashPassword(in.Password)
 	if err != nil {
 		return err
 	}
 	var u auth.User
-	err = s.DB.QueryRow(r.Context(), `INSERT INTO users (username, password_hash, role) VALUES ($1,$2,$3)
-		RETURNING id, username, role, disabled, created_at, last_login_at`, in.Username, hash, in.Role).
-		Scan(&u.ID, &u.Username, &u.Role, &u.Disabled, &u.CreatedAt, &u.LastLoginAt)
+	err = s.DB.QueryRow(r.Context(), `WITH u AS (INSERT INTO users (username, password_hash, role) VALUES ($1,$2,$3)
+		RETURNING id, username, role, disabled, created_at, last_login_at)
+		SELECT u.id, u.username, u.role, r.label, u.disabled, u.created_at, u.last_login_at FROM u JOIN roles r ON r.name=u.role`,
+		in.Username, hash, in.Role).
+		Scan(&u.ID, &u.Username, &u.Role, &u.RoleLabel, &u.Disabled, &u.CreatedAt, &u.LastLoginAt)
 	if err != nil {
 		if strings.Contains(err.Error(), "duplicate") {
 			return httpx.Errorf(http.StatusConflict, "cet utilisateur existe déjà")
@@ -135,11 +138,16 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	me := auth.FromContext(r.Context())
-	if id == me.ID && ((in.Role != nil && *in.Role != auth.RoleAdmin) || (in.Disabled != nil && *in.Disabled)) {
-		return httpx.Errorf(http.StatusBadRequest, "vous ne pouvez pas retirer vos propres droits d'administration")
+	if id == me.ID && ((in.Role != nil && *in.Role != me.Role) || (in.Disabled != nil && *in.Disabled)) {
+		return httpx.Errorf(http.StatusBadRequest, "vous ne pouvez pas changer votre propre rôle ni désactiver votre compte")
 	}
-	if in.Role != nil && !auth.ValidRole(*in.Role) {
-		return httpx.Errorf(http.StatusBadRequest, "rôle invalide")
+	if err := s.manageableUser(r.Context(), id); err != nil {
+		return err
+	}
+	if in.Role != nil {
+		if err := s.grantableRole(r.Context(), *in.Role); err != nil {
+			return err
+		}
 	}
 	var hash *string
 	if in.Password != nil && *in.Password != "" {
@@ -172,6 +180,9 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) error {
 	}
 	if id == auth.FromContext(r.Context()).ID {
 		return httpx.Errorf(http.StatusBadRequest, "vous ne pouvez pas supprimer votre propre compte")
+	}
+	if err := s.manageableUser(r.Context(), id); err != nil {
+		return err
 	}
 	if _, err := s.DB.Exec(r.Context(), `DELETE FROM users WHERE id=$1`, id); err != nil {
 		return err

@@ -177,7 +177,7 @@ export default function Collections() {
             Analysées à l'import : Hayabusa et Chainsaw sur les EVTX, YARA sur les fichiers, Sigma sur les journaux Apache, nginx et PHP.
           </p>
         </div>
-        {can("analyst") && (
+        {can("collections.write") && (
           <button className="primary spacer" onClick={() => setUploading(true)}>
             Importer une collecte
           </button>

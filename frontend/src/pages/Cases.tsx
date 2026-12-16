@@ -81,7 +81,7 @@ export default function Cases() {
       flush
       head={
         <PaneHead title="Dossiers">
-          {can("analyst") && (
+          {can("cases.create") && (
             <button className="primary spacer" onClick={() => setCreating(true)}>
               Nouveau dossier
             </button>
@@ -134,7 +134,7 @@ export default function Cases() {
           </div>
         )}
       </section>
-      {can("analyst") && <DeletionsPanel />}
+      {can("deletions.manage") && <DeletionsPanel />}
       {creating && <CaseDialog onClose={() => setCreating(false)} onSaved={(c) => nav(`/cases/${c.id}`)} />}
     </Pane>
   );
@@ -240,18 +240,14 @@ export function CaseDetail() {
     workspace.reload();
   };
   const actions: MenuItem[] = [
-    ...(can("analyst")
-      ? ([
-          { label: "Modifier le dossier…", onSelect: () => setEditing(true) },
-          { label: "Importer une collecte…", to: `/collections?case_id=${id}` },
-          { label: "Créer un collecteur…", to: `/collectors/new?case_id=${id}` },
-          "separator",
-        ] satisfies MenuItem[])
-      : []),
+    ...(can("case.update") ? ([{ label: "Modifier le dossier…", onSelect: () => setEditing(true) }] satisfies MenuItem[]) : []),
+    ...(can("collections.write") ? ([{ label: "Importer une collecte…", to: `/collections?case_id=${id}` }] satisfies MenuItem[]) : []),
+    ...(can("collectors.write") ? ([{ label: "Créer un collecteur…", to: `/collectors/new?case_id=${id}` }] satisfies MenuItem[]) : []),
+    ...(can("case.update") || can("collections.write") || can("collectors.write") ? (["separator"] satisfies MenuItem[]) : []),
     { label: "Exporter les IOC…", onSelect: () => setExporting(true) },
     { label: "Rapport d'incident", href: `/api/cases/${id}/report`, newTab: true },
     { label: "Rapport en Markdown", href: `/api/cases/${id}/report?format=md` },
-    ...(can("analyst")
+    ...(can("case.update")
       ? ([
           "separator",
           {
@@ -260,9 +256,9 @@ export function CaseDetail() {
           },
         ] satisfies MenuItem[])
       : []),
-    ...(can("admin")
+    ...(can("case.audit") ? ([{ label: "Journal du dossier…", onSelect: () => setAuditing(true) }] satisfies MenuItem[]) : []),
+    ...(can("case.delete")
       ? ([
-          { label: "Journal du dossier…", onSelect: () => setAuditing(true) },
           {
             label: "Supprimer le dossier…",
             danger: true,
@@ -275,15 +271,15 @@ export function CaseDetail() {
     <PaneHead title={caseViews[tab].label}>
       {closed && <span className="badge">Dossier clos</span>}
       <span className="spacer" />
-      {tab === "overview" && can("analyst") && (
-        <>
-          <Link className="btn" to={`/collections?case_id=${id}`}>
-            Importer une collecte
-          </Link>
-          <Link className="btn primary" to={`/collectors/new?case_id=${id}`}>
-            Créer un collecteur
-          </Link>
-        </>
+      {tab === "overview" && can("collections.write") && (
+        <Link className="btn" to={`/collections?case_id=${id}`}>
+          Importer une collecte
+        </Link>
+      )}
+      {tab === "overview" && can("collectors.write") && (
+        <Link className="btn primary" to={`/collectors/new?case_id=${id}`}>
+          Créer un collecteur
+        </Link>
       )}
       {tab === "iocs" && <button onClick={() => setExporting(true)}>Exporter les IOC</button>}
       <Menu label="Actions du dossier" items={actions}>

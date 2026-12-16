@@ -87,7 +87,7 @@ function ProtectedArchives({ c, reload }: { c: Collection; reload: () => void })
         . Elle a son propre mot de passe (artefacts sensibles de GetThis) ; le reste de la collecte est analysé sans elle.
       </div>
       {failure && <div>Dernière tentative : {failure}.</div>}
-      {can("analyst") && c.status === "ready" && (
+      {can("collections.write") && c.status === "ready" && (
         <form className="row" onSubmit={submit}>
           <input
             type="password"
@@ -124,7 +124,7 @@ function Summary({ c, reload }: { c: Collection; reload: () => void }) {
           <span className="grow">
             Les règles ou moteurs de {outdated.map((e) => engineLabel[e] ?? e).join(", ")} ont été mis à jour depuis la dernière analyse.
           </span>
-          {can("analyst") && (
+          {can("collections.write") && (
             <button className="primary small" disabled={act.busy} onClick={() => analyze(outdated)}>
               Relancer avec les nouvelles règles
             </button>
@@ -197,7 +197,7 @@ function Summary({ c, reload }: { c: Collection; reload: () => void }) {
       <section className="panel">
         <div className="panel-head">
           <h2>Analyses</h2>
-          {can("analyst") && c.status === "ready" && (
+          {can("collections.write") && c.status === "ready" && (
             <button className="small spacer" disabled={act.busy} onClick={() => analyze([])}>
               Tout relancer
             </button>
@@ -301,7 +301,7 @@ function Summary({ c, reload }: { c: Collection; reload: () => void }) {
                     <button className="small ghost" onClick={() => setLogRun(r)}>
                       Journal
                     </button>
-                    {can("analyst") && c.status === "ready" && !["queued", "running"].includes(r.status) && (
+                    {can("collections.write") && c.status === "ready" && !["queued", "running"].includes(r.status) && (
                       <button className="small" onClick={() => analyze([r.engine])}>
                         Relancer
                       </button>
@@ -500,7 +500,7 @@ function Files({ c }: { c: Collection }) {
                   <td className="mono small" style={{ overflowWrap: "anywhere" }}>
                     {f.dir ? (
                       <b>{f.name}/</b>
-                    ) : can("analyst") ? (
+                    ) : can("evidence.download") ? (
                       <a href={`/api/collections/${c.id}/files/download?path=${encodeURIComponent(f.path)}`}>{f.name}</a>
                     ) : (
                       f.name
@@ -610,7 +610,7 @@ export default function CollectionDetail() {
         </span>
         <span className="spacer" />
         {c.status === "ready" && c.active_runs > 0 ? <Status s="running" label="Analyse en cours" /> : <Status s={c.status} />}
-        {can("analyst") && !moving && (
+        {can("collections.write") && !moving && (
           <Menu label="Actions de la collecte" items={actions}>
             <Icon n="more" />
           </Menu>

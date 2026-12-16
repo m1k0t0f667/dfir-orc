@@ -41,7 +41,7 @@ function Profiles() {
             de clé privée) ; l'export Velociraptor rejoue le profil sur un serveur Velociraptor.
           </div>
         </div>
-        {can("analyst") && (
+        {can("library.write") && (
           <div className="spacer row">
             {!!data?.length && (
               <a className="btn small" href="/api/collector-profiles/export" download>
@@ -126,7 +126,7 @@ function Profiles() {
                       <Link className="btn small primary" to={`/collectors/new?profile=${p.id}`}>
                         Générer
                       </Link>{" "}
-                      {can("analyst") && (
+                      {can("library.write") && (
                         <>
                           <a className="btn small ghost" href={`/api/collector-profiles/export?id=${p.id}`} download title="Profil DFIR Lab (JSON)">
                             JSON
@@ -145,7 +145,7 @@ function Profiles() {
                           )}
                         </>
                       )}
-                      {can("analyst") && (
+                      {can("library.write") && (
                         <button
                           className="small ghost danger"
                           onClick={() => window.confirm(`Supprimer le profil ${p.name} ?`) && act.run(() => api.del(`/collector-profiles/${p.id}`)).then(reload)}
@@ -260,7 +260,7 @@ function Keys() {
             Un collecteur scellé chiffre sa collecte avec ce certificat : seul le détenteur de la clé privée peut l'ouvrir.
           </div>
         </div>
-        {can("admin") && (
+        {can("keys.manage") && (
           <button className="primary spacer" onClick={() => setAdding(true)}>
             Ajouter un certificat
           </button>
@@ -295,7 +295,7 @@ function Keys() {
                   <td className="small nowrap">{fmtDate(k.not_after)}</td>
                   <td>{k.has_private_key ? <span className="badge ok">Automatique</span> : <span className="badge">Clé privée absente</span>}</td>
                   <td className="nowrap">
-                    {can("admin") && (
+                    {can("keys.manage") && (
                       <>
                         <button className="small" onClick={() => setPrivFor(k)}>
                           Clé privée
@@ -398,7 +398,7 @@ function Artifacts() {
           <h2>Artefacts personnalisés</h2>
           <div className="muted small">Définitions Velociraptor maintenues ici, en plus du catalogue officiel et des sources d'artefacts.</div>
         </div>
-        {can("analyst") && (
+        {can("library.write") && (
           <button className="primary spacer" onClick={() => setEditing("new")}>
             Nouvel artefact
           </button>
@@ -426,7 +426,7 @@ function Artifacts() {
                     <input
                       type="checkbox"
                       aria-label="Actif"
-                      disabled={!can("analyst")}
+                      disabled={!can("library.write")}
                       checked={a.enabled}
                       onChange={(e) => act.run(() => api.put(`/custom-artifacts/${a.id}`, { definition: a.definition, enabled: e.target.checked })).then(reload)}
                     />
@@ -436,7 +436,7 @@ function Artifacts() {
                     <div className="muted">{a.created_by}</div>
                   </td>
                   <td className="nowrap">
-                    {can("analyst") && (
+                    {can("library.write") && (
                       <>
                         <button className="small" onClick={() => setEditing(a)}>
                           Modifier

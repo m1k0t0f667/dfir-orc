@@ -74,7 +74,7 @@ export function DeletionsPanel() {
               ? `${data.orphans.length} répertoires ou bases ne correspondent plus à aucun dossier, laissés par une ancienne suppression.`
               : "Un répertoire ou une base ne correspond plus à aucun dossier, laissé par une ancienne suppression."}
           </span>
-          {can("admin") && (
+          {can("cases.purge") && (
             <button
               className="danger small"
               disabled={act.busy}

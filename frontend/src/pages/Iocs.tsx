@@ -12,7 +12,7 @@ export function IocPanel({ caseId, onPivot }: { caseId?: number; onPivot?: (valu
   const [filter, setFilter] = useState("");
   const { data, error, reload } = useLoad(() => api.get<Ioc[]>("/iocs", { case_id: caseId }), [caseId]);
   const act = useAction();
-  const canEdit = (i: Ioc) => can("analyst") && (i.case_id !== null || can("admin"));
+  const canEdit = (i: Ioc) => can("iocs.write") && (i.case_id !== null || can("global.write"));
   const shown = (data ?? []).filter(
     (i) => !filter || i.value.toLowerCase().includes(filter.toLowerCase()) || i.description.toLowerCase().includes(filter.toLowerCase()),
   );
@@ -25,7 +25,7 @@ export function IocPanel({ caseId, onPivot }: { caseId?: number; onPivot?: (valu
           {data?.length ?? 0} IOC, {matched} trouvés
         </span>
         <div className="row spacer">
-          {can("analyst") && (
+          {can("iocs.write") && (
             <button
               className="small"
               disabled={act.busy}
@@ -37,7 +37,7 @@ export function IocPanel({ caseId, onPivot }: { caseId?: number; onPivot?: (valu
               Relancer la chasse
             </button>
           )}
-          {can("analyst") && (
+          {can("iocs.write") && (
             <button className="primary small" onClick={() => setAdding(true)}>
               Ajouter des IOC
             </button>
@@ -48,7 +48,7 @@ export function IocPanel({ caseId, onPivot }: { caseId?: number; onPivot?: (valu
         <p className="muted small">
           Chaque IOC est cherché dans la timeline et les détections de {caseId ? "toutes les collectes du dossier" : "toutes les collectes"}, puis dans
           chaque nouvelle collecte, automatiquement. Les correspondances apparaissent comme des détections du moteur « IOC ».
-          {!can("admin") && user && " Les IOC globaux (tous dossiers) sont réservés aux administrateurs."}
+          {!can("global.write") && user && " Les IOC globaux (tous dossiers) sont réservés aux administrateurs."}
         </p>
         <input placeholder="Filtrer les IOC" value={filter} onChange={(e) => setFilter(e.target.value)} />
         <ErrorNote error={error ?? act.error} />
@@ -183,7 +183,7 @@ function IocDialog({ caseId, onClose, onDone }: { caseId?: number; onClose: () =
         ) : (
           <button
             className="primary"
-            disabled={act.busy || (mode === "one" ? !value.trim() : !text.trim()) || (global && !can("admin"))}
+            disabled={act.busy || (mode === "one" ? !value.trim() : !text.trim()) || (global && !can("global.write"))}
             onClick={submit}
           >
             {mode === "one" ? "Ajouter et chasser" : "Importer et chasser"}
@@ -297,11 +297,11 @@ function IocDialog({ caseId, onClose, onDone }: { caseId?: number; onClose: () =
           </div>
           {caseId ? (
             <label className="check">
-              <input type="checkbox" checked={global} disabled={!can("admin")} onChange={(e) => setGlobal(e.target.checked)} />
-              Chercher sur toute la plateforme (tous les dossiers){!can("admin") && " — réservé aux administrateurs"}
+              <input type="checkbox" checked={global} disabled={!can("global.write")} onChange={(e) => setGlobal(e.target.checked)} />
+              Chercher sur toute la plateforme (tous les dossiers){!can("global.write") && " — réservé aux administrateurs"}
             </label>
           ) : (
-            !can("admin") && <div className="notice warn small">Hors dossier, un IOC est global : réservé aux administrateurs.</div>
+            !can("global.write") && <div className="notice warn small">Hors dossier, un IOC est global : réservé aux administrateurs.</div>
           )}
           <ErrorNote error={act.error} />
         </div>

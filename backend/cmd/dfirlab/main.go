@@ -104,6 +104,9 @@ func serve(ctx context.Context) error {
 	}
 
 	authSvc := &auth.Service{DB: pool, TTL: cfg.SessionTTL, Secure: cfg.SecureCookies}
+	if err := authSvc.EnsureRoles(ctx); err != nil {
+		return err
+	}
 	if err := authSvc.EnsureAdmin(ctx, cfg.AdminUsername, cfg.AdminPassword); err != nil {
 		return err
 	}

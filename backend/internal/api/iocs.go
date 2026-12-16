@@ -172,7 +172,7 @@ func (s *Server) iocScope(r *http.Request, caseID *int64) (*cases.Case, error) {
 }
 
 func checkIOCScope(r *http.Request, c *cases.Case) error {
-	if c == nil && !auth.FromContext(r.Context()).Can(auth.RoleAdmin) {
+	if c == nil && !auth.FromContext(r.Context()).Can(auth.PermGlobalWrite) {
 		return httpx.Errorf(http.StatusForbidden, "un IOC global (tous dossiers) est réservé aux administrateurs ; rattachez-le à un dossier")
 	}
 	return nil

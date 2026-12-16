@@ -31,7 +31,7 @@ export function SuppressDialog({
       footer={
         <button
           className="primary"
-          disabled={act.busy || !reason.trim() || (global && !can("admin"))}
+          disabled={act.busy || !reason.trim() || (global && !can("global.write"))}
           onClick={() =>
             act
               .run(() =>
@@ -58,13 +58,13 @@ export function SuppressDialog({
         </p>
         {caseId ? (
           <label className="check">
-            <input type="checkbox" checked={global} disabled={!can("admin")} onChange={(e) => setGlobal(e.target.checked)} />
-            Sur toute la plateforme (tous les dossiers){!can("admin") && " — réservé aux administrateurs"}
+            <input type="checkbox" checked={global} disabled={!can("global.write")} onChange={(e) => setGlobal(e.target.checked)} />
+            Sur toute la plateforme (tous les dossiers){!can("global.write") && " — réservé aux administrateurs"}
           </label>
         ) : (
           <div className="notice warn small">
             Cette collecte n'est rattachée à aucun dossier : la règle sera masquée sur toute la plateforme
-            {!can("admin") && " et demande un compte administrateur"}.
+            {!can("global.write") && " et demande un compte administrateur"}.
           </div>
         )}
         <label className="field">
@@ -124,7 +124,7 @@ export function SuppressionList({ items, onChange }: { items: Suppression[]; onC
                 <div className="muted">{s.created_by}</div>
               </td>
               <td>
-                {can(s.case_id ? "analyst" : "admin") && (
+                {can(s.case_id ? "findings.triage" : "global.write") && (
                   <button
                     className="small danger"
                     disabled={act.busy}

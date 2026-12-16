@@ -1,5 +1,5 @@
 import { Page, Route } from "@playwright/test";
-import type { Case, Collection, Finding, RuleSummary, Severity, TriageStatus, User } from "../src/types";
+import type { Case, Collection, Finding, RuleSummary, Severity, TriageStatus, Perm } from "../src/types";
 
 // A stand-in for the API, in the browser: same routes, same filters and same
 // triage rules as backend/internal/api/findings.go, on made-up data only
@@ -72,7 +72,37 @@ export interface Mock {
   fail: (url: URL) => boolean;
 }
 
-export async function mockApi(page: Page, role: User["role"] = "admin"): Promise<Mock> {
+// Permissions of the built-in roles (backend/internal/auth/perms.go).
+const viewer: Perm[] = ["case.read"];
+const analyst: Perm[] = [
+  ...viewer,
+  "case.update",
+  "collections.write",
+  "collectors.write",
+  "evidence.download",
+  "secrets.read",
+  "findings.triage",
+  "iocs.write",
+  "cases.create",
+  "library.write",
+  "deletions.manage",
+];
+const admin: Perm[] = [
+  ...analyst,
+  "case.delete",
+  "case.audit",
+  "library.tools",
+  "global.write",
+  "cases.purge",
+  "sources.manage",
+  "keys.manage",
+  "settings.manage",
+  "users.manage",
+  "audit.read",
+];
+const builtin: Record<string, Perm[]> = { viewer, analyst, admin };
+
+export async function mockApi(page: Page, role: "admin" | "analyst" | "viewer" = "admin"): Promise<Mock> {
   const mock: Mock = { findings: seedFindings(), cases: [], collections: [], sent: [], delay: () => 0, fail: () => false };
   const suppressions: any[] = [];
   const cases: Case[] = [
@@ -137,7 +167,7 @@ export async function mockApi(page: Page, role: User["role"] = "admin"): Promise
   };
 
   const answer = (method: string, path: string, q: URLSearchParams, body: any): unknown => {
-    if (path === "/auth/me") return { id: 1, username: USERS[0], role };
+    if (path === "/auth/me") return { id: 1, username: USERS[0], role, role_label: role, permissions: builtin[role] };
     if (path === "/cases") return cases;
     if (/^\/cases\/\d+$/.test(path)) return cases.find((c) => c.id === Number(path.slice(7)));
     if (path === "/collections") return q.get("case_id") && q.get("case_id") !== "1" ? [] : collections;

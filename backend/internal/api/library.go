@@ -52,7 +52,7 @@ func (s *Server) listProfiles(w http.ResponseWriter, r *http.Request) error {
 		}
 		out = append(out, p)
 	}
-	if !auth.FromContext(r.Context()).Can(auth.RoleAnalyst) {
+	if !auth.FromContext(r.Context()).Can(auth.PermSecretsRead) {
 		for i := range out {
 			if v := out[i].Options.Velociraptor; v != nil && v.Password != "" {
 				v.Password = "********"
@@ -379,7 +379,7 @@ func (s *Server) saveArtifact(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return httpx.Errorf(http.StatusBadRequest, err.Error())
 	}
-	if hasTools && !auth.FromContext(r.Context()).Can(auth.RoleAdmin) {
+	if hasTools && !auth.FromContext(r.Context()).Can(auth.PermLibraryTools) {
 		return httpx.Errorf(http.StatusForbidden, "un artefact qui déclare des outils (tools:) ne peut être enregistré que par un administrateur")
 	}
 	enabled := in.Enabled == nil || *in.Enabled

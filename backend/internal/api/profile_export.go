@@ -324,7 +324,7 @@ func (s *Server) importProfiles(w http.ResponseWriter, r *http.Request) error {
 		err := tx.QueryRow(ctx, `SELECT definition FROM custom_artifacts WHERE name=$1`, a.Name).Scan(&existing)
 		switch {
 		case err == pgx.ErrNoRows:
-			if a.hasTools && !user.Can(auth.RoleAdmin) {
+			if a.hasTools && !user.Can(auth.PermLibraryTools) {
 				return httpx.Errorf(http.StatusForbidden, fmt.Sprintf("l'artefact « %s » déclare des outils (tools:) : import réservé aux administrateurs", a.Name))
 			}
 			if _, err := tx.Exec(ctx, `INSERT INTO custom_artifacts (name, definition, enabled, created_by) VALUES ($1,$2,true,$3)`,

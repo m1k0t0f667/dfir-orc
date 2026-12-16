@@ -57,7 +57,7 @@ function SettingsPanel() {
         setTimeout(() => setSaved(false), 2000);
       }
     });
-  const admin = can("admin");
+  const admin = can("sources.manage");
   return (
     <section className="panel">
       <div className="panel-head">
@@ -129,7 +129,7 @@ function VersionsDialog({ s, onClose, onChanged }: { s: Source; onClose: () => v
                     {v.current ? (
                       <span className="badge ok">Active</span>
                     ) : (
-                      can("admin") && (
+                      can("sources.manage") && (
                         <button
                           className="small"
                           disabled={act.busy}
@@ -276,7 +276,7 @@ function AddSourceDialog({ roles, onClose, onDone }: { roles: Record<string, str
 
 function SourceRow({ s, reload }: { s: Source; reload: () => void }) {
   const { can } = useAuth();
-  const admin = can("admin");
+  const admin = can("sources.manage");
   const act = useAction();
   const [versions, setVersions] = useState(false);
   const patch = (p: object) => act.run(() => api.patch(`/sources/${s.id}`, p)).then(reload);
@@ -383,7 +383,7 @@ export default function SourcesPage() {
             Binaires, règles et définitions, versionnés. Une nouvelle version sert dès la prochaine génération ou analyse, sans redémarrage.
           </p>
         </div>
-        {can("admin") && (
+        {can("sources.manage") && (
           <div className="spacer row">
             <button disabled={act.busy} onClick={() => act.run(() => api.post("/sources-actions/check-all")).then(reload)}>
               Vérifier les versions

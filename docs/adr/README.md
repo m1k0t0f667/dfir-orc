@@ -47,3 +47,4 @@ d'implémentation n'en a pas besoin.
 | [0020](0020-serveurs-iis-et-regles-sigma-maison.md) | Serveurs IIS et règles Sigma maison | Acceptée |
 | [0021](0021-cloisonnement-par-dossier-et-suppression.md) | Une base et un répertoire par dossier, suppression définitive | Acceptée |
 | [0022](0022-dossier-espace-de-travail.md) | Le dossier comme espace de travail dans l'interface | Acceptée |
+| [0023](0023-roles-et-permissions.md) | Rôles personnalisables et permissions | Acceptée |

@@ -1,17 +1,16 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useState } from "react";
 import { api, setUnauthorizedHandler } from "./api";
-import { Role, User } from "./types";
+import { Perm, User } from "./types";
 
 interface AuthCtx {
   user: User | null;
   ready: boolean;
   login: (u: string, p: string) => Promise<void>;
   logout: () => Promise<void>;
-  can: (role: Role) => boolean;
+  can: (perm: Perm) => boolean;
 }
 
 const Ctx = createContext<AuthCtx>(null as unknown as AuthCtx);
-const rank: Record<Role, number> = { viewer: 1, analyst: 2, admin: 3 };
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -33,7 +32,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await api.post("/auth/logout").catch(() => undefined);
     setUser(null);
   }, []);
-  const can = useCallback((role: Role) => !!user && rank[user.role] >= rank[role], [user]);
+  const can = useCallback((perm: Perm) => !!user?.permissions?.includes(perm), [user]);
 
   return <Ctx.Provider value={{ user, ready, login, logout, can }}>{children}</Ctx.Provider>;
 }
