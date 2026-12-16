@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
-import { useAuth } from "../auth";
+import { useCan } from "../workspace";
 import { Empty, ErrorNote, Modal, engineLabel, fmtDate, useAction, useLoad } from "../components/ui";
 import { SigmaImportResult, SigmaRule, SigmaRuleInfo } from "../types";
 
@@ -205,7 +205,7 @@ function ImportDialog({ onClose, onDone }: { onClose: () => void; onDone: () => 
 }
 
 export default function SigmaPage() {
-  const { can } = useAuth();
+  const can = useCan();
   const [editing, setEditing] = useState<SigmaRule | "new" | null>(null);
   const [importing, setImporting] = useState(false);
   const [filter, setFilter] = useState("");

@@ -7,15 +7,16 @@ export type Perm =
   | "collections.write"
   | "collectors.write"
   | "evidence.download"
-  | "secrets.read"
   | "findings.triage"
   | "iocs.write"
+  | "case.members"
   | "cases.create"
   | "library.write"
   | "library.tools"
   | "global.write"
   | "deletions.manage"
   | "cases.purge"
+  | "cases.admin"
   | "sources.manage"
   | "keys.manage"
   | "settings.manage"
@@ -35,6 +36,30 @@ export interface User {
   permissions?: Perm[];
 }
 
+/** Permissions given by the role in a case, not by the role on the platform. */
+export const CASE_PERMS: ReadonlySet<Perm> = new Set<Perm>([
+  "case.read",
+  "case.update",
+  "case.delete",
+  "case.audit",
+  "case.members",
+  "collections.write",
+  "collectors.write",
+  "evidence.download",
+  "findings.triage",
+  "iocs.write",
+]);
+
+export interface Member {
+  user_id: number;
+  username: string;
+  disabled: boolean;
+  role: string;
+  role_label: string;
+  added_by: string;
+  added_at: string;
+}
+
 export interface PermissionDef {
   id: Perm;
   scope: "platform" | "case";
@@ -50,6 +75,8 @@ export interface RoleDef {
   all_permissions: boolean;
   permissions: Perm[];
   users: number;
+  /** Members of a case with this role. */
+  memberships: number;
   updated_at: string;
 }
 
@@ -70,6 +97,9 @@ export interface Case {
   collectors: number;
   critical: number;
   high: number;
+  /** The signed-in user in this case. Only a holder of cases.admin sees cases where member is false. */
+  member: boolean;
+  permissions: Perm[];
 }
 
 export interface ArtifactParam {

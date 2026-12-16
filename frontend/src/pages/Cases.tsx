@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
-import { useAuth } from "../auth";
 import { AuditTable } from "../components/AuditTable";
 import { DeleteCaseDialog, DeletionsPanel } from "../components/Deletions";
 import FindingsPanel from "../components/Findings";
@@ -14,7 +13,8 @@ import { CollectionsTable } from "./Collections";
 import { CollectorsTable } from "./Collectors";
 import { CaseStack } from "./CaseStack";
 import { IocPanel } from "./Iocs";
-import { useWorkspace } from "../workspace";
+import { MembersDialog } from "../components/Members";
+import { useWorkspace, useCan } from "../workspace";
 
 function CaseDialog({ initial, onClose, onSaved }: { initial?: Case; onClose: () => void; onSaved: (c: Case) => void }) {
   const [name, setName] = useState(initial?.name ?? "");
@@ -72,9 +72,11 @@ function CaseState({ c }: { c: Case }) {
 }
 
 export default function Cases() {
-  const { can } = useAuth();
+  const can = useCan();
   const nav = useNavigate();
+  const workspace = useWorkspace();
   const [creating, setCreating] = useState(false);
+  const join = useAction();
   const { data, error } = useLoad(() => api.get<Case[]>("/cases"), [], { pollMs: 3000, pollWhile: (d) => d.some(converting) });
   return (
     <Pane
@@ -89,7 +91,7 @@ export default function Cases() {
         </PaneHead>
       }
     >
-      <ErrorNote error={error} />
+      <ErrorNote error={error || join.error} />
       <section className="panel">
         {data && data.length === 0 ? (
           <Empty title="Aucun dossier">Créez un dossier pour regrouper les éléments d'un incident.</Empty>
@@ -109,9 +111,32 @@ export default function Cases() {
               </thead>
               <tbody>
                 {data?.map((c) => (
-                  <tr key={c.id} className="clickable" onClick={() => nav(`/cases/${c.id}`)}>
+                  <tr key={c.id} className={c.member ? "clickable" : ""} onClick={() => c.member && nav(`/cases/${c.id}`)}>
                     <td>
-                      <Link to={`/cases/${c.id}`}>{c.name}</Link>
+                      {c.member ? (
+                        <Link to={`/cases/${c.id}`}>{c.name}</Link>
+                      ) : (
+                        <>
+                          <span className="muted">{c.name}</span>{" "}
+                          <button
+                            className="small"
+                            disabled={join.busy}
+                            title="Vous n'êtes pas membre de ce dossier"
+                            onClick={() =>
+                              window.confirm(
+                                `Rejoindre « ${c.name} » comme responsable ? Les membres le verront dans le journal du dossier.`,
+                              ) &&
+                              join.run(() => api.post(`/cases/${c.id}/join`, {})).then((r) => {
+                                if (r === undefined) return;
+                                workspace.reload();
+                                nav(`/cases/${c.id}`);
+                              })
+                            }
+                          >
+                            Rejoindre
+                          </button>
+                        </>
+                      )}
                       {c.description && <div className="muted small">{c.description.slice(0, 120)}</div>}
                     </td>
                     <td>
@@ -119,8 +144,8 @@ export default function Cases() {
                       {c.state !== "ready" &&
                         (c.state_error ? <span className="badge err">Conversion échouée</span> : <span className="badge busy">Conversion</span>)}
                     </td>
-                    <td className="num">{c.state === "ready" ? c.collections : "—"}</td>
-                    <td className="num">{c.state === "ready" ? c.collectors : "—"}</td>
+                    <td className="num">{c.state === "ready" && c.member ? c.collections : "—"}</td>
+                    <td className="num">{c.state === "ready" && c.member ? c.collectors : "—"}</td>
                     <td className="num">{c.critical ? <SevCount s="critical" n={c.critical} /> : "—"}</td>
                     <td className="num">{c.high ? <SevCount s="high" n={c.high} /> : "—"}</td>
                     <td className="nowrap">
@@ -206,13 +231,14 @@ function ExportDialog({ caseId, onClose }: { caseId: string; onClose: () => void
 
 export function CaseDetail() {
   const { id } = useParams();
-  const { can } = useAuth();
+  const can = useCan();
   const nav = useNavigate();
   const workspace = useWorkspace();
   const [editing, setEditing] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [auditing, setAuditing] = useState(false);
+  const [members, setMembers] = useState(false);
   const [params, setParams] = useSearchParams();
   const asked = params.get("tab") ?? "";
   const tab: CaseView = asked in caseViews ? (asked as CaseView) : "overview";
@@ -247,6 +273,7 @@ export function CaseDetail() {
     { label: "Exporter les IOC…", onSelect: () => setExporting(true) },
     { label: "Rapport d'incident", href: `/api/cases/${id}/report`, newTab: true },
     { label: "Rapport en Markdown", href: `/api/cases/${id}/report?format=md` },
+    { label: "Membres…", onSelect: () => setMembers(true) },
     ...(can("case.update")
       ? ([
           "separator",
@@ -337,6 +364,16 @@ export function CaseDetail() {
         </Pane>
       )}
       {deleting && <DeleteCaseDialog c={data} onClose={() => setDeleting(false)} onDone={() => nav("/cases")} />}
+      {members && (
+        <MembersDialog
+          caseId={data.id}
+          onClose={() => setMembers(false)}
+          onLeft={() => {
+            workspace.reload();
+            nav("/cases");
+          }}
+        />
+      )}
       {auditing && (
         <Modal title="Journal du dossier" wide onClose={() => setAuditing(false)}>
           <AuditTable path={`/cases/${id}/audit`} />

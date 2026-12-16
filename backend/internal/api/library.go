@@ -52,7 +52,7 @@ func (s *Server) listProfiles(w http.ResponseWriter, r *http.Request) error {
 		}
 		out = append(out, p)
 	}
-	if !auth.FromContext(r.Context()).Can(auth.PermSecretsRead) {
+	if !auth.FromContext(r.Context()).Can(auth.PermLibraryWrite) {
 		for i := range out {
 			if v := out[i].Options.Velociraptor; v != nil && v.Password != "" {
 				v.Password = "********"
@@ -187,7 +187,8 @@ func (s *Server) listKeys(w http.ResponseWriter, r *http.Request) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	used, err := gather(r.Context(), s.Cases, "", func(ctx context.Context, c *cases.Case) ([]int64, error) {
+	// Every case counts, even those the user does not belong to.
+	used, err := gather(cases.System(r.Context()), s.Cases, "", func(ctx context.Context, c *cases.Case) ([]int64, error) {
 		rows, err := c.DB.Query(ctx, `SELECT (options->'velociraptor'->>'encryption_key_id')::bigint FROM collectors
 			WHERE options->'velociraptor' ? 'encryption_key_id'`)
 		if err != nil {

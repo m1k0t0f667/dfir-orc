@@ -1,12 +1,13 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useState } from "react";
 import { api, setUnauthorizedHandler } from "./api";
-import { Perm, User } from "./types";
+import { CASE_PERMS, Perm, User } from "./types";
 
 interface AuthCtx {
   user: User | null;
   ready: boolean;
   login: (u: string, p: string) => Promise<void>;
   logout: () => Promise<void>;
+  /** A permission of the platform; for a case, use useCan (workspace.tsx). */
   can: (perm: Perm) => boolean;
 }
 
@@ -32,7 +33,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await api.post("/auth/logout").catch(() => undefined);
     setUser(null);
   }, []);
-  const can = useCallback((perm: Perm) => !!user?.permissions?.includes(perm), [user]);
+  const can = useCallback((perm: Perm) => !CASE_PERMS.has(perm) && !!user?.permissions?.includes(perm), [user]);
 
   return <Ctx.Provider value={{ user, ready, login, logout, can }}>{children}</Ctx.Provider>;
 }

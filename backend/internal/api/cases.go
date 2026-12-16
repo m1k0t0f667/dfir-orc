@@ -25,6 +25,10 @@ type caseRow struct {
 	Collectors  int       `json:"collectors"`
 	Critical    int       `json:"critical"`
 	High        int       `json:"high"`
+	// The session user in this case: a holder of cases.admin also sees the
+	// cases they do not belong to, and can join them.
+	Member      bool     `json:"member"`
+	Permissions []string `json:"permissions"`
 }
 
 func (s *Server) caseRows(ctx context.Context, list []cases.Info) ([]caseRow, error) {
@@ -35,15 +39,25 @@ func (s *Server) caseRows(ctx context.Context, list []cases.Info) ([]caseRow, er
 	out := make([]caseRow, 0, len(list))
 	for _, i := range list {
 		v := stats[i.ID]
+		if !i.Member {
+			v = cases.Stats{} // the name only
+		}
+		perms := i.Permissions
+		if perms == nil {
+			perms = []string{}
+		}
 		out = append(out, caseRow{ID: i.ID, Name: i.Name, Description: i.Description, Status: i.Status, State: i.State, StateError: i.StateError,
 			CreatedBy: i.CreatedBy, CreatedAt: i.CreatedAt, Collections: v.Collections, Collectors: v.Collectors,
-			Critical: v.Severities["critical"], High: v.Severities["high"]})
+			Critical: v.Severities["critical"], High: v.Severities["high"], Member: i.Member, Permissions: perms})
 	}
 	return out, nil
 }
 
 func (s *Server) listCases(w http.ResponseWriter, r *http.Request) error {
 	list, err := s.Cases.List(r.Context())
+	if auth.FromContext(r.Context()).Can(auth.PermCasesAdmin) {
+		list, err = s.Cases.ListAll(r.Context())
+	}
 	if err != nil {
 		return err
 	}
@@ -117,6 +131,9 @@ func (s *Server) updateCase(w http.ResponseWriter, r *http.Request) error {
 	if in.Status != nil && *in.Status != "open" && *in.Status != "closed" {
 		return httpx.Errorf(http.StatusBadRequest, "statut invalide")
 	}
+	if _, err := s.Cases.Info(r.Context(), id); err != nil {
+		return err
+	}
 	if _, err := s.DB.Exec(r.Context(), `UPDATE cases SET name=COALESCE($2,name), description=COALESCE($3,description),
 		status=COALESCE($4,status) WHERE id=$1 AND deleting_at IS NULL`, id, in.Name, in.Description, in.Status); err != nil {
 		return err
@@ -127,13 +144,9 @@ func (s *Server) updateCase(w http.ResponseWriter, r *http.Request) error {
 func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	out := map[string]any{}
+	// Only the cases of the user count.
 	var open, collections, collectors, runningJobs int
-	const items = `(SELECT count(*) FROM case_items i JOIN cases c ON c.id=i.case_id WHERE i.deleting_at IS NULL AND c.deleting_at IS NULL AND i.kind=`
-	_ = s.DB.QueryRow(ctx, `SELECT (SELECT count(*) FROM cases WHERE status='open' AND deleting_at IS NULL),
-		`+items+`'collection'), `+items+`'collector'), (SELECT count(*) FROM jobs WHERE status IN ('queued','running'))`).
-		Scan(&open, &collections, &collectors, &runningJobs)
-	out["open_cases"], out["collections"], out["collectors"], out["active_jobs"] = open, collections, collectors, runningJobs
-
+	_ = s.DB.QueryRow(ctx, `SELECT count(*) FROM jobs WHERE status IN ('queued','running')`).Scan(&runningJobs)
 	list, err := s.Cases.List(ctx)
 	if err != nil {
 		return err
@@ -142,12 +155,20 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	for _, i := range list {
+		if i.Status == "open" {
+			open++
+		}
+	}
 	sev := map[string]int{}
 	for _, v := range stats {
+		collections += v.Collections
+		collectors += v.Collectors
 		for k, n := range v.Severities {
 			sev[k] += n
 		}
 	}
+	out["open_cases"], out["collections"], out["collectors"], out["active_jobs"] = open, collections, collectors, runningJobs
 	out["severities"] = sev
 	out["top_findings"] = cases.Top(stats)
 

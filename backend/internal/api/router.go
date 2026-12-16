@@ -95,6 +95,11 @@ func (s *Server) routes(h func(pattern, perm string, fn httpx.HandlerFunc)) {
 	h("GET /api/cases/{case}/report", auth.PermCaseRead, s.caseReport)
 	h("GET /api/cases/{case}/export", auth.PermCaseRead, s.exportCase)
 	h("GET /api/cases/{case}/audit", auth.PermCaseAudit, s.caseAudit)
+	h("GET /api/cases/{case}/members", auth.PermCaseRead, s.listMembers)
+	h("POST /api/cases/{case}/members", auth.PermCaseMembers, s.addMember)
+	h("PATCH /api/cases/{case}/members/{user}", auth.PermCaseMembers, s.updateMember)
+	h("DELETE /api/cases/{case}/members/{user}", auth.PermCaseMembers, s.removeMember)
+	h("POST /api/cases/{case}/join", auth.PermCasesAdmin, s.joinCase)
 
 	h("GET /api/deletions", auth.PermDeletionsManage, s.listDeletions)
 	h("POST /api/deletions/{id}/retry", auth.PermDeletionsManage, s.retryDeletion)

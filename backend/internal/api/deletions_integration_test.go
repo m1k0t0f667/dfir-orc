@@ -52,8 +52,11 @@ func TestIntegrationDeletionAPI(t *testing.T) {
 	casestest.NoRecycle(t, m.DB)
 	hash, _ := auth.HashPassword("motdepasse-test")
 	casestest.User(t, m, "chef", hash, "admin")
-	casestest.User(t, m, "ana", hash, "analyst")
+	ana := casestest.User(t, m, "ana", hash, "analyst")
 	inc := casestest.Case(t, m, "INC-1")
+	if err := m.AddMember(context.Background(), inc.ID, ana, auth.RoleAnalyst, nil); err != nil {
+		t.Fatal(err)
+	}
 	srv := testServer(t, m)
 	svc, del := srv.Analysis, srv.Purge
 	ts := httptest.NewServer(srv.Handler())

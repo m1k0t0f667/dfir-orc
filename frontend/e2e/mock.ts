@@ -1,5 +1,6 @@
 import { Page, Route } from "@playwright/test";
-import type { Case, Collection, Finding, RuleSummary, Severity, TriageStatus, Perm } from "../src/types";
+import { CASE_PERMS } from "../src/types";
+import type { Case, Collection, Finding, Member, RuleSummary, Severity, TriageStatus, Perm } from "../src/types";
 
 // A stand-in for the API, in the browser: same routes, same filters and same
 // triage rules as backend/internal/api/findings.go, on made-up data only
@@ -80,7 +81,6 @@ const analyst: Perm[] = [
   "collections.write",
   "collectors.write",
   "evidence.download",
-  "secrets.read",
   "findings.triage",
   "iocs.write",
   "cases.create",
@@ -91,6 +91,8 @@ const admin: Perm[] = [
   ...analyst,
   "case.delete",
   "case.audit",
+  "case.members",
+  "cases.admin",
   "library.tools",
   "global.write",
   "cases.purge",
@@ -100,11 +102,13 @@ const admin: Perm[] = [
   "users.manage",
   "audit.read",
 ];
-const builtin: Record<string, Perm[]> = { viewer, analyst, admin };
+const lead: Perm[] = [...analyst, "case.members", "case.audit", "case.delete"];
+const builtin: Record<string, Perm[]> = { viewer, analyst, lead, admin };
 
 export async function mockApi(page: Page, role: "admin" | "analyst" | "viewer" = "admin"): Promise<Mock> {
   const mock: Mock = { findings: seedFindings(), cases: [], collections: [], sent: [], delay: () => 0, fail: () => false };
   const suppressions: any[] = [];
+  const members: Record<number, Member[]> = {};
   const cases: Case[] = [
     ["INC-2026-058 — Rançongiciel, Ateliers Morvan", "open", 5],
     ["INC-2026-061 — Messagerie compromise, cabinet Roussel", "open", 2],
@@ -123,6 +127,9 @@ export async function mockApi(page: Page, role: "admin" | "analyst" | "viewer" =
     collectors: 2,
     critical: i === 0 ? 47 : 0,
     high: i < 2 ? 3 : 0,
+    // The role in each case is the role of the account.
+    member: true,
+    permissions: builtin[role].filter((p) => CASE_PERMS.has(p)),
   }));
   const collections = HOSTS.map((h, i) => ({
     id: 11 + i,
@@ -230,6 +237,22 @@ export async function mockApi(page: Page, role: "admin" | "analyst" | "viewer" =
       );
       const [limit, offset] = [Number(q.get("limit") ?? 100), Number(q.get("offset") ?? 0)];
       return { total: items.length, items: items.slice(offset, offset + limit) };
+    }
+    const mem = path.match(/^\/cases\/(\d+)\/(members|join)(?:\/(\d+))?$/);
+    if (mem) {
+      const c = cases.find((x) => x.id === Number(mem[1]))!;
+      const list = (members[c.id] ??= [{ user_id: 1, username: USERS[0], disabled: false, role, role_label: role, added_by: "", added_at: "2026-12-04T07:42:00Z" }]);
+      if (mem[2] === "join") {
+        c.member = true;
+        c.permissions = builtin.lead;
+        return c;
+      }
+      if (method === "GET")
+        return { members: list, roles: c.permissions.includes("case.members") ? [{ name: "viewer", label: "Lecteur", description: "" }, { name: "analyst", label: "Analyste", description: "" }] : [] };
+      if (method === "POST") list.push({ user_id: body.user_id, username: USERS[body.user_id - 1], disabled: false, role: body.role, role_label: body.role, added_by: USERS[0], added_at: "2026-12-16T10:00:00Z" });
+      if (method === "PATCH") Object.assign(list.find((m) => m.user_id === Number(mem[3]))!, { role: body.role, role_label: body.role });
+      if (method === "DELETE") list.splice(list.findIndex((m) => m.user_id === Number(mem[3])), 1);
+      return {};
     }
     if (path === "/suppressions") {
       if (method === "GET") return suppressions;

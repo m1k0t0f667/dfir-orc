@@ -11,7 +11,7 @@ import (
 // auditKept are the details the control database may keep: nothing that names
 // a machine, a file or an indicator.
 var auditKept = []string{"id", "case_id", "collection_id", "size", "sha256", "engines", "format", "tool", "os", "arch", "count", "status",
-	"added", "existing", "errors", "collections", "indicators", "skipped", "enabled", "severity", "engine", "tlp", "scope", "from_case_id", "deletion"}
+	"added", "existing", "errors", "collections", "indicators", "skipped", "enabled", "severity", "engine", "tlp", "scope", "from_case_id", "deletion", "user_id", "role"}
 
 // AuditKept returns the details allowed outside the case.
 func AuditKept() []string { return append([]string{}, auditKept...) }

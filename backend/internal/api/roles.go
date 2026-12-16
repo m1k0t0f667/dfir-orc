@@ -28,15 +28,16 @@ type role struct {
 	AllPermissions bool      `json:"all_permissions"`
 	Permissions    []string  `json:"permissions"`
 	Users          int       `json:"users"`
+	Memberships    int       `json:"memberships"` // members of a case with this role
 	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 const roleColumns = `r.name, r.label, r.description, r.builtin, r.all_permissions, r.permissions, r.updated_at,
-	(SELECT count(*) FROM users u WHERE u.role=r.name)`
+	(SELECT count(*) FROM users u WHERE u.role=r.name), (SELECT count(*) FROM case_members m WHERE m.role=r.name)`
 
 func scanRole(row pgx.Row) (role, error) {
 	var x role
-	err := row.Scan(&x.Name, &x.Label, &x.Description, &x.Builtin, &x.AllPermissions, &x.Permissions, &x.UpdatedAt, &x.Users)
+	err := row.Scan(&x.Name, &x.Label, &x.Description, &x.Builtin, &x.AllPermissions, &x.Permissions, &x.UpdatedAt, &x.Users, &x.Memberships)
 	if x.AllPermissions {
 		x.Permissions = auth.AllPermissions()
 	}
@@ -189,8 +190,8 @@ func (s *Server) deleteRole(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if x.Users > 0 {
-		return httpx.Errorf(http.StatusConflict, "ce rôle est attribué à des comptes : changez d'abord leur rôle")
+	if x.Users > 0 || x.Memberships > 0 {
+		return httpx.Errorf(http.StatusConflict, "ce rôle est attribué à des comptes ou à des membres de dossier : changez d'abord leur rôle")
 	}
 	if _, err := s.DB.Exec(ctx, `DELETE FROM roles WHERE name=$1 AND NOT builtin`, x.Name); err != nil {
 		var pe *pgconn.PgError

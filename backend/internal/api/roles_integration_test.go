@@ -145,7 +145,7 @@ func TestIntegrationRoles(t *testing.T) {
 	}
 	var roles []role
 	admin("GET", "/api/roles", nil, &roles)
-	if len(roles) != 4 || !roles[0].Builtin || roles[3].Users != 2 {
+	if len(roles) != 5 || !roles[0].Builtin || roles[4].Users != 2 {
 		t.Errorf("roles: %+v", roles)
 	}
 }

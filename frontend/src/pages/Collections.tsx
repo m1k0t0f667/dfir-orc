@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, upload } from "../api";
-import { useAuth } from "../auth";
+import { useCan } from "../workspace";
 import { CaseSelect } from "../components/CaseSelect";
 import { Empty, ErrorNote, Modal, SevBar, SevCounts, Status, fmtDate, fmtSize, osLabel, useLoad } from "../components/ui";
 import { Collection } from "../types";
@@ -145,7 +145,7 @@ function UploadDialog({ caseId, onClose, onDone }: { caseId?: string; onClose: (
             Mot de passe <span className="hint">si l'archive est chiffrée</span>
             <input value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" />
           </label>
-          <CaseSelect value={cid} onChange={setCid} />
+          <CaseSelect value={cid} onChange={setCid} perm="collections.write" />
         </div>
         {progress !== null && (
           <div className="stack-s">
@@ -164,7 +164,7 @@ function UploadDialog({ caseId, onClose, onDone }: { caseId?: string; onClose: (
 }
 
 export default function Collections() {
-  const { can } = useAuth();
+  const can = useCan();
   const nav = useNavigate();
   const [params] = useSearchParams();
   const [uploading, setUploading] = useState(!!params.get("case_id"));
@@ -177,7 +177,7 @@ export default function Collections() {
             Analysées à l'import : Hayabusa et Chainsaw sur les EVTX, YARA sur les fichiers, Sigma sur les journaux Apache, nginx et PHP.
           </p>
         </div>
-        {can("collections.write") && (
+        {can("collections.write", "any") && (
           <button className="primary spacer" onClick={() => setUploading(true)}>
             Importer une collecte
           </button>

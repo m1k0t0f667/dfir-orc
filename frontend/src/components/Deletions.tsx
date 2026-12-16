@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api } from "../api";
-import { useAuth } from "../auth";
+import { useCan } from "../workspace";
 import { Case, Deletion } from "../types";
 import { ErrorNote, Modal, Status, fmtDate, useAction, useLoad } from "./ui";
 
@@ -52,7 +52,7 @@ const active = (d: Deletion) => d.status === "queued" || d.status === "running";
 
 /** Progress and certificates of the deletions, hidden when there are none. */
 export function DeletionsPanel() {
-  const { can } = useAuth();
+  const can = useCan();
   const act = useAction();
   const { data, error, reload } = useLoad(
     () => api.get<{ items: Deletion[]; orphans: string[] }>("/deletions", { limit: 20 }),

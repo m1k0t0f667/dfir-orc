@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
-import { useAuth } from "../auth";
+import { useCan } from "../workspace";
 import { Empty, ErrorNote, Modal, Seal, fmtDate, useAction, useLoad } from "../components/ui";
 import { YaraRule } from "../types";
 
@@ -84,7 +84,7 @@ function RuleDialog({ rule, onClose, onSaved }: { rule?: YaraRule; onClose: () =
 }
 
 export default function YaraPage() {
-  const { can } = useAuth();
+  const can = useCan();
   const [editing, setEditing] = useState<YaraRule | "new" | null>(null);
   const rules = useLoad(() => api.get<YaraRule[]>("/yara-rules"), []);
   const rs = useLoad(() => api.get<RulesetInfo>("/yara-ruleset"), [], { pollMs: 5000 });

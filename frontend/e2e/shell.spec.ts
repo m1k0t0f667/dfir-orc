@@ -29,7 +29,7 @@ test("un lecteur ne voit ni tri ni actions d'écriture", async ({ page }) => {
   await expect(page.getByRole("button", { name: /^Appliquer/ })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Actions de la règle" })).toHaveCount(0);
   await page.getByRole("button", { name: "Actions du dossier" }).click();
-  await expect(page.getByRole("menuitem")).toHaveText(["Exporter les IOC…", "Rapport d'incident", "Rapport en Markdown"]);
+  await expect(page.getByRole("menuitem")).toHaveText(["Exporter les IOC…", "Rapport d'incident", "Rapport en Markdown", "Membres…"]);
 });
 
 test("un dialogue garde le focus puis le rend", async ({ page }) => {

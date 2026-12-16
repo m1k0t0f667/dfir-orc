@@ -158,7 +158,10 @@ Au démarrage, un contrôle signale les bases et répertoires sans dossier.
    les fichiers de PostgreSQL, le WAL, `/data` et les journaux, sauf dans un cas, corrigé :
    `ANALYZE` garde ses échantillons (`pg_statistic`) quand une table devient vide. Ils
    sont maintenant effacés avant la réécriture.
-3. **Membres et droits par dossier.**
+3. **Membres et droits par dossier** (migration 011, `internal/cases/access.go`, ADR 0023) :
+   `case_members` donne un rôle par dossier ; le contrôle est fait à l'ouverture du
+   dossier, avec la permission de la route. Au déploiement, chaque compte devient membre
+   de chaque dossier existant avec son rôle : personne ne perd d'accès.
 4. **Clé par dossier**, sur le serveur Linux de production.
 
 ## Alternatives écartées

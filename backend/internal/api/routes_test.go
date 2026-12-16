@@ -10,7 +10,8 @@ import (
 
 // legacyRoutes is the minimum role of each route before roles became sets of
 // permissions (V viewer, R analyst, A admin). The built-in roles must keep
-// exactly these rights.
+// exactly these rights: on the platform, and in a case for a member with
+// the same role.
 var legacyRoutes = map[string]string{
 	"GET /api/auth/me":                                     "V",
 	"POST /api/auth/password":                              "V",
@@ -121,11 +122,16 @@ var legacyRoutes = map[string]string{
 
 // newRoutes came with the permissions.
 var newRoutes = map[string]string{
-	"GET /api/permissions":     auth.PermUsersManage,
-	"GET /api/roles":           auth.PermUsersManage,
-	"POST /api/roles":          auth.PermUsersManage,
-	"PATCH /api/roles/{name}":  auth.PermUsersManage,
-	"DELETE /api/roles/{name}": auth.PermUsersManage,
+	"GET /api/permissions":                    auth.PermUsersManage,
+	"GET /api/roles":                          auth.PermUsersManage,
+	"POST /api/roles":                         auth.PermUsersManage,
+	"PATCH /api/roles/{name}":                 auth.PermUsersManage,
+	"DELETE /api/roles/{name}":                auth.PermUsersManage,
+	"GET /api/cases/{case}/members":           auth.PermCaseRead,
+	"POST /api/cases/{case}/members":          auth.PermCaseMembers,
+	"PATCH /api/cases/{case}/members/{user}":  auth.PermCaseMembers,
+	"DELETE /api/cases/{case}/members/{user}": auth.PermCaseMembers,
+	"POST /api/cases/{case}/join":             auth.PermCasesAdmin,
 }
 
 func builtinUser(name string) *auth.User {
@@ -165,7 +171,7 @@ func TestRoutesKeepLegacyRights(t *testing.T) {
 			return
 		}
 		for role, u := range users {
-			got := perm == "" || u.Can(perm)
+			got := perm == "" || u.Can(perm) || (auth.CaseScoped(perm) && slices.Contains(u.Permissions, perm))
 			if want := slices.Contains(allowed[legacy], role); got != want {
 				t.Errorf("%s (%s): %s allowed=%v, was %v", pattern, perm, role, got, want)
 			}

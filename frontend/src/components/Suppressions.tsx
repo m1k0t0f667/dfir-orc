@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api } from "../api";
-import { useAuth } from "../auth";
+import { useCan } from "../workspace";
 import { RuleSummary, Suppression } from "../types";
 import { ErrorNote, Modal, engineLabel, fmtDate, useAction } from "./ui";
 
@@ -18,7 +18,7 @@ export function SuppressDialog({
   onClose: () => void;
   onDone: () => void;
 }) {
-  const { can } = useAuth();
+  const can = useCan();
   const [global, setGlobal] = useState(!caseId);
   const [host, setHost] = useState("");
   const [contains, setContains] = useState("");
@@ -86,7 +86,7 @@ export function SuppressDialog({
 }
 
 export function SuppressionList({ items, onChange }: { items: Suppression[]; onChange: () => void }) {
-  const { can } = useAuth();
+  const can = useCan();
   const act = useAction();
   if (items.length === 0) return <p className="muted small">Aucune règle masquée.</p>;
   return (
@@ -124,7 +124,7 @@ export function SuppressionList({ items, onChange }: { items: Suppression[]; onC
                 <div className="muted">{s.created_by}</div>
               </td>
               <td>
-                {can(s.case_id ? "findings.triage" : "global.write") && (
+                {(s.case_id ? can("findings.triage", s.case_id) : can("global.write")) && (
                   <button
                     className="small danger"
                     disabled={act.busy}
