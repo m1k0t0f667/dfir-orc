@@ -23,6 +23,18 @@ var errTokenForbidden = httpx.Errorf(http.StatusForbidden, "action impossible av
 
 const maxTokensPerUser = 20
 
+// sessionOnly refuses a request made with an API token: managing accounts,
+// passwords, roles and groups would let a token, once revoked, leave a way
+// back in (a new password, a new account, a stronger role).
+func sessionOnly(fn httpx.HandlerFunc) httpx.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		if auth.FromContext(r.Context()).TokenID() != 0 {
+			return errTokenForbidden
+		}
+		return fn(w, r)
+	}
+}
+
 type apiToken struct {
 	ID         int64      `json:"id"`
 	UserID     int64      `json:"user_id"`

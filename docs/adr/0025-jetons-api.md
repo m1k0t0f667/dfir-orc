@@ -26,8 +26,10 @@ donne de plus tous les droits du compte, sans date de fin.
 - **Expiration obligatoire**, au plus `API_TOKEN_MAX_DAYS` jours (90 par défaut) ; 20
   jetons actifs au plus par compte. Un compte désactivé ou supprimé n'a plus de jeton
   valide.
-- Un jeton ne crée, ne liste ni ne révoque de jetons, et ne change pas de mot de passe : un
-  jeton volé ne se prolonge pas lui-même.
+- Un jeton ne gère ni les jetons, ni les comptes (création, modification, mot de passe,
+  suppression), ni les rôles, ni les correspondances de groupes, même si son compte en a
+  le droit : un jeton volé ne laisse pas de porte d'entrée (nouveau mot de passe, nouveau
+  compte, rôle plus fort) une fois révoqué. Ces actions demandent une session.
 - Le propriétaire révoque ses jetons ; un gestionnaire de comptes (`users.manage`) voit
   tous les jetons et révoque ceux des comptes qu'il peut gérer.
 - Création et révocation sont journalisées ; les actions faites avec un jeton portent son

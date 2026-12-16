@@ -142,6 +142,30 @@ func TestIntegrationAPITokens(t *testing.T) {
 			t.Errorf("%s with a token: %d", name, st)
 		}
 	}
+	// Nor does a token of a manager of accounts manage accounts, passwords,
+	// roles or groups: a revoked token would leave a way back in.
+	var adminTok created
+	admin("POST", "/api/tokens", map[string]any{"name": "admin", "days": 1}, &adminTok)
+	at := bearer(adminTok.Token)
+	var chef auth.User
+	admin("GET", "/api/auth/me", nil, &chef)
+	for name, st := range map[string]int{
+		"own password": at("PATCH", "/api/users/"+itoa(chef.ID), map[string]any{"password": "nouveau-motdepasse"}, nil),
+		"create user":  at("POST", "/api/users", map[string]any{"username": "porte", "password": "motdepasse-long-1", "role": "admin"}, nil),
+		"delete user":  at("DELETE", "/api/users/"+itoa(me.ID), nil, nil),
+		"create role":  at("POST", "/api/roles", map[string]any{"label": "X", "permissions": []string{auth.PermCaseRead}}, nil),
+		"map a group":  at("POST", "/api/sso/groups", map[string]any{"value": "g", "role": "admin"}, nil),
+		"list all":     at("GET", "/api/tokens/all", nil, nil),
+	} {
+		if st != 403 {
+			t.Errorf("%s with a token: %d", name, st)
+		}
+	}
+	if st := at("GET", "/api/users", nil, nil); st != 200 {
+		t.Errorf("read the accounts with a token: %d", st)
+	}
+	admin("DELETE", "/api/tokens/"+itoa(adminTok.Info.ID), nil, nil)
+
 	// A bad token is refused, even beside a valid session.
 	if st := client(anaJar, "dfl_faux")("GET", "/api/auth/me", nil, nil); st != 401 {
 		t.Errorf("bad token with a session: %d", st)
