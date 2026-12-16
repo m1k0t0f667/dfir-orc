@@ -29,6 +29,7 @@ import (
 	"github.com/hbriffaux/dfir-orc/backend/internal/purge"
 	"github.com/hbriffaux/dfir-orc/backend/internal/settings"
 	"github.com/hbriffaux/dfir-orc/backend/internal/sources"
+	"github.com/hbriffaux/dfir-orc/backend/internal/sso"
 	"github.com/hbriffaux/dfir-orc/backend/internal/transfer"
 	"github.com/hbriffaux/dfir-orc/backend/internal/uac"
 	"github.com/hbriffaux/dfir-orc/backend/internal/velo"
@@ -133,6 +134,13 @@ func serve(ctx context.Context) error {
 
 	srv := &api.Server{Cfg: cfg, DB: pool, Auth: authSvc, Q: queue, Reg: reg, Velo: veloSvc, Orc: orcSvc, UAC: uacSvc, Analysis: an, Settings: st, Purge: del,
 		Cases: cs, Mover: mover}
+	if cfg.OIDC.Enabled() {
+		srv.SSO = &sso.Provider{Cfg: cfg.OIDC, DB: pool, Auth: authSvc, Secure: cfg.SecureCookies}
+		if err := srv.SSO.Check(ctx); err != nil {
+			return err
+		}
+		slog.Info("OIDC sign-in enabled", "issuer", cfg.OIDC.Issuer)
+	}
 
 	veloSvc.Custom = srv.CustomArtifacts
 

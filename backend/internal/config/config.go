@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -36,7 +38,25 @@ type Config struct {
 	// VolatilityOffline forbids Volatility from downloading symbols
 	// (Microsoft symbol server, remote ISF).
 	VolatilityOffline bool
+	// OIDC: sign-in through an identity provider (Microsoft Entra ID), off
+	// when OIDCIssuer is empty (ADR 0024).
+	OIDC OIDC
 }
+
+type OIDC struct {
+	Issuer       string // https://login.microsoftonline.com/<tenant>/v2.0
+	ClientID     string
+	ClientSecret string
+	RedirectURL  string // https://<host>/api/auth/oidc/callback
+	Scopes       []string
+	Label        string // shown on the sign-in button
+	// UsernameClaim names the account created at the first sign-in.
+	UsernameClaim string
+	// DefaultRole is given to the accounts it creates.
+	DefaultRole string
+}
+
+func (o OIDC) Enabled() bool { return o.Issuer != "" }
 
 func Load() (*Config, error) {
 	c := &Config{
@@ -58,6 +78,28 @@ func Load() (*Config, error) {
 		VolatilityISFURL: env("VOLATILITY_ISF_URL",
 			"https://github.com/Abyss-W4tcher/volatility3-symbols/raw/master/banners/banners.json"),
 		VolatilityOffline: envBool("VOLATILITY_OFFLINE", false),
+		OIDC: OIDC{
+			Issuer:        strings.TrimRight(os.Getenv("OIDC_ISSUER"), "/"),
+			ClientID:      os.Getenv("OIDC_CLIENT_ID"),
+			ClientSecret:  os.Getenv("OIDC_CLIENT_SECRET"),
+			RedirectURL:   os.Getenv("OIDC_REDIRECT_URL"),
+			Scopes:        strings.Fields(env("OIDC_SCOPES", "openid profile email")),
+			Label:         env("OIDC_LABEL", "Microsoft Entra ID"),
+			UsernameClaim: env("OIDC_USERNAME_CLAIM", "preferred_username"),
+			DefaultRole:   env("OIDC_DEFAULT_ROLE", "viewer"),
+		},
+	}
+	if c.OIDC.Enabled() {
+		if c.OIDC.ClientID == "" || c.OIDC.RedirectURL == "" {
+			return nil, fmt.Errorf("OIDC_ISSUER needs OIDC_CLIENT_ID and OIDC_REDIRECT_URL")
+		}
+		local := strings.HasPrefix(c.OIDC.RedirectURL, "http://localhost:") || strings.HasPrefix(c.OIDC.RedirectURL, "http://localhost/")
+		if !strings.HasPrefix(c.OIDC.Issuer, "https://") || !(strings.HasPrefix(c.OIDC.RedirectURL, "https://") || local) {
+			return nil, fmt.Errorf("OIDC_ISSUER and OIDC_REDIRECT_URL must use https (http only for localhost)")
+		}
+		if !slices.Contains(c.OIDC.Scopes, "openid") {
+			c.OIDC.Scopes = append([]string{"openid"}, c.OIDC.Scopes...)
+		}
 	}
 	if c.VolatilityISFURL == "off" {
 		c.VolatilityISFURL = ""

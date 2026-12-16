@@ -174,7 +174,7 @@ export async function mockApi(page: Page, role: "admin" | "analyst" | "viewer" =
   };
 
   const answer = (method: string, path: string, q: URLSearchParams, body: any): unknown => {
-    if (path === "/auth/me") return { id: 1, username: USERS[0], role, role_label: role, permissions: builtin[role] };
+    if (path === "/auth/me") return { id: 1, username: USERS[0], role, role_label: role, permissions: builtin[role], has_password: true, sso: false };
     if (path === "/cases") return cases;
     if (/^\/cases\/\d+$/.test(path)) return cases.find((c) => c.id === Number(path.slice(7)));
     if (path === "/collections") return q.get("case_id") && q.get("case_id") !== "1" ? [] : collections;

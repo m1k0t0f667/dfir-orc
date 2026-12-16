@@ -160,7 +160,7 @@ function Sidebar({ onPassword, onNavigate }: { onPassword: () => void; onNavigat
           align="start"
           label="Mon compte"
           items={[
-            { label: "Changer mon mot de passe", onSelect: onPassword },
+            ...(user?.has_password ? [{ label: "Changer mon mot de passe", onSelect: onPassword }] : []),
             { label: "Se déconnecter", onSelect: logout },
           ]}
         >

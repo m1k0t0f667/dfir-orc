@@ -66,6 +66,13 @@ services:
       # every symbol download (Microsoft symbol server included).
       VOLATILITY_ISF_URL: ${VOLATILITY_ISF_URL:-}
       VOLATILITY_OFFLINE: ${VOLATILITY_OFFLINE:-false}
+      # Sign-in with Microsoft Entra ID (ADR 0024); off when OIDC_ISSUER is empty.
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_REDIRECT_URL: ${OIDC_REDIRECT_URL:-}
+      OIDC_LABEL: ${OIDC_LABEL:-Microsoft Entra ID}
+      OIDC_DEFAULT_ROLE: ${OIDC_DEFAULT_ROLE:-viewer}
     ports:
       - "${LISTEN:-127.0.0.1:8080}:8080"
     volumes:

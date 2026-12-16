@@ -35,6 +35,12 @@ type User struct {
 	Disabled    bool       `json:"disabled"`
 	CreatedAt   time.Time  `json:"created_at"`
 	LastLoginAt *time.Time `json:"last_login_at"`
+	DisplayName string     `json:"display_name"`
+	Email       string     `json:"email"`
+	// HasPassword: the account signs in with a password; SSO: through the
+	// identity provider. Both are possible.
+	HasPassword bool `json:"has_password"`
+	SSO         bool `json:"sso"`
 	// Permissions of the session user only: every permission when the
 	// role has them all.
 	Permissions []string `json:"permissions,omitempty"`
@@ -60,11 +66,13 @@ func (u *User) CanGrant(all bool, perms []string) bool {
 }
 
 // UserColumns selects a user and its role from "users u JOIN roles r".
-const UserColumns = `u.id, u.username, u.role, r.label, u.disabled, u.created_at, u.last_login_at, r.all_permissions, r.permissions`
+const UserColumns = `u.id, u.username, u.role, r.label, u.disabled, u.created_at, u.last_login_at, u.display_name, u.email,
+	u.password_hash IS NOT NULL, EXISTS (SELECT 1 FROM user_identities i WHERE i.user_id = u.id), r.all_permissions, r.permissions`
 
 // ScanUser reads the columns of UserColumns.
 func ScanUser(row pgx.Row, u *User) error {
-	if err := row.Scan(&u.ID, &u.Username, &u.Role, &u.RoleLabel, &u.Disabled, &u.CreatedAt, &u.LastLoginAt, &u.all, &u.Permissions); err != nil {
+	if err := row.Scan(&u.ID, &u.Username, &u.Role, &u.RoleLabel, &u.Disabled, &u.CreatedAt, &u.LastLoginAt, &u.DisplayName, &u.Email,
+		&u.HasPassword, &u.SSO, &u.all, &u.Permissions); err != nil {
 		return err
 	}
 	if u.all {
@@ -155,7 +163,8 @@ func (s *Service) Login(ctx context.Context, w http.ResponseWriter, username, pa
 		u    User
 		hash string
 	)
-	err := s.DB.QueryRow(ctx, `SELECT password_hash FROM users WHERE username=$1`, strings.TrimSpace(username)).Scan(&hash)
+	// An account of the identity provider has no password: it never matches.
+	err := s.DB.QueryRow(ctx, `SELECT COALESCE(password_hash, '') FROM users WHERE username=$1`, strings.TrimSpace(username)).Scan(&hash)
 	if err == nil {
 		err = ScanUser(s.DB.QueryRow(ctx, `SELECT `+UserColumns+` FROM users u JOIN roles r ON r.name=u.role
 			WHERE u.username=$1`, strings.TrimSpace(username)), &u)
@@ -169,24 +178,38 @@ func (s *Service) Login(ctx context.Context, w http.ResponseWriter, username, pa
 	if err != nil {
 		return nil, err
 	}
-	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil || u.Disabled {
+	if hash == "" || bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil || u.Disabled {
 		time.Sleep(300 * time.Millisecond)
 		return nil, httpx.Errorf(http.StatusUnauthorized, "identifiants invalides")
 	}
+	if err := s.StartSession(ctx, w, u.ID, "password"); err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
+// StartSession opens a session for the user and sets its cookie. method
+// says how the user proved who they are (password, oidc).
+//
+// The cookie is SameSite=Strict. Set at the end of a sign-in with the
+// identity provider, a cross-site top-level navigation, browsers still store
+// it; they do not send it on the redirect that follows, but the page then
+// asks /api/auth/me from its own origin, which carries it.
+func (s *Service) StartSession(ctx context.Context, w http.ResponseWriter, userID int64, method string) error {
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
-		return nil, err
+		return err
 	}
 	tok := base64.RawURLEncoding.EncodeToString(buf)
 	exp := time.Now().Add(s.TTL)
-	if _, err := s.DB.Exec(ctx, `INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1,$2,$3)`, tokenHash(tok), u.ID, exp); err != nil {
-		return nil, err
+	if _, err := s.DB.Exec(ctx, `INSERT INTO sessions (token_hash, user_id, expires_at, method) VALUES ($1,$2,$3,$4)`, tokenHash(tok), userID, exp, method); err != nil {
+		return err
 	}
-	_, _ = s.DB.Exec(ctx, `UPDATE users SET last_login_at=now() WHERE id=$1`, u.ID)
+	_, _ = s.DB.Exec(ctx, `UPDATE users SET last_login_at=now() WHERE id=$1`, userID)
 	_, _ = s.DB.Exec(ctx, `DELETE FROM sessions WHERE expires_at < now()`)
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: tok, Path: "/", Expires: exp,
 		HttpOnly: true, Secure: s.Secure, SameSite: http.SameSiteStrictMode})
-	return &u, nil
+	return nil
 }
 
 func (s *Service) Logout(ctx context.Context, w http.ResponseWriter, r *http.Request) {

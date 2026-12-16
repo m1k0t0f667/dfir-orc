@@ -277,6 +277,7 @@ export default function UsersPage() {
               <tr>
                 <th>Utilisateur</th>
                 <th>Rôle</th>
+                <th>Connexion</th>
                 <th>État</th>
                 <th>Dernière connexion</th>
                 <th />
@@ -287,9 +288,11 @@ export default function UsersPage() {
                 <tr key={u.id}>
                   <td>
                     <b>{u.username}</b>
+                    {u.display_name && <div className="small">{u.display_name}</div>}
                     <div className="muted small">créé le {fmtDate(u.created_at)}</div>
                   </td>
                   <td>{u.role_label}</td>
+                  <td className="small">{[u.sso && "Entra ID", u.has_password && "mot de passe"].filter(Boolean).join(" + ") || "—"}</td>
                   <td>{u.disabled ? <span className="badge err">Désactivé</span> : <span className="badge ok">Actif</span>}</td>
                   <td className="small">{fmtAgo(u.last_login_at)}</td>
                   <td className="nowrap">

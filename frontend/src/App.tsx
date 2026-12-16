@@ -3,7 +3,7 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import { useAuth } from "./auth";
 import { api } from "./api";
 import { Frame, Zone } from "./components/Shell";
-import { ErrorNote, Modal, useAction } from "./components/ui";
+import { ErrorNote, Modal, useAction, useLoad } from "./components/ui";
 import { WorkspaceProvider } from "./workspace";
 import Dashboard from "./pages/Dashboard";
 import Cases, { CaseDetail } from "./pages/Cases";
@@ -19,11 +19,29 @@ import JobsPage from "./pages/Jobs";
 import LibraryPage from "./pages/Library";
 import IocsPage from "./pages/Iocs";
 
+/** Why a sign-in with the identity provider failed (internal/sso). */
+const ssoErrors: Record<string, string> = {
+  denied: "La connexion a été refusée par le fournisseur d'identité.",
+  expired: "La connexion a expiré ou a été ouverte dans un autre navigateur. Recommencez.",
+  invalid: "La réponse du fournisseur d'identité n'a pas pu être vérifiée.",
+  collision: "Un compte local porte déjà ce nom. Un administrateur doit le renommer ou le supprimer avant votre première connexion.",
+  disabled: "Ce compte est désactivé.",
+  unavailable: "Le fournisseur d'identité est injoignable. Réessayez plus tard.",
+};
+
 function Login() {
   const { login } = useAuth();
   const [u, setU] = useState("");
   const [p, setP] = useState("");
   const act = useAction();
+  const cfg = useLoad(() => api.get<{ oidc: { label: string; login: string } | null }>("/auth/config"), []);
+  // The provider sends the browser back here with a code when it fails.
+  const [ssoError] = useState(() => {
+    const code = new URLSearchParams(window.location.search).get("sso_error");
+    if (code) window.history.replaceState(null, "", window.location.pathname);
+    return code ? (ssoErrors[code] ?? "La connexion a échoué.") : null;
+  });
+  const oidc = cfg.data?.oidc;
   const submit = (e: FormEvent) => {
     e.preventDefault();
     act.run(() => login(u, p));
@@ -36,6 +54,15 @@ function Login() {
           <h2>DFIR Lab</h2>
         </div>
         <div className="panel-body stack">
+          <ErrorNote error={ssoError} />
+          {oidc && (
+            <>
+              <a className="btn primary" href={oidc.login}>
+                Se connecter avec {oidc.label}
+              </a>
+              <div className="muted small">ou avec un compte local :</div>
+            </>
+          )}
           <label className="field">
             Utilisateur
             <input autoFocus autoComplete="username" value={u} onChange={(e) => setU(e.target.value)} required />
@@ -45,7 +72,7 @@ function Login() {
             <input type="password" autoComplete="current-password" value={p} onChange={(e) => setP(e.target.value)} required />
           </label>
           <ErrorNote error={act.error} />
-          <button className="primary" disabled={act.busy}>
+          <button className={oidc ? "" : "primary"} disabled={act.busy}>
             Se connecter
           </button>
         </div>

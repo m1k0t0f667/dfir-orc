@@ -19,6 +19,7 @@ import (
 	"github.com/hbriffaux/dfir-orc/backend/internal/purge"
 	"github.com/hbriffaux/dfir-orc/backend/internal/settings"
 	"github.com/hbriffaux/dfir-orc/backend/internal/sources"
+	"github.com/hbriffaux/dfir-orc/backend/internal/sso"
 	"github.com/hbriffaux/dfir-orc/backend/internal/transfer"
 	"github.com/hbriffaux/dfir-orc/backend/internal/uac"
 	"github.com/hbriffaux/dfir-orc/backend/internal/velo"
@@ -38,6 +39,7 @@ type Server struct {
 	Purge    *purge.Service
 	Cases    *cases.Manager
 	Mover    *transfer.Mover
+	SSO      *sso.Provider // nil without OIDC_ISSUER
 }
 
 func (s *Server) Handler() http.Handler {
@@ -46,6 +48,11 @@ func (s *Server) Handler() http.Handler {
 
 	mux.Handle("POST /api/auth/login", httpx.HandlerFunc(s.login))
 	mux.Handle("POST /api/auth/logout", httpx.HandlerFunc(s.logout))
+	mux.Handle("GET /api/auth/config", httpx.HandlerFunc(s.authConfig))
+	if s.SSO != nil {
+		mux.HandleFunc("GET /api/auth/oidc/login", s.SSO.Login)
+		mux.HandleFunc("GET /api/auth/oidc/callback", s.SSO.Callback)
+	}
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		if err := s.DB.Ping(r.Context()); err != nil {

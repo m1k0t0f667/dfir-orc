@@ -29,6 +29,16 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// authConfig tells the sign-in page which methods are offered.
+func (s *Server) authConfig(w http.ResponseWriter, r *http.Request) error {
+	out := map[string]any{"oidc": nil}
+	if s.SSO != nil {
+		out["oidc"] = map[string]string{"label": s.SSO.Cfg.Label, "login": "/api/auth/oidc/login"}
+	}
+	httpx.JSON(w, http.StatusOK, out)
+	return nil
+}
+
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) error {
 	s.Auth.Logout(r.Context(), w, r)
 	w.WriteHeader(http.StatusNoContent)
@@ -50,8 +60,11 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) error {
 	}
 	u := auth.FromContext(r.Context())
 	var hash string
-	if err := s.DB.QueryRow(r.Context(), `SELECT password_hash FROM users WHERE id=$1`, u.ID).Scan(&hash); err != nil {
+	if err := s.DB.QueryRow(r.Context(), `SELECT COALESCE(password_hash, '') FROM users WHERE id=$1`, u.ID).Scan(&hash); err != nil {
 		return err
+	}
+	if hash == "" {
+		return httpx.Errorf(http.StatusBadRequest, "ce compte se connecte par le fournisseur d'identité, sans mot de passe")
 	}
 	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(in.Current)) != nil {
 		return httpx.Errorf(http.StatusBadRequest, "mot de passe actuel incorrect")
@@ -69,8 +82,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) error {
-	rows, err := s.DB.Query(r.Context(), `SELECT u.id, u.username, u.role, r.label, u.disabled, u.created_at, u.last_login_at
-		FROM users u JOIN roles r ON r.name=u.role ORDER BY u.username`)
+	rows, err := s.DB.Query(r.Context(), `SELECT `+auth.UserColumns+` FROM users u JOIN roles r ON r.name=u.role ORDER BY u.username`)
 	if err != nil {
 		return err
 	}
@@ -78,9 +90,10 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) error {
 	out := []auth.User{}
 	for rows.Next() {
 		var u auth.User
-		if err := rows.Scan(&u.ID, &u.Username, &u.Role, &u.RoleLabel, &u.Disabled, &u.CreatedAt, &u.LastLoginAt); err != nil {
+		if err := auth.ScanUser(rows, &u); err != nil {
 			return err
 		}
+		u.Permissions = nil // the list shows roles, not permissions
 		out = append(out, u)
 	}
 	httpx.JSON(w, http.StatusOK, out)
@@ -119,6 +132,7 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) error {
 		}
 		return err
 	}
+	u.HasPassword = true
 	auth.Audit(r.Context(), s.DB, "user.create", u.Username, map[string]any{"role": u.Role})
 	httpx.JSON(w, http.StatusCreated, u)
 	return nil
