@@ -1,4 +1,5 @@
-// Package auth implements users, roles, permissions and cookie sessions.
+// Package auth implements users, roles, permissions, cookie sessions and
+// API tokens.
 package auth
 
 import (
@@ -48,6 +49,39 @@ type User struct {
 	// role has them all.
 	Permissions []string `json:"permissions,omitempty"`
 	all         bool
+	// token: the request came with an API token rather than a session.
+	token *tokenUse
+}
+
+type tokenUse struct {
+	id int64
+	// limit: the permissions of the role limiting the token, nil when it
+	// is not limited.
+	limit []string
+}
+
+// TokenID is the API token of the request, 0 for a session.
+func (u *User) TokenID() int64 {
+	if u == nil || u.token == nil {
+		return 0
+	}
+	return u.token.id
+}
+
+// Restrict keeps the permissions an API token limited to a role may use;
+// all of them for a session or an unlimited token. Permissions in a case go
+// through it too (internal/cases).
+func (u *User) Restrict(perms []string) []string {
+	if u == nil || u.token == nil || u.token.limit == nil {
+		return perms
+	}
+	out := []string{}
+	for _, p := range perms {
+		if slices.Contains(u.token.limit, p) {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // Can reports whether the user holds a permission of the platform. A
@@ -84,6 +118,21 @@ func ScanUser(row pgx.Row, u *User) error {
 		u.Permissions = AllPermissions()
 	}
 	return nil
+}
+
+// limitTo applies the role limiting an API token: the account keeps only
+// what the role also holds, on the platform and in every case.
+func (u *User) limitTo(all bool, perms []string) {
+	if all {
+		u.token.limit = nil
+		return
+	}
+	u.token.limit = perms
+	if u.token.limit == nil {
+		u.token.limit = []string{}
+	}
+	u.Permissions = u.Restrict(u.Permissions)
+	u.all = false
 }
 
 // EnsureRoles writes the built-in roles, as defined by this version.
@@ -267,6 +316,9 @@ func (s *Service) Logout(ctx context.Context, w http.ResponseWriter, r *http.Req
 }
 
 func (s *Service) userFromRequest(r *http.Request) (*User, error) {
+	if h := r.Header.Get("Authorization"); h != "" {
+		return s.userFromToken(r.Context(), h)
+	}
 	c, err := r.Cookie(cookieName)
 	if err != nil || c.Value == "" {
 		return nil, nil
@@ -279,6 +331,59 @@ func (s *Service) userFromRequest(r *http.Request) (*User, error) {
 		return nil, nil
 	}
 	return &u, err
+}
+
+// APITokenPrefix starts every API token, so that secret scanners find them.
+const APITokenPrefix = "dfl_"
+
+// NewAPIToken draws an API token: the value, given once, and its hash.
+func NewAPIToken() (tok string, hash []byte, err error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", nil, err
+	}
+	tok = APITokenPrefix + base64.RawURLEncoding.EncodeToString(buf)
+	return tok, tokenHash(tok), nil
+}
+
+// userFromToken: "Authorization: Bearer dfl_…". A header that is not a
+// valid token gives no user, never the session of the cookie.
+func (s *Service) userFromToken(ctx context.Context, header string) (*User, error) {
+	tok, ok := strings.CutPrefix(header, "Bearer ")
+	if !ok || !strings.HasPrefix(tok, APITokenPrefix) {
+		return nil, nil
+	}
+	var (
+		u        User
+		id       int64
+		limited  bool
+		limitAll bool
+		limit    []string
+		used     *time.Time
+	)
+	err := s.DB.QueryRow(ctx, `SELECT `+UserColumns+`, t.id, t.role IS NOT NULL, COALESCE(l.all_permissions, false), l.permissions, t.last_used_at
+		FROM api_tokens t JOIN users u ON u.id=t.user_id JOIN roles r ON r.name=u.role LEFT JOIN roles l ON l.name=t.role
+		WHERE t.token_hash=$1 AND t.expires_at > now() AND NOT u.disabled`, tokenHash(tok)).Scan(
+		&u.ID, &u.Username, &u.Role, &u.RoleLabel, &u.Disabled, &u.CreatedAt, &u.LastLoginAt, &u.DisplayName, &u.Email,
+		&u.HasPassword, &u.SSO, &u.RoleFromGroups, &u.all, &u.Permissions, &id, &limited, &limitAll, &limit, &used)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if u.all {
+		u.Permissions = AllPermissions()
+	}
+	u.token = &tokenUse{id: id}
+	if limited {
+		u.limitTo(limitAll, limit)
+	}
+	// Last use, to the minute: enough to spot a forgotten token.
+	if used == nil || time.Since(*used) > time.Minute {
+		_, _ = s.DB.Exec(ctx, `UPDATE api_tokens SET last_used_at=now() WHERE id=$1`, id)
+	}
+	return &u, nil
 }
 
 // Middleware attaches the session user (if any) and enforces the CSRF header
@@ -329,11 +434,15 @@ func Require(perm string, h httpx.HandlerFunc) http.Handler {
 // Audit records a security-relevant action.
 func Audit(ctx context.Context, db *pgxpool.Pool, action, target string, details map[string]any) {
 	var uid *int64
-	if u := FromContext(ctx); u != nil {
-		uid = &u.ID
-	}
 	if details == nil {
 		details = map[string]any{}
+	}
+	if u := FromContext(ctx); u != nil {
+		uid = &u.ID
+		// What a script did through a token is told apart from the person.
+		if t := u.TokenID(); t != 0 {
+			details["api_token"] = t
+		}
 	}
 	_, _ = db.Exec(context.WithoutCancel(ctx), `INSERT INTO audit_log (user_id, action, target, details) VALUES ($1,$2,$3,$4)`,
 		uid, action, target, details)

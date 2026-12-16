@@ -64,6 +64,9 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	u := auth.FromContext(r.Context())
+	if u.TokenID() != 0 {
+		return errTokenForbidden
+	}
 	var hash string
 	if err := s.DB.QueryRow(r.Context(), `SELECT COALESCE(password_hash, '') FROM users WHERE id=$1`, u.ID).Scan(&hash); err != nil {
 		return err

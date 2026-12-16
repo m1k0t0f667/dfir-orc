@@ -522,3 +522,20 @@ export interface AuthConfig {
   oidc: { label: string; login: string } | null;
   local: "on" | "admin" | "off";
 }
+
+/** An API token (ADR 0025); its value is shown once, at creation. */
+export interface ApiToken {
+  id: number;
+  user_id: number;
+  username: string;
+  name: string;
+  /** First characters of the value, to recognise it. */
+  prefix: string;
+  /** Role limiting the token; null: the permissions of the account. */
+  role: string | null;
+  role_label: string | null;
+  created_at: string;
+  expires_at: string;
+  last_used_at: string | null;
+  expired: boolean;
+}

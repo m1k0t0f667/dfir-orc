@@ -57,6 +57,9 @@ func (m *Manager) Audit(ctx context.Context, c *Case, action, target string, det
 	var uid *int64
 	if u := auth.FromContext(ctx); u != nil {
 		uid = &u.ID
+		if t := u.TokenID(); t != 0 {
+			full["api_token"] = t
+		}
 	}
 	_, _ = c.DB.Exec(context.WithoutCancel(ctx), `INSERT INTO audit_log (user_id, action, target, details) VALUES ($1,$2,$3,$4)`, uid, action, target, full)
 	auth.Audit(ctx, m.DB, action, "", short)

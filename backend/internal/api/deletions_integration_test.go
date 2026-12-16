@@ -32,7 +32,7 @@ import (
 // testServer serves the API on the cases of a test.
 func testServer(t *testing.T, m *cases.Manager) *Server {
 	t.Helper()
-	cfg := &config.Config{DataDir: filepath.Dir(m.Root), MaxUploadBytes: 1 << 30}
+	cfg := &config.Config{DataDir: filepath.Dir(m.Root), MaxUploadBytes: 1 << 30, APITokenMaxDays: 90}
 	q := jobs.New(m.DB)
 	an := &analysis.Service{DB: m.DB, Cases: m, Q: q, Active: active.New(), Reg: sources.NewRegistry(m.DB, nil, t.TempDir(), "")}
 	an.Yara = analysis.NewYara(m.DB, an.Reg, t.TempDir())

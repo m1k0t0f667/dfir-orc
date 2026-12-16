@@ -3,7 +3,8 @@ import { api } from "../api";
 import { useAuth } from "../auth";
 import { AuditTable } from "../components/AuditTable";
 import { Empty, ErrorNote, Modal, fmtAgo, fmtDate, useAction, useLoad } from "../components/ui";
-import { AuthConfig, GroupRole, GroupRoles, Perm, PermissionDef, RoleDef, User } from "../types";
+import { TokensTable } from "../components/Tokens";
+import { ApiToken, AuthConfig, GroupRole, GroupRoles, Perm, PermissionDef, RoleDef, User } from "../types";
 
 const roleSummary = (r: RoleDef) =>
   r.description || (r.all_permissions ? "toutes les permissions" : `${r.permissions.length} permission(s)`);
@@ -433,7 +434,8 @@ function GroupsPanel({ roles, label, onChange }: { roles: RoleDef[]; label: stri
 export default function UsersPage() {
   const { user: me, can } = useAuth();
   const [editing, setEditing] = useState<User | "new" | null>(null);
-  const [tab, setTab] = useState<"users" | "roles" | "groups" | "audit">("users");
+  const [tab, setTab] = useState<"users" | "roles" | "groups" | "tokens" | "audit">("users");
+  const tokens = useLoad(() => (tab === "tokens" ? api.get<ApiToken[]>("/tokens/all") : Promise.resolve(null)), [tab]);
   const cfg = useLoad(() => api.get<AuthConfig>("/auth/config"), []);
   const oidc = cfg.data?.oidc;
   const { data, error, reload } = useLoad(() => api.get<User[]>("/users"), []);
@@ -463,6 +465,9 @@ export default function UsersPage() {
             Groupes {oidc.label}
           </button>
         )}
+        <button className={tab === "tokens" ? "on" : ""} onClick={() => setTab("tokens")}>
+          Jetons d'API
+        </button>
         {can("audit.read") && (
           <button className={tab === "audit" ? "on" : ""} onClick={() => setTab("audit")}>
             Journal d'audit
@@ -532,6 +537,16 @@ export default function UsersPage() {
         />
       )}
       {tab === "groups" && oidc && roles.data && <GroupsPanel roles={roles.data} label={oidc.label} onChange={reload} />}
+      {tab === "tokens" && (
+        <section className="panel stack">
+          <p className="muted small">
+            Tous les jetons d'API. Chacun se révoque ici ou par son propriétaire (menu du compte) ; désactiver un compte suspend aussi ses
+            jetons.
+          </p>
+          <ErrorNote error={tokens.error} />
+          {tokens.data && <TokensTable tokens={tokens.data} owner onRevoked={tokens.reload} />}
+        </section>
+      )}
       {tab === "audit" && (
         <section className="panel">
           <p className="muted small">

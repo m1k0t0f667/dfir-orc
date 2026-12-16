@@ -45,6 +45,8 @@ type Config struct {
 	// the accounts with every permission only (break-glass); "off": nobody.
 	// Default: "admin" with OIDC, "on" without.
 	LocalLogin string
+	// APITokenMaxDays: longest life of an API token (ADR 0025).
+	APITokenMaxDays int
 }
 
 type OIDC struct {
@@ -96,7 +98,11 @@ func Load() (*Config, error) {
 			DefaultRole:   env("OIDC_DEFAULT_ROLE", "viewer"),
 			GroupsClaim:   env("OIDC_GROUPS_CLAIM", "groups"),
 		},
-		LocalLogin: os.Getenv("LOCAL_LOGIN"),
+		LocalLogin:      os.Getenv("LOCAL_LOGIN"),
+		APITokenMaxDays: envInt("API_TOKEN_MAX_DAYS", 90),
+	}
+	if c.APITokenMaxDays < 1 || c.APITokenMaxDays > 3650 {
+		return nil, fmt.Errorf("API_TOKEN_MAX_DAYS must be between 1 and 3650")
 	}
 	if c.LocalLogin == "" {
 		c.LocalLogin = "on"

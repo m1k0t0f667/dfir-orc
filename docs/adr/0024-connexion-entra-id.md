@@ -60,9 +60,8 @@ accès conditionnel) ne s'applique pas. L'entreprise utilise Microsoft Entra ID.
   suivante. Une session ouverte garde son rôle jusqu'à son expiration.
 - Le rôle **dans un dossier** (membre, ADR 0023) ne vient pas des groupes : il reste
   donné par les responsables du dossier.
-- Le client MCP, qui se connecte par mot de passe, ne fonctionne ni avec un compte Entra
-  ID ni, par défaut, avec un compte local non administrateur : `LOCAL_LOGIN=on` le permet
-  en attendant les jetons d'API.
+- Le client MCP et les scripts, qui ne peuvent pas passer par le fournisseur, utilisent
+  des jetons d'API (ADR 0025).
 - Le locataire doit être nommé dans l'émetteur (`/<id>/v2.0`) : `common` ou
   `organizations` donnent un émetteur différent dans chaque jeton et sont refusés.
 

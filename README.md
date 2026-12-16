@@ -219,6 +219,7 @@ Données persistantes : volume `/data` (sources installées ; collectes et colle
 | `OIDC_DEFAULT_ROLE` | `viewer` | rôle des comptes créés à la première connexion |
 | `OIDC_USERNAME_CLAIM` / `OIDC_SCOPES` | `preferred_username` / `openid profile email` | nom du compte créé (jamais l'e-mail), étendues demandées |
 | `OIDC_GROUPS_CLAIM` | `groups` | revendication des groupes (`roles` pour des rôles d'application) |
+| `API_TOKEN_MAX_DAYS` | `90` | durée de vie maximale d'un jeton d'API |
 | `LOCAL_LOGIN` | `admin` avec Entra ID, sinon `on` | connexion par mot de passe : `on` (tous), `admin` (administrateur de secours seulement), `off` (aucune) |
 
 ### Connexion Entra ID
@@ -231,11 +232,11 @@ Données persistantes : volume `/data` (sources installées ; collectes et colle
 
 Tant qu'aucun groupe n'est associé, tout compte du locataire se connecte et est créé avec `OIDC_DEFAULT_ROLE`. Dès la première association, seuls les membres des groupes associés se connectent, et le rôle du compte est recalculé à chaque connexion : la première association trouvée, dans l'ordre de la liste, l'emporte. Un compte créé ne voit aucun dossier tant qu'un membre ne l'y ajoute pas. Le compte est retrouvé ensuite par son identifiant Entra (`sub`), même si son nom change. Un compte local du même nom n'est jamais repris : la connexion est refusée et un administrateur tranche. La déconnexion ferme la session DFIR Lab, pas la session Microsoft.
 
-Avec Entra ID, seul un administrateur se connecte par mot de passe (`LOCAL_LOGIN=admin`) : c'est le compte de secours, pour le jour où Entra ID est injoignable. Les sessions par mot de passe que la règle n'autorise plus sont fermées au démarrage. Le client MCP se connectant par mot de passe, gardez `LOCAL_LOGIN=on` si vous l'utilisez avec un compte non administrateur. Voir l'[ADR 0024](docs/adr/0024-connexion-entra-id.md).
+Avec Entra ID, seul un administrateur se connecte par mot de passe (`LOCAL_LOGIN=admin`) : c'est le compte de secours, pour le jour où Entra ID est injoignable. Les sessions par mot de passe que la règle n'autorise plus sont fermées au démarrage. Le client MCP et les scripts utilisent un jeton d'API (voir plus bas), indépendant de `LOCAL_LOGIN`. Voir l'[ADR 0024](docs/adr/0024-connexion-entra-id.md).
 
 ## Serveur MCP (agents IA)
 
-`dfirlab-mcp` expose la plateforme aux agents IA (Claude Code, Claude Desktop, tout client MCP) via stdio. Il utilise l'API REST avec un compte DFIR Lab : un compte **analyste** suffit et c'est recommandé. Il ne voit que les dossiers dont il est membre.
+`dfirlab-mcp` expose la plateforme aux agents IA (Claude Code, Claude Desktop, tout client MCP) via stdio. Il utilise l'API REST avec un **jeton d'API** (menu du compte → *Jetons d'API…*) : il agit avec les droits du compte, ou ceux d'un rôle plus restreint choisi à la création (par exemple *Lecteur* pour un agent qui ne fait que consulter), et ne voit que les dossiers dont le compte est membre. Le jeton n'est affiché qu'une fois ; il expire (au plus `API_TOKEN_MAX_DAYS` jours), se révoque à tout moment, et cesse avec le compte s'il est désactivé. C'est la seule possibilité pour un compte Entra ID ; le couple identifiant / mot de passe reste accepté pour un compte local tant que `LOCAL_LOGIN` le permet.
 
 ```sh
 make mcp            # binaires dans dist/mcp/ (macOS, Linux, Windows ; amd64 et arm64)
@@ -244,13 +245,14 @@ make mcp            # binaires dans dist/mcp/ (macOS, Linux, Windows ; amd64 et 
 | Variable | Rôle |
 |---|---|
 | `DFIRLAB_URL` | adresse de la plateforme, par ex. `http://hadriens-macbook-pro-1:8080` |
-| `DFIRLAB_USERNAME`, `DFIRLAB_PASSWORD` | compte DFIR Lab |
+| `DFIRLAB_TOKEN` | jeton d'API (`dfl_…`) ; à utiliser derrière https |
+| `DFIRLAB_USERNAME`, `DFIRLAB_PASSWORD` | à défaut de jeton : compte local DFIR Lab |
 | `DFIRLAB_MCP_DOWNLOAD_DIR` | seul dossier où sont écrits les fichiers téléchargés (défaut `~/Downloads/dfirlab`) |
 
 Claude Code :
 ```sh
 claude mcp add dfirlab -e DFIRLAB_URL=http://hadriens-macbook-pro-1:8080 \
-  -e DFIRLAB_USERNAME=analyste -e DFIRLAB_PASSWORD=... -- /chemin/dfirlab-mcp-darwin-arm64
+  -e DFIRLAB_TOKEN=dfl_... -- /chemin/dfirlab-mcp-darwin-arm64
 ```
 
 Claude Desktop (`claude_desktop_config.json`, Windows) :
@@ -258,7 +260,7 @@ Claude Desktop (`claude_desktop_config.json`, Windows) :
 { "mcpServers": { "dfirlab": {
     "command": "C:\\outils\\dfirlab-mcp-windows-amd64.exe",
     "env": { "DFIRLAB_URL": "http://hadriens-macbook-pro-1:8080",
-             "DFIRLAB_USERNAME": "analyste", "DFIRLAB_PASSWORD": "..." } } } }
+             "DFIRLAB_TOKEN": "dfl_..." } } } }
 ```
 
 Outils : `dashboard`, `list_cases`, `create_case`, `list_collections`, `get_collection`, `upload_collection` (fichier local), `update_collection`, `analyze_collection`, `wait_for_collection`, `findings_summary`, `list_findings`, `list_artifacts`, `search_timeline`, `list_files`, `download_file`, `list_profiles`, `list_collectors`, `build_collector`, `download_collector`, `list_sources`, ainsi que les outils d'enquête de dossier dont `case_report` (rapport d'incident en Markdown), `stack_values` (valeurs rares entre machines), `export_iocs` (MISP ou STIX). Aucun outil de suppression n'est exposé ; les résultats sont paginés et les détails bruts (`include_data`) ne sont renvoyés qu'à la demande.

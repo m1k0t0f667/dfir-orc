@@ -76,7 +76,7 @@ function CaseNav({ c }: { c: Case }) {
   );
 }
 
-function Sidebar({ onPassword, onNavigate }: { onPassword: () => void; onNavigate: () => void }) {
+function Sidebar({ onPassword, onTokens, onNavigate }: { onPassword: () => void; onTokens: () => void; onNavigate: () => void }) {
   const { user, logout } = useAuth();
   const can = useCan();
   const { cases, current, inCollection } = useWorkspace();
@@ -161,6 +161,7 @@ function Sidebar({ onPassword, onNavigate }: { onPassword: () => void; onNavigat
           label="Mon compte"
           items={[
             ...(user?.has_password ? [{ label: "Changer mon mot de passe", onSelect: onPassword }] : []),
+            { label: "Jetons d'API…", onSelect: onTokens },
             { label: "Se déconnecter", onSelect: logout },
           ]}
         >
@@ -173,7 +174,7 @@ function Sidebar({ onPassword, onNavigate }: { onPassword: () => void; onNavigat
 }
 
 /** The frame: sidebar on the left, panels on the right. Each panel scrolls on its own. */
-export function Frame({ onPassword, children }: { onPassword: () => void; children: ReactNode }) {
+export function Frame({ onPassword, onTokens, children }: { onPassword: () => void; onTokens: () => void; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const { current } = useWorkspace();
   const { pathname } = useLocation();
@@ -193,7 +194,7 @@ export function Frame({ onPassword, children }: { onPassword: () => void; childr
         </button>
         <span className="ellipsis">{current?.name ?? "DFIR Lab"}</span>
       </div>
-      <Sidebar onPassword={onPassword} onNavigate={() => setOpen(false)} />
+      <Sidebar onPassword={onPassword} onTokens={onTokens} onNavigate={() => setOpen(false)} />
       <div className="side-veil" onClick={() => setOpen(false)} />
       <main className="panes">{children}</main>
     </div>

@@ -42,6 +42,16 @@ func needed(ctx context.Context) string {
 	return auth.PermCaseRead
 }
 
+// restrict applies the API token of the request, when the user asked about
+// is the one of the request: a token limited to a role keeps only what the
+// role holds, in every case too.
+func restrict(ctx context.Context, userID int64, perms []string) []string {
+	if u := auth.FromContext(ctx); u != nil && u.ID == userID {
+		return u.Restrict(perms)
+	}
+	return perms
+}
+
 // Memberships gives the permissions of a user in each case they belong to.
 func (m *Manager) Memberships(ctx context.Context, userID int64) (map[int64][]string, error) {
 	rows, err := m.DB.Query(ctx, `SELECT cm.case_id, r.all_permissions, r.permissions
@@ -60,7 +70,7 @@ func (m *Manager) Memberships(ctx context.Context, userID int64) (map[int64][]st
 		if err := rows.Scan(&id, &all, &perms); err != nil {
 			return nil, err
 		}
-		out[id] = auth.CasePermissions(all, perms)
+		out[id] = restrict(ctx, userID, auth.CasePermissions(all, perms))
 	}
 	return out, rows.Err()
 }
@@ -80,7 +90,7 @@ func (m *Manager) Permissions(ctx context.Context, caseID, userID int64) ([]stri
 	if err != nil {
 		return nil, err
 	}
-	return auth.CasePermissions(all, perms), nil
+	return restrict(ctx, userID, auth.CasePermissions(all, perms)), nil
 }
 
 // Can reports whether the session user holds perm in the case. Without a
