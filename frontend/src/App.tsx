@@ -5,6 +5,7 @@ import { api } from "./api";
 import { Frame, Zone } from "./components/Shell";
 import { ErrorNote, Modal, useAction, useLoad } from "./components/ui";
 import { WorkspaceProvider } from "./workspace";
+import { AuthConfig } from "./types";
 import Dashboard from "./pages/Dashboard";
 import Cases, { CaseDetail } from "./pages/Cases";
 import Collectors, { CollectorDetail } from "./pages/Collectors";
@@ -27,6 +28,9 @@ const ssoErrors: Record<string, string> = {
   collision: "Un compte local porte déjà ce nom. Un administrateur doit le renommer ou le supprimer avant votre première connexion.",
   disabled: "Ce compte est désactivé.",
   unavailable: "Le fournisseur d'identité est injoignable. Réessayez plus tard.",
+  not_allowed: "Votre compte n'appartient à aucun groupe autorisé à accéder à DFIR Lab. Demandez l'accès à un administrateur.",
+  overage:
+    "Vous appartenez à trop de groupes pour que le fournisseur d'identité les transmette. Un administrateur doit limiter les groupes envoyés à DFIR Lab (groupes attribués à l'application).",
 };
 
 function Login() {
@@ -34,7 +38,8 @@ function Login() {
   const [u, setU] = useState("");
   const [p, setP] = useState("");
   const act = useAction();
-  const cfg = useLoad(() => api.get<{ oidc: { label: string; login: string } | null }>("/auth/config"), []);
+  const cfg = useLoad(() => api.get<AuthConfig>("/auth/config"), []);
+  const [rescue, setRescue] = useState(false);
   // The provider sends the browser back here with a code when it fails.
   const [ssoError] = useState(() => {
     const code = new URLSearchParams(window.location.search).get("sso_error");
@@ -42,6 +47,9 @@ function Login() {
     return code ? (ssoErrors[code] ?? "La connexion a échoué.") : null;
   });
   const oidc = cfg.data?.oidc;
+  // Without a provider the form always shows: an administrator must sign in.
+  const local = cfg.data ? (oidc ? cfg.data.local : "on") : cfg.error ? "on" : undefined;
+  const showForm = local === "on" || (local === "admin" && rescue);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     act.run(() => login(u, p));
@@ -56,25 +64,36 @@ function Login() {
         <div className="panel-body stack">
           <ErrorNote error={ssoError} />
           {oidc && (
+            <a className="btn primary" href={oidc.login}>
+              Se connecter avec {oidc.label}
+            </a>
+          )}
+          {/* With a provider, the password may serve the break-glass administrator only. */}
+          {oidc && local === "admin" && !rescue && (
+            <button type="button" className="ghost small" onClick={() => setRescue(true)}>
+              Compte de secours (administrateur)
+            </button>
+          )}
+          {oidc && local === "on" && <div className="muted small">ou avec un compte local :</div>}
+          {oidc && local === "admin" && rescue && (
+            <div className="muted small">Compte administrateur de secours, à n'utiliser que si {oidc.label} est indisponible :</div>
+          )}
+          {showForm && (
             <>
-              <a className="btn primary" href={oidc.login}>
-                Se connecter avec {oidc.label}
-              </a>
-              <div className="muted small">ou avec un compte local :</div>
+              <label className="field">
+                Utilisateur
+                <input autoFocus autoComplete="username" value={u} onChange={(e) => setU(e.target.value)} required />
+              </label>
+              <label className="field">
+                Mot de passe
+                <input type="password" autoComplete="current-password" value={p} onChange={(e) => setP(e.target.value)} required />
+              </label>
+              <ErrorNote error={act.error} />
+              <button className={oidc ? "" : "primary"} disabled={act.busy}>
+                Se connecter
+              </button>
             </>
           )}
-          <label className="field">
-            Utilisateur
-            <input autoFocus autoComplete="username" value={u} onChange={(e) => setU(e.target.value)} required />
-          </label>
-          <label className="field">
-            Mot de passe
-            <input type="password" autoComplete="current-password" value={p} onChange={(e) => setP(e.target.value)} required />
-          </label>
-          <ErrorNote error={act.error} />
-          <button className={oidc ? "" : "primary"} disabled={act.busy}>
-            Se connecter
-          </button>
         </div>
       </form>
     </div>

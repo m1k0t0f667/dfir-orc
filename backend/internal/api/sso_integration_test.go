@@ -18,6 +18,7 @@ import (
 	"github.com/go-jose/go-jose/v4"
 
 	"github.com/hbriffaux/dfir-orc/backend/internal/auth"
+	"github.com/hbriffaux/dfir-orc/backend/internal/cases"
 	"github.com/hbriffaux/dfir-orc/backend/internal/casestest"
 	"github.com/hbriffaux/dfir-orc/backend/internal/config"
 	"github.com/hbriffaux/dfir-orc/backend/internal/sso"
@@ -78,67 +79,13 @@ func TestIntegrationSSO(t *testing.T) {
 	casestest.User(t, m, "chef", hash, "admin")
 	casestest.User(t, m, "alice@contoso.example", hash, "analyst")
 	idp := newFakeIdP(t)
-	srv := testServer(t, m)
-	srv.SSO = &sso.Provider{DB: m.DB, Auth: srv.Auth, Cfg: config.OIDC{Issuer: idp.URL, ClientID: "dfirlab", ClientSecret: "s",
-		RedirectURL: "http://localhost/api/auth/oidc/callback", Scopes: []string{"openid", "profile"}, UsernameClaim: "preferred_username",
-		DefaultRole: "viewer", Label: "Entra"}}
-	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
+	ts, _ := ssoServer(t, m, idp, "on")
 
-	browser := func() *http.Client {
-		jar, _ := cookiejar.New(nil)
-		return &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	browser, me := ssoBrowser, func(cl *http.Client) (int, auth.User) { return ssoMe(t, ts, cl) }
+	signIn := func(cl *http.Client, claims func(string) map[string]any, tamper func(url.Values)) string {
+		return ssoSignIn(t, ts, idp, cl, claims, tamper)
 	}
-	// signIn runs the flow and returns where the platform sends the browser.
-	signIn := func(cl *http.Client, claims func(nonce string) map[string]any, tamper func(q url.Values)) string {
-		t.Helper()
-		res, err := cl.Get(ts.URL + "/api/auth/oidc/login")
-		if err != nil {
-			t.Fatal(err)
-		}
-		res.Body.Close()
-		to, _ := url.Parse(res.Header.Get("Location"))
-		q := to.Query()
-		if res.StatusCode != 302 || !strings.HasPrefix(to.String(), idp.URL+"/authorize") || q.Get("code_challenge_method") != "S256" ||
-			q.Get("nonce") == "" || q.Get("state") == "" || q.Get("client_id") != "dfirlab" {
-			t.Fatalf("login: %d %s", res.StatusCode, to)
-		}
-		code := rand.Text()
-		idp.mu.Lock()
-		idp.challenges[code] = q.Get("code_challenge")
-		idp.next = claims(q.Get("nonce"))
-		idp.mu.Unlock()
-		back := url.Values{"code": {code}, "state": {q.Get("state")}}
-		if tamper != nil {
-			tamper(back)
-		}
-		res, err = cl.Get(ts.URL + "/api/auth/oidc/callback?" + back.Encode())
-		if err != nil {
-			t.Fatal(err)
-		}
-		res.Body.Close()
-		return res.Header.Get("Location")
-	}
-	token := func(sub, name string, mods ...func(map[string]any)) func(string) map[string]any {
-		return func(nonce string) map[string]any {
-			c := map[string]any{"iss": idp.URL, "aud": "dfirlab", "sub": sub, "nonce": nonce, "iat": time.Now().Unix(),
-				"exp": time.Now().Add(time.Hour).Unix(), "preferred_username": name, "name": "Nom " + name, "email": name}
-			for _, f := range mods {
-				f(c)
-			}
-			return c
-		}
-	}
-	me := func(cl *http.Client) (int, auth.User) {
-		res, err := cl.Get(ts.URL + "/api/auth/me")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer res.Body.Close()
-		var u auth.User
-		_ = json.NewDecoder(res.Body).Decode(&u)
-		return res.StatusCode, u
-	}
+	token := idp.token
 
 	// The sign-in page learns about the provider.
 	res, _ := http.Get(ts.URL + "/api/auth/config")
@@ -219,4 +166,76 @@ func TestIntegrationSSO(t *testing.T) {
 	if n := casestest.Int(t, m.DB, `SELECT count(*) FROM audit_log WHERE action='login.oidc'`); n != 2 {
 		t.Errorf("%d sign-ins in the log", n)
 	}
+}
+
+func ssoBrowser() *http.Client {
+	jar, _ := cookiejar.New(nil)
+	return &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+// ssoSignIn runs the flow and returns where the platform sends the browser.
+func ssoSignIn(t *testing.T, ts *httptest.Server, idp *fakeIdP, cl *http.Client, claims func(nonce string) map[string]any, tamper func(q url.Values)) string {
+	t.Helper()
+	res, err := cl.Get(ts.URL + "/api/auth/oidc/login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	to, _ := url.Parse(res.Header.Get("Location"))
+	q := to.Query()
+	if res.StatusCode != 302 || !strings.HasPrefix(to.String(), idp.URL+"/authorize") || q.Get("code_challenge_method") != "S256" ||
+		q.Get("nonce") == "" || q.Get("state") == "" || q.Get("client_id") != "dfirlab" {
+		t.Fatalf("login: %d %s", res.StatusCode, to)
+	}
+	code := rand.Text()
+	idp.mu.Lock()
+	idp.challenges[code] = q.Get("code_challenge")
+	idp.next = claims(q.Get("nonce"))
+	idp.mu.Unlock()
+	back := url.Values{"code": {code}, "state": {q.Get("state")}}
+	if tamper != nil {
+		tamper(back)
+	}
+	res, err = cl.Get(ts.URL + "/api/auth/oidc/callback?" + back.Encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	return res.Header.Get("Location")
+}
+
+// token gives the claims of an ID token for sub, as Entra ID would.
+func (f *fakeIdP) token(sub, name string, mods ...func(map[string]any)) func(string) map[string]any {
+	return func(nonce string) map[string]any {
+		c := map[string]any{"iss": f.URL, "aud": "dfirlab", "sub": sub, "nonce": nonce, "iat": time.Now().Unix(),
+			"exp": time.Now().Add(time.Hour).Unix(), "preferred_username": name, "name": "Nom " + name, "email": name}
+		for _, m := range mods {
+			m(c)
+		}
+		return c
+	}
+}
+
+func ssoMe(t *testing.T, ts *httptest.Server, cl *http.Client) (int, auth.User) {
+	t.Helper()
+	res, err := cl.Get(ts.URL + "/api/auth/me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var u auth.User
+	_ = json.NewDecoder(res.Body).Decode(&u)
+	return res.StatusCode, u
+}
+
+// ssoServer serves the API with the fake provider.
+func ssoServer(t *testing.T, m *cases.Manager, idp *fakeIdP, localLogin string) (*httptest.Server, *Server) {
+	srv := testServer(t, m)
+	srv.Auth.LocalLogin = localLogin
+	srv.SSO = &sso.Provider{DB: m.DB, Auth: srv.Auth, Cfg: config.OIDC{Issuer: idp.URL, ClientID: "dfirlab", ClientSecret: "s",
+		RedirectURL: "http://localhost/api/auth/oidc/callback", Scopes: []string{"openid", "profile"}, UsernameClaim: "preferred_username",
+		DefaultRole: "viewer", Label: "Entra", GroupsClaim: "groups"}}
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	return ts, srv
 }

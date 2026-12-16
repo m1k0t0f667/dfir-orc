@@ -41,6 +41,9 @@ type User struct {
 	// identity provider. Both are possible.
 	HasPassword bool `json:"has_password"`
 	SSO         bool `json:"sso"`
+	// RoleFromGroups: the groups of the identity provider set the role at
+	// each sign-in; it is not edited by hand.
+	RoleFromGroups bool `json:"role_from_groups"`
 	// Permissions of the session user only: every permission when the
 	// role has them all.
 	Permissions []string `json:"permissions,omitempty"`
@@ -67,12 +70,14 @@ func (u *User) CanGrant(all bool, perms []string) bool {
 
 // UserColumns selects a user and its role from "users u JOIN roles r".
 const UserColumns = `u.id, u.username, u.role, r.label, u.disabled, u.created_at, u.last_login_at, u.display_name, u.email,
-	u.password_hash IS NOT NULL, EXISTS (SELECT 1 FROM user_identities i WHERE i.user_id = u.id), r.all_permissions, r.permissions`
+	u.password_hash IS NOT NULL, EXISTS (SELECT 1 FROM user_identities i WHERE i.user_id = u.id),
+	EXISTS (SELECT 1 FROM user_identities i WHERE i.user_id = u.id) AND EXISTS (SELECT 1 FROM oidc_group_roles),
+	r.all_permissions, r.permissions`
 
 // ScanUser reads the columns of UserColumns.
 func ScanUser(row pgx.Row, u *User) error {
 	if err := row.Scan(&u.ID, &u.Username, &u.Role, &u.RoleLabel, &u.Disabled, &u.CreatedAt, &u.LastLoginAt, &u.DisplayName, &u.Email,
-		&u.HasPassword, &u.SSO, &u.all, &u.Permissions); err != nil {
+		&u.HasPassword, &u.SSO, &u.RoleFromGroups, &u.all, &u.Permissions); err != nil {
 		return err
 	}
 	if u.all {
@@ -103,6 +108,41 @@ type Service struct {
 	DB     *pgxpool.Pool
 	TTL    time.Duration
 	Secure bool
+	// LocalLogin: who signs in with a password (config.LocalLogin); "" is "on".
+	LocalLogin string
+}
+
+// passwordAllowed applies LocalLogin to an account whose password matched.
+func (s *Service) passwordAllowed(u *User) error {
+	switch s.LocalLogin {
+	case "off":
+		return httpx.Errorf(http.StatusForbidden, "la connexion par mot de passe est désactivée : utilisez le fournisseur d'identité")
+	case "admin":
+		if !u.all {
+			return httpx.Errorf(http.StatusForbidden, "seul le compte administrateur de secours se connecte par mot de passe : utilisez le fournisseur d'identité")
+		}
+	}
+	return nil
+}
+
+// ApplyLocalLogin closes the password sessions that LocalLogin no longer
+// allows, when the policy becomes stricter.
+func (s *Service) ApplyLocalLogin(ctx context.Context) error {
+	var q string
+	switch s.LocalLogin {
+	case "off":
+		q = `DELETE FROM sessions WHERE method='password'`
+	case "admin":
+		q = `DELETE FROM sessions s USING users u JOIN roles r ON r.name=u.role
+			WHERE s.user_id=u.id AND s.method='password' AND NOT r.all_permissions`
+	default:
+		return nil
+	}
+	tag, err := s.DB.Exec(ctx, q)
+	if err == nil && tag.RowsAffected() > 0 {
+		slog.Info("password sessions closed by LOCAL_LOGIN", "policy", s.LocalLogin, "sessions", tag.RowsAffected())
+	}
+	return err
 }
 
 type ctxKey struct{}
@@ -163,6 +203,9 @@ func (s *Service) Login(ctx context.Context, w http.ResponseWriter, username, pa
 		u    User
 		hash string
 	)
+	if s.LocalLogin == "off" {
+		return nil, s.passwordAllowed(nil)
+	}
 	// An account of the identity provider has no password: it never matches.
 	err := s.DB.QueryRow(ctx, `SELECT COALESCE(password_hash, '') FROM users WHERE username=$1`, strings.TrimSpace(username)).Scan(&hash)
 	if err == nil {
@@ -181,6 +224,9 @@ func (s *Service) Login(ctx context.Context, w http.ResponseWriter, username, pa
 	if hash == "" || bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil || u.Disabled {
 		time.Sleep(300 * time.Millisecond)
 		return nil, httpx.Errorf(http.StatusUnauthorized, "identifiants invalides")
+	}
+	if err := s.passwordAllowed(&u); err != nil {
+		return nil, err
 	}
 	if err := s.StartSession(ctx, w, u.ID, "password"); err != nil {
 		return nil, err

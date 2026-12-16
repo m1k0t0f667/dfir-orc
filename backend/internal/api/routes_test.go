@@ -131,6 +131,11 @@ var newRoutes = map[string]string{
 	"POST /api/cases/{case}/members":          auth.PermCaseMembers,
 	"PATCH /api/cases/{case}/members/{user}":  auth.PermCaseMembers,
 	"DELETE /api/cases/{case}/members/{user}": auth.PermCaseMembers,
+	"GET /api/sso/groups":                     auth.PermUsersManage,
+	"POST /api/sso/groups":                    auth.PermUsersManage,
+	"PATCH /api/sso/groups/{id}":              auth.PermUsersManage,
+	"DELETE /api/sso/groups/{id}":             auth.PermUsersManage,
+	"POST /api/sso/groups-order":              auth.PermUsersManage,
 	"POST /api/cases/{case}/join":             auth.PermCasesAdmin,
 }
 

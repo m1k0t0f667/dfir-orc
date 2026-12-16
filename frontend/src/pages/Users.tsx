@@ -3,7 +3,7 @@ import { api } from "../api";
 import { useAuth } from "../auth";
 import { AuditTable } from "../components/AuditTable";
 import { Empty, ErrorNote, Modal, fmtAgo, fmtDate, useAction, useLoad } from "../components/ui";
-import { Perm, PermissionDef, RoleDef, User } from "../types";
+import { AuthConfig, GroupRole, GroupRoles, Perm, PermissionDef, RoleDef, User } from "../types";
 
 const roleSummary = (r: RoleDef) =>
   r.description || (r.all_permissions ? "toutes les permissions" : `${r.permissions.length} permission(s)`);
@@ -15,6 +15,7 @@ function UserDialog({ user, roles, onClose, onDone }: { user?: User; roles: Role
   const [role, setRole] = useState(user?.role ?? "analyst");
   const act = useAction();
   const self = user?.id === me?.id;
+  const fromGroups = !!user?.role_from_groups;
   const submit = () =>
     act
       .run(() =>
@@ -49,9 +50,12 @@ function UserDialog({ user, roles, onClose, onDone }: { user?: User; roles: Role
           <b>Rôle sur la plateforme</b>
           <span className="muted small">Les droits dans un dossier viennent du rôle de membre donné dans ce dossier.</span>
           {self && <span className="muted small">Vous ne pouvez pas changer votre propre rôle.</span>}
+          {fromGroups && !self && (
+            <span className="muted small">Ce rôle vient des groupes Entra ID du compte (onglet Entra ID) et se recalcule à chaque connexion.</span>
+          )}
           {roles.map((r) => (
             <label key={r.name} className="check">
-              <input type="radio" disabled={self} checked={role === r.name} onChange={() => setRole(r.name)} />
+              <input type="radio" disabled={self || fromGroups} checked={role === r.name} onChange={() => setRole(r.name)} />
               <span>
                 {r.label} <span className="muted">— {roleSummary(r)}</span>
               </span>
@@ -237,10 +241,201 @@ function RolesPanel({ roles, reload }: { roles: RoleDef[]; reload: () => void })
   );
 }
 
+function GroupDialog({ mapping, value, roles, onClose, onDone }: {
+  mapping?: GroupRole;
+  value?: string;
+  roles: RoleDef[];
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const [group, setGroup] = useState(mapping?.value ?? value ?? "");
+  const [label, setLabel] = useState(mapping?.label ?? "");
+  const [role, setRole] = useState(mapping?.role ?? "viewer");
+  const act = useAction();
+  const submit = () =>
+    act
+      .run(() =>
+        mapping
+          ? api.patch(`/sso/groups/${mapping.id}`, { value: group, label, role })
+          : api.post("/sso/groups", { value: group, label, role }),
+      )
+      .then((r) => r !== undefined && onDone());
+  return (
+    <Modal
+      title={mapping ? "Modifier la correspondance" : "Nouvelle correspondance"}
+      onClose={onClose}
+      footer={
+        <button className="primary" disabled={act.busy || !group.trim()} onClick={submit}>
+          Enregistrer
+        </button>
+      }
+    >
+      <div className="stack">
+        <label className="field">
+          Groupe
+          <span className="hint">identifiant d'objet du groupe Entra ID (ou valeur du rôle d'application)</span>
+          <input value={group} onChange={(e) => setGroup(e.target.value)} autoComplete="off" spellCheck={false} />
+        </label>
+        <label className="field">
+          Libellé
+          <span className="hint">le nom du groupe, pour s'y retrouver</span>
+          <input value={label} onChange={(e) => setLabel(e.target.value)} autoComplete="off" />
+        </label>
+        <div className="stack-s">
+          <b>Rôle donné</b>
+          {roles.map((r) => (
+            <label key={r.name} className="check">
+              <input type="radio" checked={role === r.name} onChange={() => setRole(r.name)} />
+              <span>
+                {r.label} <span className="muted">— {roleSummary(r)}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+        <ErrorNote error={act.error} />
+      </div>
+    </Modal>
+  );
+}
+
+/** Groups of Entra ID mapped to roles: who signs in, and with which role. */
+function GroupsPanel({ roles, label, onChange }: { roles: RoleDef[]; label: string; onChange: () => void }) {
+  const { data, error, reload } = useLoad(() => api.get<GroupRoles>("/sso/groups"), []);
+  const [editing, setEditing] = useState<{ mapping?: GroupRole; value?: string } | null>(null);
+  const act = useAction();
+  const done = () => {
+    reload();
+    onChange();
+  };
+  const move = (i: number, by: number) => {
+    if (!data) return;
+    const ids = data.mappings.map((m) => m.id);
+    [ids[i], ids[i + by]] = [ids[i + by], ids[i]];
+    act.run(() => api.post("/sso/groups-order", { ids })).then(done);
+  };
+  const mappings = data?.mappings ?? [];
+  return (
+    <section className="panel stack">
+      <div className="panel-head">
+        <div>
+          <h2>Groupes {label}</h2>
+          <div className="muted small">
+            {mappings.length === 0
+              ? "Aucune correspondance : tout compte du locataire se connecte, avec le rôle par défaut. Dès la première correspondance, seuls les membres des groupes listés se connectent."
+              : "Seuls les membres de ces groupes se connectent. À chaque connexion, la première correspondance trouvée, dans l'ordre ci-dessous, donne le rôle du compte."}
+            {data?.claim && (
+              <>
+                {" "}
+                Groupes lus dans la revendication <code>{data.claim}</code> du jeton.
+              </>
+            )}
+          </div>
+        </div>
+        <button className="primary spacer" onClick={() => setEditing({})}>
+          Nouvelle correspondance
+        </button>
+      </div>
+      <ErrorNote error={error || act.error} />
+      {mappings.length > 0 && (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Ordre</th>
+                <th>Groupe</th>
+                <th>Rôle</th>
+                <th>Comptes</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {mappings.map((g, i) => (
+                <tr key={g.id}>
+                  <td className="nowrap">
+                    <button className="small ghost" aria-label="Monter" disabled={i === 0 || act.busy} onClick={() => move(i, -1)}>
+                      ↑
+                    </button>
+                    <button
+                      className="small ghost"
+                      aria-label="Descendre"
+                      disabled={i === mappings.length - 1 || act.busy}
+                      onClick={() => move(i, 1)}
+                    >
+                      ↓
+                    </button>
+                  </td>
+                  <td>
+                    {g.label && <b>{g.label}</b>}
+                    <div className="muted small mono">{g.value}</div>
+                  </td>
+                  <td>{g.role_label}</td>
+                  <td>{g.accounts}</td>
+                  <td className="nowrap">
+                    <button className="small" onClick={() => setEditing({ mapping: g })}>
+                      Modifier
+                    </button>{" "}
+                    <button
+                      className="small ghost danger"
+                      onClick={() =>
+                        window.confirm(
+                          mappings.length === 1
+                            ? "Supprimer la dernière correspondance ? Tout compte du locataire pourra de nouveau se connecter, avec le rôle par défaut."
+                            : `Supprimer la correspondance ${g.label || g.value} ? Ses membres ne se connecteront plus, sauf par un autre groupe.`,
+                        ) && act.run(() => api.del(`/sso/groups/${g.id}`)).then(done)
+                      }
+                    >
+                      Supprimer
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {data && data.seen.length > 0 && (
+        <div className="stack-s">
+          <b>Groupes vus à la connexion, sans correspondance</b>
+          <div className="table-wrap">
+            <table>
+              <tbody>
+                {data.seen.map((g) => (
+                  <tr key={g.value}>
+                    <td className="mono small">{g.value}</td>
+                    <td className="muted small">{g.accounts} compte(s)</td>
+                    <td className="nowrap">
+                      <button className="small" onClick={() => setEditing({ value: g.value })}>
+                        Associer à un rôle
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+      {editing && (
+        <GroupDialog
+          {...editing}
+          roles={roles}
+          onClose={() => setEditing(null)}
+          onDone={() => {
+            setEditing(null);
+            done();
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
 export default function UsersPage() {
   const { user: me, can } = useAuth();
   const [editing, setEditing] = useState<User | "new" | null>(null);
-  const [tab, setTab] = useState<"users" | "roles" | "audit">("users");
+  const [tab, setTab] = useState<"users" | "roles" | "groups" | "audit">("users");
+  const cfg = useLoad(() => api.get<AuthConfig>("/auth/config"), []);
+  const oidc = cfg.data?.oidc;
   const { data, error, reload } = useLoad(() => api.get<User[]>("/users"), []);
   const roles = useLoad(() => api.get<RoleDef[]>("/roles"), []);
   const act = useAction();
@@ -263,6 +458,11 @@ export default function UsersPage() {
         <button className={tab === "roles" ? "on" : ""} onClick={() => setTab("roles")}>
           Rôles
         </button>
+        {oidc && (
+          <button className={tab === "groups" ? "on" : ""} onClick={() => setTab("groups")}>
+            Groupes {oidc.label}
+          </button>
+        )}
         {can("audit.read") && (
           <button className={tab === "audit" ? "on" : ""} onClick={() => setTab("audit")}>
             Journal d'audit
@@ -291,7 +491,10 @@ export default function UsersPage() {
                     {u.display_name && <div className="small">{u.display_name}</div>}
                     <div className="muted small">créé le {fmtDate(u.created_at)}</div>
                   </td>
-                  <td>{u.role_label}</td>
+                  <td>
+                    {u.role_label}
+                    {u.role_from_groups && <div className="muted small">par ses groupes</div>}
+                  </td>
                   <td className="small">{[u.sso && "Entra ID", u.has_password && "mot de passe"].filter(Boolean).join(" + ") || "—"}</td>
                   <td>{u.disabled ? <span className="badge err">Désactivé</span> : <span className="badge ok">Actif</span>}</td>
                   <td className="small">{fmtAgo(u.last_login_at)}</td>
@@ -328,6 +531,7 @@ export default function UsersPage() {
           }}
         />
       )}
+      {tab === "groups" && oidc && roles.data && <GroupsPanel roles={roles.data} label={oidc.label} onChange={reload} />}
       {tab === "audit" && (
         <section className="panel">
           <p className="muted small">

@@ -35,6 +35,11 @@ func (s *Server) authConfig(w http.ResponseWriter, r *http.Request) error {
 	if s.SSO != nil {
 		out["oidc"] = map[string]string{"label": s.SSO.Cfg.Label, "login": "/api/auth/oidc/login"}
 	}
+	// Who signs in with a password: on, admin (break-glass) or off.
+	out["local"] = s.Auth.LocalLogin
+	if s.Auth.LocalLogin == "" {
+		out["local"] = "on"
+	}
 	httpx.JSON(w, http.StatusOK, out)
 	return nil
 }
@@ -116,6 +121,13 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) error {
 	if err := s.grantableRole(r.Context(), in.Role); err != nil {
 		return err
 	}
+	var taken bool
+	if err := s.DB.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM users WHERE lower(username) = lower($1))`, in.Username).Scan(&taken); err != nil {
+		return err
+	}
+	if taken {
+		return httpx.Errorf(http.StatusConflict, "cet utilisateur existe déjà")
+	}
 	hash, err := auth.HashPassword(in.Password)
 	if err != nil {
 		return err
@@ -161,6 +173,14 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) error {
 	if in.Role != nil {
 		if err := s.grantableRole(r.Context(), *in.Role); err != nil {
 			return err
+		}
+		var fromGroups bool
+		if err := s.DB.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM user_identities WHERE user_id=$1)
+			AND EXISTS (SELECT 1 FROM oidc_group_roles)`, id).Scan(&fromGroups); err != nil {
+			return err
+		}
+		if fromGroups {
+			return httpx.Errorf(http.StatusBadRequest, "le rôle de ce compte suit ses groupes Entra ID : changez la correspondance des groupes")
 		}
 	}
 	var hash *string
