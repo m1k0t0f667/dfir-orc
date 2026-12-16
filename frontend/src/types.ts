@@ -32,6 +32,11 @@ export interface User {
   disabled: boolean;
   created_at: string;
   last_login_at: string | null;
+  display_name: string;
+  email: string;
+  /** Signs in with a password; sso: through the identity provider. Both may be true. */
+  has_password: boolean;
+  sso: boolean;
   /** Only for the signed-in user. */
   permissions?: Perm[];
 }

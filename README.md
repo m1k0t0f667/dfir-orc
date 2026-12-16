@@ -212,6 +212,20 @@ Données persistantes : volume `/data` (sources installées ; collectes et colle
 | `WORKERS` | `2` | tâches en parallèle |
 | `SECURE_COOKIES` | `false` | à activer derrière un proxy TLS |
 | `MAX_UPLOAD_GB` | `50` | taille maximale d'une collecte |
+| `OIDC_ISSUER` | — | active la connexion Entra ID : `https://login.microsoftonline.com/<id du locataire>/v2.0` |
+| `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | — | application inscrite dans Entra ID |
+| `OIDC_REDIRECT_URL` | — | `https://<hôte>/api/auth/oidc/callback` |
+| `OIDC_LABEL` | `Microsoft Entra ID` | texte du bouton de connexion |
+| `OIDC_DEFAULT_ROLE` | `viewer` | rôle des comptes créés à la première connexion |
+| `OIDC_USERNAME_CLAIM` / `OIDC_SCOPES` | `preferred_username` / `openid profile email` | nom du compte créé, étendues demandées |
+
+### Connexion Entra ID
+
+1. Dans Entra ID → *Inscriptions d'applications* → *Nouvelle inscription* : type de compte « ce locataire uniquement », URI de redirection **Web** `https://<hôte>/api/auth/oidc/callback`.
+2. *Certificats et secrets* → nouveau secret client ; reporter l'ID d'application (client), l'ID du locataire et le secret dans `.env` (`OIDC_CLIENT_ID`, `OIDC_ISSUER`, `OIDC_CLIENT_SECRET`), avec `SECURE_COOKIES=true` derrière TLS.
+3. Redémarrer : la page de connexion propose « Se connecter avec Microsoft Entra ID ».
+
+À la première connexion, un compte est créé avec `OIDC_DEFAULT_ROLE` ; il ne voit aucun dossier tant qu'un membre ne l'y ajoute pas. Le compte est retrouvé ensuite par son identifiant Entra (`sub`), même si son nom change. Un compte local du même nom n'est jamais repris : la connexion est refusée et un administrateur tranche. La déconnexion ferme la session DFIR Lab, pas la session Microsoft. Voir l'[ADR 0024](docs/adr/0024-connexion-entra-id.md).
 
 ## Serveur MCP (agents IA)
 
