@@ -24,6 +24,7 @@ var collectionTables = []struct{ name, key, cols string }{
 	{"analysis_runs", "collection_id", "id, collection_id, engine, status, source_versions, stats, error, log, created_by, created_at, started_at, finished_at"},
 	{"events", "collection_id", "id, collection_id, run_id, ts, artifact, message, data"},
 	{"findings", "collection_id", "id, collection_id, run_id, engine, ts, severity, rule_title, rule_id, host, target, data"},
+	{"http_requests", "collection_id", "id, collection_id, run_id, ts, tz_known, server, site, vhost, server_ip, client_ip, username, method, uri_stem, uri_query, status, bytes_out, bytes_in, time_taken, user_agent, referer, flagged, file, line"},
 	{"finding_triage", "collection_id", "collection_id, fingerprint, status, note, assignee_id, updated_by, updated_at"},
 }
 
@@ -78,6 +79,15 @@ func copyCollections(ctx context.Context, src *pgx.Conn, schema string, dst pgx.
 		}
 	}
 	for _, t := range collectionTables {
+		// Tables added after the source schema was written (the shared
+		// tables of older versions have no http_requests table).
+		var present bool
+		if err := src.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, schema+"."+t.name).Scan(&present); err != nil {
+			return err
+		}
+		if !present {
+			continue
+		}
 		cols, read := t.cols, t.cols
 		from := schema + "." + t.name + " x"
 		if renumber && t.name == "collections" {

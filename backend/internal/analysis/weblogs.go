@@ -84,7 +84,14 @@ func loadWebRulesFrom(srcs []sources.Installed) (*webRuleSet, error) {
 // runWebLogs parses web server logs into the timeline and evaluates the web
 // rules. It returns a skip reason when the collection holds no web log.
 func runWebLogs(ctx context.Context, reg *sources.Registry, extra []sources.Installed, dir, host string, events eventSink, findings findingSink, log io.Writer) (map[string]any, string, error) {
-	nEvents, routine := 0, 0
+	return runWebLogsRequests(ctx, reg, extra, dir, host, events, findings, nil, log)
+}
+
+// runWebLogsRequests is runWebLogs that also keeps every access log line
+// in requests (nil: not kept) for the HTTP investigation view.
+func runWebLogsRequests(ctx context.Context, reg *sources.Registry, extra []sources.Installed, dir, host string, events eventSink, findings findingSink,
+	requests requestSink, log io.Writer) (map[string]any, string, error) {
+	nEvents, routine, nRequests := 0, 0, 0
 	files, dups, err := weblogs.Discover(dir)
 	if err != nil {
 		return nil, "", err
@@ -221,6 +228,12 @@ func runWebLogs(ctx context.Context, reg *sources.Registry, extra []sources.Inst
 					}
 				}
 			}
+			if requests != nil && lf.Kind == weblogs.KindAccess && !requests.full() {
+				if err := requests.add(ev, ts, matched); err != nil {
+					return err
+				}
+				nRequests++
+			}
 			// Every line is evaluated by the rules, but only lines worth
 			// reading go to the timeline: routine successful GET/HEAD
 			// requests (millions per server) stay in the raw files.
@@ -289,6 +302,8 @@ func runWebLogs(ctx context.Context, reg *sources.Registry, extra []sources.Inst
 		"error_log_time":  offsetNote,
 		"events":          nEvents,
 		"routine_access":  routine,
+		"requests":        nRequests,
+		"requests_capped": requests != nil && requests.full(),
 		"duplicates":      len(dups),
 		"config_files":    len(configs),
 		"config_findings": nConfigFindings,
