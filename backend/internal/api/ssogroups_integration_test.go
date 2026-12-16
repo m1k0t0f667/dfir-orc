@@ -66,7 +66,8 @@ func TestIntegrationSSOGroups(t *testing.T) {
 		t.Fatalf("no mapping: %s", to)
 	}
 
-	// A manager of accounts maps groups to the roles they could grant.
+	// A delegated manager of accounts reads the mappings but does not change
+	// them: a mapping, or a new order, changes the role of stronger accounts.
 	var mgr role
 	if st := admin("POST", "/api/roles", map[string]any{"label": "Gestion", "permissions": []string{auth.PermUsersManage, auth.PermCaseRead}}, &mgr); st != 201 {
 		t.Fatalf("role: %d", st)
@@ -80,24 +81,28 @@ func TestIntegrationSSOGroups(t *testing.T) {
 	if st := admin("POST", "/api/sso/groups", map[string]any{"value": "g-ana", "label": "Analystes", "role": "analyst"}, &ana); st != 201 {
 		t.Fatalf("mapping: %d", st)
 	}
-	if st := manager("POST", "/api/sso/groups", map[string]any{"value": "g-lect", "role": "viewer"}, &lect); st != 201 {
-		t.Fatalf("manager maps to viewer: %d", st)
+	if st := manager("POST", "/api/sso/groups", map[string]any{"value": "g-lect", "role": "viewer"}, nil); st != 403 {
+		t.Errorf("manager maps to viewer: %d", st)
+	}
+	if st := admin("POST", "/api/sso/groups", map[string]any{"value": "g-lect", "role": "viewer"}, &lect); st != 201 {
+		t.Fatalf("mapping: %d", st)
 	}
 	if st := admin("POST", "/api/sso/groups", map[string]any{"value": "g-admins", "role": "admin"}, &adm); st != 201 {
 		t.Fatalf("mapping: %d", st)
 	}
 	for name, st := range map[string]int{
-		"duplicate":    admin("POST", "/api/sso/groups", map[string]any{"value": "g-ana", "role": "viewer"}, nil),
-		"unknown role": admin("POST", "/api/sso/groups", map[string]any{"value": "g-x", "role": "nope"}, nil),
-		"empty":        admin("POST", "/api/sso/groups", map[string]any{"value": " ", "role": "viewer"}, nil),
-		"edit admin":   manager("PATCH", "/api/sso/groups/"+itoa(adm.ID), map[string]any{"role": "viewer"}, nil),
-		"delete admin": manager("DELETE", "/api/sso/groups/"+itoa(adm.ID), nil, nil),
-		"raise":        manager("PATCH", "/api/sso/groups/"+itoa(lect.ID), map[string]any{"role": "analyst"}, nil),
-		"order dup":    admin("POST", "/api/sso/groups-order", map[string]any{"ids": []int64{ana.ID, ana.ID, lect.ID}}, nil),
-		"order part":   admin("POST", "/api/sso/groups-order", map[string]any{"ids": []int64{ana.ID}}, nil),
+		"duplicate":     admin("POST", "/api/sso/groups", map[string]any{"value": "g-ana", "role": "viewer"}, nil),
+		"unknown role":  admin("POST", "/api/sso/groups", map[string]any{"value": "g-x", "role": "nope"}, nil),
+		"empty":         admin("POST", "/api/sso/groups", map[string]any{"value": " ", "role": "viewer"}, nil),
+		"edit admin":    manager("PATCH", "/api/sso/groups/"+itoa(adm.ID), map[string]any{"role": "viewer"}, nil),
+		"delete admin":  manager("DELETE", "/api/sso/groups/"+itoa(adm.ID), nil, nil),
+		"raise":         manager("PATCH", "/api/sso/groups/"+itoa(lect.ID), map[string]any{"role": "analyst"}, nil),
+		"manager order": manager("POST", "/api/sso/groups-order", map[string]any{"ids": []int64{adm.ID, lect.ID, ana.ID}}, nil),
+		"order dup":     admin("POST", "/api/sso/groups-order", map[string]any{"ids": []int64{ana.ID, ana.ID, lect.ID}}, nil),
+		"order part":    admin("POST", "/api/sso/groups-order", map[string]any{"ids": []int64{ana.ID}}, nil),
 	} {
 		want := map[string]int{"duplicate": 409, "unknown role": 400, "empty": 400, "edit admin": 403, "delete admin": 403,
-			"raise": 403, "order dup": 400, "order part": 400}[name]
+			"raise": 403, "manager order": 403, "order dup": 400, "order part": 400}[name]
 		if st != want {
 			t.Errorf("%s: %d, want %d", name, st, want)
 		}
@@ -130,6 +135,9 @@ func TestIntegrationSSOGroups(t *testing.T) {
 		t.Errorf("%d role changes in the log", n)
 	}
 
+	if st := manager("GET", "/api/sso/groups", nil, nil); st != 200 {
+		t.Errorf("manager reads the mappings: %d", st)
+	}
 	var list struct {
 		Claim    string
 		Mappings []groupRole

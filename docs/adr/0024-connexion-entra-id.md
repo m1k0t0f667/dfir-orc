@@ -28,8 +28,10 @@ accès conditionnel) ne s'applique pas. L'entreprise utilise Microsoft Entra ID.
   existant sur la foi d'un nom donnerait ses dossiers à qui contrôle ce nom chez le
   fournisseur. Les noms de compte sont uniques sans tenir compte de la casse.
 - **Groupes** : des correspondances *groupe Entra ID → rôle*, ordonnées, se gèrent dans
-  l'interface (table `oidc_group_roles`, permission `users.manage`, sans pouvoir associer
-  un rôle plus fort que le sien). Sans correspondance, tout compte du locataire se
+  l'interface (table `oidc_group_roles`) par un administrateur ayant toutes les
+  permissions : une correspondance, ou un nouvel ordre, change le rôle de comptes
+  existants, administrateurs compris ; un gestionnaire de comptes délégué
+  (`users.manage`) les consulte seulement. Sans correspondance, tout compte du locataire se
   connecte avec le rôle par défaut. Dès la première, seuls les membres d'un groupe associé
   se connectent, et **à chaque connexion** la première correspondance trouvée donne le rôle
   du compte (changement journalisé) ; ce rôle ne se modifie plus à la main. Les groupes

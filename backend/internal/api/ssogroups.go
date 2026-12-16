@@ -15,7 +15,8 @@ import (
 )
 
 // Groups of the identity provider mapped to roles of the platform (ADR
-// 0024). Once one exists, only the members of a mapped group sign in, and
+// 0024). A delegated manager of accounts reads them; only an administrator
+// changes them. Once one exists, only the members of a mapped group sign in, and
 // the first matching row gives their role at each sign-in.
 
 type groupRole struct {
@@ -91,6 +92,17 @@ func (in *groupRoleInput) check() error {
 	return nil
 }
 
+// groupsAdmin: a mapping gives roles to accounts of the directory, the
+// strongest ones included (a new first mapping locks out everyone else, a
+// new order changes who gets which role). Only a holder of every
+// permission edits them, not a delegated manager of accounts.
+func groupsAdmin(ctx context.Context) error {
+	if !auth.FromContext(ctx).CanGrant(true, nil) {
+		return httpx.Errorf(http.StatusForbidden, "seul un administrateur (toutes les permissions) gère les groupes du fournisseur d'identité")
+	}
+	return nil
+}
+
 func groupConflict(err error) error {
 	var pe *pgconn.PgError
 	if errors.As(err, &pe) && pe.Code == "23505" {
@@ -110,7 +122,7 @@ func (s *Server) editableGroupRole(ctx context.Context, id int64) (string, error
 	if err != nil {
 		return "", err
 	}
-	return role, s.grantableRole(ctx, role)
+	return role, groupsAdmin(ctx)
 }
 
 func (s *Server) createGroupRole(w http.ResponseWriter, r *http.Request) error {
@@ -128,6 +140,9 @@ func (s *Server) createGroupRole(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	ctx := r.Context()
+	if err := groupsAdmin(ctx); err != nil {
+		return err
+	}
 	if err := s.grantableRole(ctx, *in.Role); err != nil {
 		return err
 	}
@@ -200,6 +215,9 @@ func (s *Server) orderGroupRoles(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	ctx := r.Context()
+	if err := groupsAdmin(ctx); err != nil {
+		return err
+	}
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
 		return err
