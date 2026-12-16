@@ -46,6 +46,8 @@ type LogFile struct {
 	Rel    string // relative to the collection root
 	Kind   string
 	Server string
+	// Format of an IIS log: FormatW3C, FormatIIS or FormatNCSA.
+	Format string
 }
 
 var (
@@ -71,8 +73,8 @@ func Discover(root string) ([]LogFile, []Duplicate, error) {
 		dec, _ := url.PathUnescape(relSlash)
 		lower := strings.ToLower(dec)
 		if srv, ok := iisLog(lower, strings.ToLower(logfiles.OriginalName(p))); ok {
-			if isW3C(p) {
-				out = append(out, LogFile{Path: p, Rel: relSlash, Kind: KindAccess, Server: srv})
+			if f := iisFormat(p, srv); f != "" {
+				out = append(out, LogFile{Path: p, Rel: relSlash, Kind: KindAccess, Server: srv, Format: f})
 			}
 			return nil
 		}
@@ -121,7 +123,7 @@ var errEnough = errors.New("enough lines")
 // skipped (counted in the returned number of skipped lines).
 func Parse(ctx context.Context, lf LogFile, maxLines int, fn func(Event) error) (parsed, skipped int, err error) {
 	var w3c *w3cParser
-	if lf.Server == ServerIIS || lf.Server == ServerHTTPErr {
+	if (lf.Server == ServerIIS || lf.Server == ServerHTTPErr) && (lf.Format == FormatW3C || lf.Format == "") {
 		w3c = &w3cParser{}
 	}
 	err = logfiles.Lines(ctx, lf.Path, func(n int, line string) error {
@@ -132,6 +134,8 @@ func Parse(ctx context.Context, lf LogFile, maxLines int, fn func(Event) error) 
 			if ev, comment = w3c.parse(line); comment {
 				return nil
 			}
+		case lf.Format == FormatIIS:
+			ev = parseIISNative(line)
 		case lf.Kind == KindAccess:
 			ev = ParseAccess(line)
 		default:

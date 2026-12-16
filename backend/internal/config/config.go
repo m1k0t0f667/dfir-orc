@@ -13,11 +13,14 @@ import (
 )
 
 type Config struct {
-	ListenAddr     string
-	DatabaseURL    string
-	DataDir        string
-	StaticDir      string
-	SeedDir        string
+	ListenAddr  string
+	DatabaseURL string
+	DataDir     string
+	StaticDir   string
+	SeedDir     string
+	// WinToolsDir holds the Windows tools added to the collectors
+	// (dfirlab-webconf.exe, ADR 0026).
+	WinToolsDir    string
 	AdminUsername  string
 	AdminPassword  string
 	GitHubToken    string
@@ -74,6 +77,7 @@ func Load() (*Config, error) {
 		DataDir:        env("DATA_DIR", "/data"),
 		StaticDir:      env("STATIC_DIR", "/app/web"),
 		SeedDir:        env("SEED_DIR", "/opt/dfirlab/seed"),
+		WinToolsDir:    env("WINTOOLS_DIR", "/opt/dfirlab/wintools"),
 		AdminUsername:  env("ADMIN_USERNAME", "admin"),
 		AdminPassword:  os.Getenv("ADMIN_PASSWORD"),
 		GitHubToken:    os.Getenv("GITHUB_TOKEN"),

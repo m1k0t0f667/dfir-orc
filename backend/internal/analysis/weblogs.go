@@ -93,7 +93,8 @@ func runWebLogs(ctx context.Context, reg *sources.Registry, extra []sources.Inst
 	if err != nil {
 		return nil, "", err
 	}
-	if len(files) == 0 && len(configs) == 0 {
+	webConfReports := findWebConfReports(dir, log)
+	if len(files) == 0 && len(configs) == 0 && len(webConfReports) == 0 {
 		return nil, "aucun journal web (Apache, nginx, PHP, IIS) ni configuration IIS dans la collecte", nil
 	}
 	configLevels := map[string]int{}
@@ -101,6 +102,11 @@ func runWebLogs(ctx context.Context, reg *sources.Registry, extra []sources.Inst
 	if err != nil {
 		return nil, "", err
 	}
+	coverage, err := checkWebConf(dir, webConfReports, configs, host, findings, configLevels, log)
+	if err != nil {
+		return nil, "", err
+	}
+	nConfigFindings += coverage.findings
 	for _, d := range dups {
 		fmt.Fprintf(log, "doublon ignoré : %s (identique à %s)\n", d.Rel, d.SameAs)
 	}
@@ -175,7 +181,11 @@ func runWebLogs(ctx context.Context, reg *sources.Registry, extra []sources.Inst
 			ts := ev.TS
 			tz := "fuseau du journal"
 			if lf.Kind == weblogs.KindAccess {
-				offsets[ev.Offset]++
+				if ev.TZKnown {
+					offsets[ev.Offset]++
+				} else {
+					tz = "heure locale du serveur, fuseau inconnu (format IIS natif)"
+				}
 			} else if !ev.TZKnown {
 				ts = ts.Add(-time.Duration(offset) * time.Second)
 				tz = offsetNote
@@ -282,6 +292,8 @@ func runWebLogs(ctx context.Context, reg *sources.Registry, extra []sources.Inst
 		"duplicates":      len(dups),
 		"config_files":    len(configs),
 		"config_findings": nConfigFindings,
+		"iis_sites":       coverage.sites,
+		"iis_config_read": coverage.source,
 	}, "", nil
 }
 
