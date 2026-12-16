@@ -21,15 +21,20 @@ export function useLoad<T>(
   optsRef.current = opts;
 
   const last = useRef(0);
+  const timer = useRef<number>(undefined);
 
+  // Also called by the pages after an action, which may start the polling again.
   const reload = useCallback(async () => {
     const n = ++last.current;
     const latest = () => n === last.current;
+    window.clearTimeout(timer.current);
     try {
       const d = await fnRef.current();
       if (latest()) {
         setData(d);
         setError(null);
+        const o = optsRef.current;
+        if (o.pollMs && (!o.pollWhile || o.pollWhile(d))) timer.current = window.setTimeout(reload, o.pollMs);
       }
       return d;
     } catch (e: any) {
@@ -41,20 +46,11 @@ export function useLoad<T>(
   }, []);
 
   useEffect(() => {
-    let stop = false;
-    let timer: number | undefined;
     setLoading(true);
-    const tick = async () => {
-      const d = await reload();
-      const o = optsRef.current;
-      if (!stop && o.pollMs && d !== null && (!o.pollWhile || o.pollWhile(d))) {
-        timer = window.setTimeout(tick, o.pollMs);
-      }
-    };
-    tick();
+    reload();
     return () => {
-      stop = true;
-      if (timer) window.clearTimeout(timer);
+      last.current++;
+      window.clearTimeout(timer.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
@@ -292,6 +288,7 @@ const statusMap: Record<string, [string, string]> = {
   uploading: ["Envoi", "busy"],
   uploaded: ["Reçue", "busy"],
   extracting: ["Extraction", "busy"],
+  moving: ["Déplacement", "busy"],
   ready: ["Prête", "ok"],
   done: ["Terminé", "ok"],
   failed: ["Échec", "err"],

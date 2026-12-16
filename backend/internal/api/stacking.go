@@ -32,16 +32,16 @@ func validSegment(k string) bool { return k != "" && len(k) <= 120 && !strings.C
 type stackField struct {
 	Field     string   `json:"field"` // display name, "a.b" for a nested key
 	Path      []string `json:"path"`  // jsonb path, sent back as repeated field=
-	FillRate  float64 `json:"fill_rate"`
-	Distinct  int     `json:"distinct"`
-	Example   string  `json:"example"`
-	Suggested bool    `json:"suggested"`
+	FillRate  float64  `json:"fill_rate"`
+	Distinct  int      `json:"distinct"`
+	Example   string   `json:"example"`
+	Suggested bool     `json:"suggested"`
 }
 
 // stackFields lists the scalar fields of an artifact (one nesting level),
 // from a sample of its rows, with the suggested one first.
 func (s *Server) stackFields(w http.ResponseWriter, r *http.Request) error {
-	caseID, err := httpx.PathID(r, "case")
+	c, err := s.pathCase(r)
 	if err != nil {
 		return err
 	}
@@ -49,11 +49,11 @@ func (s *Server) stackFields(w http.ResponseWriter, r *http.Request) error {
 	if artifact == "" {
 		return httpx.Errorf(http.StatusBadRequest, "artefact requis")
 	}
-	ids, err := s.caseCollectionIDs(r, caseID)
+	ids, err := caseCollectionIDs(r, c)
 	if err != nil {
 		return err
 	}
-	rows, err := s.DB.Query(r.Context(), `SELECT data FROM events WHERE collection_id = ANY($1) AND artifact=$2
+	rows, err := c.DB.Query(r.Context(), `SELECT data FROM events WHERE collection_id = ANY($1) AND artifact=$2
 		ORDER BY random() LIMIT 1000`, ids, artifact)
 	if err != nil {
 		return err
@@ -189,7 +189,7 @@ type stackItem struct {
 // stack groups the values of a field across the machines of the case and
 // returns those present on at most max_hosts machines, rarest first.
 func (s *Server) stack(w http.ResponseWriter, r *http.Request) error {
-	caseID, err := httpx.PathID(r, "case")
+	c, err := s.pathCase(r)
 	if err != nil {
 		return err
 	}
@@ -209,7 +209,7 @@ func (s *Server) stack(w http.ResponseWriter, r *http.Request) error {
 	if limit < 1 || limit > 1000 {
 		limit = 200
 	}
-	ids, err := s.caseCollectionIDs(r, caseID)
+	ids, err := caseCollectionIDs(r, c)
 	if err != nil {
 		return err
 	}
@@ -218,7 +218,7 @@ func (s *Server) stack(w http.ResponseWriter, r *http.Request) error {
 	// Machines: a host imported twice counts once.
 	const machineSQL = `SELECT id, COALESCE(NULLIF(hostname,''), name) AS machine FROM collections WHERE id = ANY($1)`
 	var machinesTotal, machinesWith int
-	if err := s.DB.QueryRow(ctx, `SELECT count(DISTINCT m.machine),
+	if err := c.DB.QueryRow(ctx, `SELECT count(DISTINCT m.machine),
 		count(DISTINCT m.machine) FILTER (WHERE EXISTS (SELECT 1 FROM events e WHERE e.collection_id=m.id AND e.artifact=$2))
 		FROM (`+machineSQL+`) m`, ids, artifact).Scan(&machinesTotal, &machinesWith); err != nil {
 		return err
@@ -235,7 +235,7 @@ func (s *Server) stack(w http.ResponseWriter, r *http.Request) error {
 		args = append(args, like(v))
 		filter = ` AND ` + val + ` ILIKE $6`
 	}
-	rows, err := s.DB.Query(ctx, `SELECT `+key+` AS k, min(`+val+`), count(*), array_agg(DISTINCT m.machine ORDER BY m.machine),
+	rows, err := c.DB.Query(ctx, `SELECT `+key+` AS k, min(`+val+`), count(*), array_agg(DISTINCT m.machine ORDER BY m.machine),
 			min(e.ts), max(e.ts), count(*) OVER ()
 		FROM events e JOIN (`+machineSQL+`) m ON m.id = e.collection_id
 		WHERE e.collection_id = ANY($1) AND e.artifact = $2 AND `+val+` <> ''`+filter+`

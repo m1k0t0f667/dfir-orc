@@ -12,6 +12,7 @@ import (
 
 	"github.com/hbriffaux/dfir-orc/backend/internal/analysis"
 	"github.com/hbriffaux/dfir-orc/backend/internal/auth"
+	"github.com/hbriffaux/dfir-orc/backend/internal/cases"
 	"github.com/hbriffaux/dfir-orc/backend/internal/httpx"
 	"github.com/hbriffaux/dfir-orc/backend/internal/report"
 )
@@ -22,7 +23,7 @@ const maxReportFindings = 20000
 // caseReport renders the incident report of a case (ADR 0013), as a
 // printable HTML page (default) or a Markdown download (format=md).
 func (s *Server) caseReport(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.PathID(r, "case")
+	c, err := s.pathCase(r)
 	if err != nil {
 		return err
 	}
@@ -34,14 +35,14 @@ func (s *Server) caseReport(w http.ResponseWriter, r *http.Request) error {
 		return httpx.Errorf(http.StatusBadRequest, "format invalide (html ou md)")
 	}
 	ctx := r.Context()
-	rep, err := s.loadReport(ctx, id)
+	rep, err := loadReport(ctx, c)
 	if err != nil {
 		return err
 	}
 	if u := auth.FromContext(ctx); u != nil {
 		rep.GeneratedBy = u.Username
 	}
-	auth.Audit(ctx, s.DB, "case.report", rep.Case.Name, map[string]any{"id": id, "format": format})
+	s.Cases.Audit(ctx, c, "case.report", rep.Case.Name, map[string]any{"id": c.ID, "format": format})
 
 	w.Header().Set("Cache-Control", "no-store")
 	if format == "md" {
@@ -83,19 +84,14 @@ func slug(s string) string {
 	return out
 }
 
-func (s *Server) loadReport(ctx context.Context, caseID int64) (*report.Report, error) {
+func loadReport(ctx context.Context, c *cases.Case) (*report.Report, error) {
 	rep := &report.Report{GeneratedAt: time.Now().UTC(), Pending: map[string]int{}}
-	c := &rep.Case
-	c.ID = caseID
-	if err := s.DB.QueryRow(ctx, `SELECT c.name, c.description, c.status, COALESCE(u.username,''), c.created_at
-		FROM cases c LEFT JOIN users u ON u.id=c.created_by WHERE c.id=$1`, caseID).
-		Scan(&c.Name, &c.Description, &c.Status, &c.CreatedBy, &c.CreatedAt); err != nil {
-		return nil, err
-	}
+	i := &rep.Case
+	i.ID, i.Name, i.Description, i.Status, i.CreatedBy, i.CreatedAt = c.ID, c.Name, c.Description, c.Status, c.CreatedBy, c.CreatedAt
 
 	// Machines and the latest run of each engine.
-	rows, err := s.DB.Query(ctx, `SELECT id, name, hostname, os, format, sha256, size, created_at
-		FROM collections WHERE case_id=$1 ORDER BY hostname, created_at`, caseID)
+	rows, err := c.DB.Query(ctx, `SELECT id, name, hostname, os, format, sha256, size, created_at
+		FROM collections WHERE deleting_at IS NULL ORDER BY hostname, created_at`)
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +113,7 @@ func (s *Server) loadReport(ctx context.Context, caseID int64) (*report.Report, 
 		return nil, err
 	}
 	if len(ids) > 0 {
-		rows, err = s.DB.Query(ctx, `SELECT DISTINCT ON (collection_id, engine) collection_id, engine, status, finished_at, source_versions
+		rows, err = c.DB.Query(ctx, `SELECT DISTINCT ON (collection_id, engine) collection_id, engine, status, finished_at, source_versions
 			FROM analysis_runs WHERE collection_id = ANY($1) ORDER BY collection_id, engine, id DESC`, ids)
 		if err != nil {
 			return nil, err
@@ -149,9 +145,9 @@ func (s *Server) loadReport(ctx context.Context, caseID int64) (*report.Report, 
 	}
 
 	// Confirmed findings.
-	rows, err = s.DB.Query(ctx, `SELECT collection_name, host, engine, ts, severity, rule_title, rule_id, target, triage_note, triage_updated_by
-		FROM findings_triaged WHERE case_id=$1 AND triage_status='true_positive'
-		ORDER BY ts NULLS LAST, id LIMIT $2`, caseID, maxReportFindings)
+	rows, err = c.DB.Query(ctx, `SELECT collection_name, host, engine, ts, severity, rule_title, rule_id, target, triage_note, triage_updated_by
+		FROM findings_triaged WHERE triage_status='true_positive'
+		ORDER BY ts NULLS LAST, id LIMIT $1`, maxReportFindings)
 	if err != nil {
 		return nil, err
 	}
@@ -169,8 +165,8 @@ func (s *Server) loadReport(ctx context.Context, caseID int64) (*report.Report, 
 	}
 
 	// Triage counters.
-	rows, err = s.DB.Query(ctx, `SELECT triage_status, severity, count(*) FROM findings_triaged
-		WHERE case_id=$1 AND triage_status <> 'true_positive' GROUP BY 1, 2`, caseID)
+	rows, err = c.DB.Query(ctx, `SELECT triage_status, severity, count(*) FROM findings_triaged
+		WHERE triage_status <> 'true_positive' GROUP BY 1, 2`)
 	if err != nil {
 		return nil, err
 	}
@@ -198,14 +194,14 @@ func (s *Server) loadReport(ctx context.Context, caseID int64) (*report.Report, 
 	}
 
 	// Indicators of the case, plus platform-wide ones that matched in it.
-	rows, err = s.DB.Query(ctx, `SELECT i.type, i.value, i.description, i.severity, i.source, i.case_id IS NULL, COALESCE(h.n, 0)
+	rows, err = c.DB.Query(ctx, `SELECT i.type, i.value, i.description, i.severity, i.source, i.shared, COALESCE(h.n, 0)
 		FROM iocs i
 		LEFT JOIN (SELECT rule_id, count(*) AS n FROM findings_triaged
-			WHERE case_id=$1 AND engine='ioc' AND triage_status NOT IN ('false_positive','benign','suppressed')
+			WHERE engine='ioc' AND triage_status NOT IN ('false_positive','benign','suppressed')
 			GROUP BY rule_id) h ON h.rule_id = 'ioc:' || i.id
-		WHERE i.case_id=$1 OR (i.case_id IS NULL AND h.n > 0)
+		WHERE NOT i.shared OR h.n > 0
 		ORDER BY CASE i.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END,
-			i.type, i.value`, caseID)
+			i.type, i.value`)
 	if err != nil {
 		return nil, err
 	}

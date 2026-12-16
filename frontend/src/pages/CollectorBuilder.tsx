@@ -1,8 +1,9 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api";
+import { CaseSelect } from "../components/CaseSelect";
 import { Empty, ErrorNote, Modal, Seal, osLabel, useAction, useLoad } from "../components/ui";
-import { Artifact, Case, Catalog, Collector, CollectorProfile, OrcProfile, SealingKey, Target, VeloOptions, YaraRule } from "../types";
+import { Artifact, Catalog, Collector, CollectorProfile, OrcProfile, SealingKey, Target, VeloOptions, YaraRule } from "../types";
 
 type Tool = "velociraptor" | "orc" | "uac";
 
@@ -726,7 +727,7 @@ export default function CollectorBuilder() {
   const [caseId, setCaseId] = useState(params.get("case_id") ?? "");
   const [os, setOS] = useState("windows");
   const [arch, setArch] = useState("amd64");
-  const cases = useLoad(() => api.get<Case[]>("/cases"), []);
+  const caseSelect = useRef<HTMLSelectElement>(null);
   const profiles = useLoad(() => api.get<CollectorProfile[]>("/collector-profiles"), []);
   const [profileId, setProfileId] = useState(params.get("profile") ?? "");
   const [saveOpts, setSaveOpts] = useState<{ velociraptor: VeloOptions } | null>(null);
@@ -763,17 +764,23 @@ export default function CollectorBuilder() {
         }
       });
 
-  const submit = (options: object) =>
-    act
+  const submit = (options: object) => {
+    if (!caseId) {
+      act.setError("Choisissez le dossier du collecteur.");
+      caseSelect.current?.focus();
+      return;
+    }
+    return act
       .run(() =>
         api.post<Collector>("/collectors", {
           name: name.trim() || `${tool}-${tool === "uac" ? "unix" : tool === "orc" ? "windows" : os}-${new Date().toISOString().slice(0, 10)}`,
-          case_id: caseId ? Number(caseId) : null,
+          case_id: Number(caseId),
           tool,
           options,
         }),
       )
       .then((c) => c && nav(`/collectors/${c.id}`));
+  };
 
   return (
     <div className="stack">
@@ -826,17 +833,14 @@ export default function CollectorBuilder() {
                 ))}
             </select>
           </label>
-          <label className="field">
-            Dossier
-            <select value={caseId} onChange={(e) => setCaseId(e.target.value)}>
-              <option value="">Aucun</option>
-              {cases.data?.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <CaseSelect
+            ref={caseSelect}
+            value={caseId}
+            onChange={(v) => {
+              setCaseId(v);
+              act.setError(null);
+            }}
+          />
         </div>
       </section>
 

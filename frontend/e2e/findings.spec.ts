@@ -138,7 +138,7 @@ test("trier une seule occurrence ne touche pas les autres", async ({ page }) => 
   await expect(current(page)).toContainText("Web shell");
   await detail(page).getByRole("button", { name: "Appliquer à 1 détection" }).click();
   await expect(detail(page).locator(".occurrences button")).toHaveCount(1);
-  expect(api.sent[0].body).toEqual({ finding_ids: [2], status: "true_positive", note: "Fichier déposé par l'attaquantj" });
+  expect(api.sent[0].body).toEqual({ finding_ids: [2], collection_id: 0, case_id: 1, status: "true_positive", note: "Fichier déposé par l'attaquantj" });
 });
 
 test("une par une : sélection au clavier et tri groupé", async ({ page }) => {

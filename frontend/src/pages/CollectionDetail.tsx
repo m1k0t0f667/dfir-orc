@@ -6,6 +6,7 @@ import { Icon } from "../components/icons";
 import { Menu, MenuItem } from "../components/Menu";
 import { Pane, PaneHead } from "../components/Shell";
 import { useAuth } from "../auth";
+import { CaseSelect } from "../components/CaseSelect";
 import {
   Drawer,
   Empty,
@@ -519,27 +520,61 @@ function Files({ c }: { c: Collection }) {
 
 const tabs: Record<Tab, string> = { summary: "Résumé", findings: "Détections", timeline: "Timeline", files: "Fichiers" };
 
+function MoveDialog({ c, onClose, onDone }: { c: Collection; onClose: () => void; onDone: () => void }) {
+  const [to, setTo] = useState("");
+  const act = useAction();
+  return (
+    <Modal
+      title="Déplacer la collecte"
+      onClose={onClose}
+      footer={
+        <button
+          className="primary"
+          disabled={!to || act.busy}
+          onClick={() => act.run(() => api.patch<Collection>(`/collections/${c.id}`, { case_id: Number(to) })).then((r) => r && onDone())}
+        >
+          Déplacer
+        </button>
+      }
+    >
+      <div className="stack">
+        <p>
+          Les fichiers, la timeline, les détections et leur tri quittent « {c.case_name} » sans y laisser de copie. Les IOC du nouveau dossier
+          sont ensuite cherchés dans la collecte, qui reste indisponible pendant le déplacement.
+        </p>
+        <CaseSelect label="Nouveau dossier" value={to} onChange={setTo} except={c.case_id} />
+        <ErrorNote error={act.error} />
+      </div>
+    </Modal>
+  );
+}
+
 export default function CollectionDetail() {
   const { id } = useParams();
   const { can } = useAuth();
   const nav = useNavigate();
-  const { enter, setInCollection } = useWorkspace();
+  const { enter, setInCollection, reload: reloadCases } = useWorkspace();
+  const [choosing, setChoosing] = useState(false);
   const [params, setParams] = useSearchParams();
   const asked = params.get("tab") ?? "";
   const tab: Tab = asked in tabs ? (asked as Tab) : "summary";
   const act = useAction();
   const { data, error, reload } = useLoad(() => api.get<Collection>(`/collections/${id}`), [id], {
     pollMs: 3000,
-    pollWhile: (d) => ["uploading", "uploaded", "extracting"].includes(d.status) || d.active_runs > 0,
+    pollWhile: (d) => ["uploading", "uploaded", "extracting", "moving"].includes(d.status) || d.active_runs > 0,
   });
   // A collection is worked on inside its case: the sidebar follows.
-  const caseId = data?.case_id ?? null;
+  const caseId = data?.case_id;
   useEffect(() => {
     if (!caseId) return;
     enter(caseId);
     setInCollection(true);
     return () => setInCollection(false);
   }, [caseId, enter, setInCollection]);
+  const moving = data?.status === "moving";
+  useEffect(() => {
+    if (moving) return reloadCases; // counters of both cases, once it is over
+  }, [moving, reloadCases]);
   const back = caseId ? { to: `/cases/${caseId}`, label: "Machines et collectes du dossier" } : { to: "/collections", label: "Toutes les collectes" };
   if (!data || data.id !== Number(id))
     return (
@@ -557,6 +592,7 @@ export default function CollectionDetail() {
         window.confirm("Ré-extraire l'archive et relancer toutes les analyses ?") &&
         act.run(() => api.post(`/collections/${c.id}/analyze`, { reingest: true })).then(reload),
     },
+    { label: "Déplacer vers un autre dossier…", onSelect: () => setChoosing(true) },
     "separator",
     {
       label: "Supprimer la collecte…",
@@ -574,7 +610,7 @@ export default function CollectionDetail() {
         </span>
         <span className="spacer" />
         {c.status === "ready" && c.active_runs > 0 ? <Status s="running" label="Analyse en cours" /> : <Status s={c.status} />}
-        {can("analyst") && (
+        {can("analyst") && !moving && (
           <Menu label="Actions de la collecte" items={actions}>
             <Icon n="more" />
           </Menu>
@@ -588,6 +624,16 @@ export default function CollectionDetail() {
           </button>
         ))}
       </nav>
+      {choosing && (
+        <MoveDialog
+          c={c}
+          onClose={() => setChoosing(false)}
+          onDone={() => {
+            setChoosing(false);
+            reload();
+          }}
+        />
+      )}
     </>
   );
   if (tab === "findings")
@@ -611,6 +657,7 @@ export default function CollectionDetail() {
           <b>L'extraction a échoué.</b> {c.error}
         </div>
       )}
+      {c.status !== "failed" && c.error && <div className="notice warn">{c.error}</div>}
       {tab === "summary" && <Summary c={c} reload={reload} />}
       {tab === "timeline" && <Timeline c={c} />}
       {tab === "files" && <Files c={c} />}

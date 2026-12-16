@@ -242,12 +242,11 @@ func likePattern(v string) string {
 	return "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(v) + "%"
 }
 
-// ApplicableIOCs returns the enabled IOCs hunted in a collection: global ones
-// and those of its case.
-func ApplicableIOCs(ctx context.Context, db *pgxpool.Pool, collectionID int64) ([]IOC, error) {
+// ApplicableIOCs returns the enabled IOCs hunted in a case: its own and the
+// shared ones, copied into its database.
+func ApplicableIOCs(ctx context.Context, db *pgxpool.Pool) ([]IOC, error) {
 	rows, err := db.Query(ctx, `SELECT i.id, i.type, i.value, i.description, i.severity, i.source FROM iocs i
-		WHERE i.enabled AND (i.case_id IS NULL OR i.case_id = (SELECT case_id FROM collections WHERE id=$1))
-		ORDER BY i.id`, collectionID)
+		WHERE i.enabled ORDER BY i.id`)
 	if err != nil {
 		return nil, err
 	}

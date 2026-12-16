@@ -11,6 +11,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -18,43 +19,39 @@ import (
 	"github.com/hbriffaux/dfir-orc/backend/internal/active"
 	"github.com/hbriffaux/dfir-orc/backend/internal/analysis"
 	"github.com/hbriffaux/dfir-orc/backend/internal/auth"
+	"github.com/hbriffaux/dfir-orc/backend/internal/cases"
+	"github.com/hbriffaux/dfir-orc/backend/internal/casestest"
 	"github.com/hbriffaux/dfir-orc/backend/internal/config"
-	"github.com/hbriffaux/dfir-orc/backend/internal/db"
 	"github.com/hbriffaux/dfir-orc/backend/internal/jobs"
 	"github.com/hbriffaux/dfir-orc/backend/internal/purge"
+	"github.com/hbriffaux/dfir-orc/backend/internal/settings"
+	"github.com/hbriffaux/dfir-orc/backend/internal/sources"
+	"github.com/hbriffaux/dfir-orc/backend/internal/transfer"
 )
+
+// testServer serves the API on the cases of a test.
+func testServer(t *testing.T, m *cases.Manager) *Server {
+	t.Helper()
+	cfg := &config.Config{DataDir: filepath.Dir(m.Root), MaxUploadBytes: 1 << 30}
+	q := jobs.New(m.DB)
+	an := &analysis.Service{DB: m.DB, Cases: m, Q: q, Active: active.New(), Reg: sources.NewRegistry(m.DB, nil, t.TempDir(), "")}
+	an.Yara = analysis.NewYara(m.DB, an.Reg, t.TempDir())
+	return &Server{Cfg: cfg, DB: m.DB, Auth: &auth.Service{DB: m.DB, TTL: time.Hour}, Analysis: an, Q: q, Reg: an.Reg,
+		Settings: &settings.Store{DB: m.DB}, Cases: m, Purge: purge.New(m, an.Active, 0),
+		Mover: &transfer.Mover{Cases: m, Analysis: an, Q: q, Active: an.Active}}
+}
 
 // Deletion of a case through the API, while a collection is being uploaded.
 func TestIntegrationDeletionAPI(t *testing.T) {
-	url := os.Getenv("DFIRLAB_TEST_DB")
-	if url == "" {
-		t.Skip("set DFIRLAB_TEST_DB to run database tests")
-	}
 	ctx := context.Background()
-	pool, err := db.Open(ctx, url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	if err := db.Migrate(ctx, pool); err != nil {
-		t.Fatal(err)
-	}
+	m := casestest.New(t)
+	casestest.NoRecycle(t, m.DB)
 	hash, _ := auth.HashPassword("motdepasse-test")
-	for _, q := range []string{
-		`TRUNCATE users, cases, collections, collectors, jobs, audit_log, deletions RESTART IDENTITY CASCADE`,
-		`ALTER SYSTEM SET wal_recycle=off`, `SELECT pg_reload_conf()`,
-		`INSERT INTO users (username, password_hash, role) VALUES ('chef','` + hash + `','admin'), ('ana','` + hash + `','analyst')`,
-		`INSERT INTO cases (name) VALUES ('INC-1')`,
-	} {
-		if _, err := pool.Exec(ctx, q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	time.Sleep(300 * time.Millisecond)
-	cfg := &config.Config{DataDir: t.TempDir(), MaxUploadBytes: 1 << 30}
-	svc := &analysis.Service{DB: pool, Q: jobs.New(pool), Root: cfg.Path("collections"), Active: active.New()}
-	del := purge.New(pool, svc.Active, svc.Root, cfg.Path("collectors"), 0)
-	srv := &Server{Cfg: cfg, DB: pool, Auth: &auth.Service{DB: pool, TTL: time.Hour}, Analysis: svc, Q: svc.Q, Purge: del}
+	casestest.User(t, m, "chef", hash, "admin")
+	casestest.User(t, m, "ana", hash, "analyst")
+	inc := casestest.Case(t, m, "INC-1")
+	srv := testServer(t, m)
+	svc, del := srv.Analysis, srv.Purge
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
@@ -112,7 +109,7 @@ func TestIntegrationDeletionAPI(t *testing.T) {
 	}()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		if st, err := os.Stat(svc.UploadDir(1) + "/preuve.zip"); err == nil && st.Size() > 0 {
+		if st, err := os.Stat(inc.UploadDir(1) + "/preuve.zip"); err == nil && st.Size() > 0 {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -137,7 +134,7 @@ func TestIntegrationDeletionAPI(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("upload not stopped")
 	}
-	if _, err := os.Lstat(svc.CollectionDir(1)); !os.IsNotExist(err) {
+	if _, err := os.Lstat(inc.CollectionDir(1)); !os.IsNotExist(err) {
 		t.Fatalf("files left by the upload: %v", err)
 	}
 	_, b = admin("GET", "/api/deletions", js, nil)
@@ -155,7 +152,7 @@ func TestIntegrationDeletionAPI(t *testing.T) {
 	if err := svc.Ingest(ctx, []byte(`{"collection_id":1}`)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Lstat(svc.CollectionDir(1)); !os.IsNotExist(err) {
+	if _, err := os.Lstat(inc.CollectionDir(1)); !os.IsNotExist(err) {
 		t.Fatal("ingestion recreated the files")
 	}
 }

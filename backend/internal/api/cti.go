@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hbriffaux/dfir-orc/backend/internal/auth"
+	"github.com/hbriffaux/dfir-orc/backend/internal/cases"
 	"github.com/hbriffaux/dfir-orc/backend/internal/cti"
 	"github.com/hbriffaux/dfir-orc/backend/internal/httpx"
 )
@@ -20,7 +20,7 @@ import (
 // scope=seen keeps the indicators that matched in the case; user accounts are
 // left out unless users=1, since they often name employees.
 func (s *Server) exportCase(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.PathID(r, "case")
+	c, err := s.pathCase(r)
 	if err != nil {
 		return err
 	}
@@ -47,7 +47,7 @@ func (s *Server) exportCase(w http.ResponseWriter, r *http.Request) error {
 		return httpx.Errorf(http.StatusBadRequest, "scope invalide (all ou seen)")
 	}
 	ctx := r.Context()
-	e, err := s.loadExport(ctx, id, scope == "seen", q.Get("users") == "1")
+	e, err := loadExport(ctx, c, scope == "seen", q.Get("users") == "1")
 	if err != nil {
 		return err
 	}
@@ -63,8 +63,8 @@ func (s *Server) exportCase(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	auth.Audit(ctx, s.DB, "case.export", e.CaseName, map[string]any{
-		"id": id, "format": format, "tlp": tlp, "scope": scope, "indicators": len(e.Indicators), "skipped": skipped,
+	s.Cases.Audit(ctx, c, "case.export", e.CaseName, map[string]any{
+		"id": c.ID, "format": format, "tlp": tlp, "scope": scope, "indicators": len(e.Indicators), "skipped": skipped,
 	})
 	name := fmt.Sprintf("ioc-%s-%s-%s.json", slug(e.CaseName), format, e.Generated.Format("20060102"))
 	w.Header().Set("Cache-Control", "no-store")
@@ -79,20 +79,16 @@ func (s *Server) exportCase(w http.ResponseWriter, r *http.Request) error {
 // loadExport reads the enabled IOCs of a case, plus the platform-wide ones
 // that matched in it. Hits ignore findings triaged as false positive, benign
 // or suppressed.
-func (s *Server) loadExport(ctx context.Context, caseID int64, seenOnly, users bool) (*cti.Export, error) {
-	e := &cti.Export{CaseID: caseID, Generated: time.Now().UTC()}
-	if err := s.DB.QueryRow(ctx, `SELECT name, status, created_at FROM cases WHERE id=$1`, caseID).
-		Scan(&e.CaseName, &e.CaseStatus, &e.Created); err != nil {
-		return nil, err
-	}
-	rows, err := s.DB.Query(ctx, `SELECT i.type, i.value, i.description, i.severity, i.source, COALESCE(h.n, 0), i.created_at, i.updated_at
+func loadExport(ctx context.Context, c *cases.Case, seenOnly, users bool) (*cti.Export, error) {
+	e := &cti.Export{CaseID: c.ID, CaseName: c.Name, CaseStatus: c.Status, Created: c.CreatedAt, Generated: time.Now().UTC()}
+	rows, err := c.DB.Query(ctx, `SELECT i.type, i.value, i.description, i.severity, i.source, COALESCE(h.n, 0), i.created_at, i.updated_at
 		FROM iocs i
 		LEFT JOIN (SELECT rule_id, count(*) AS n FROM findings_triaged
-			WHERE case_id=$1 AND engine='ioc' AND triage_status NOT IN ('false_positive','benign','suppressed')
+			WHERE engine='ioc' AND triage_status NOT IN ('false_positive','benign','suppressed')
 			GROUP BY rule_id) h ON h.rule_id = 'ioc:' || i.id
-		WHERE i.enabled AND (i.case_id=$1 OR (i.case_id IS NULL AND h.n > 0))
-			AND ($2 = false OR h.n > 0) AND ($3 OR i.type <> 'user')
-		ORDER BY i.type, i.value`, caseID, seenOnly, users)
+		WHERE i.enabled AND (NOT i.shared OR h.n > 0)
+			AND ($1 = false OR h.n > 0) AND ($2 OR i.type <> 'user')
+		ORDER BY i.type, i.value`, seenOnly, users)
 	if err != nil {
 		return nil, err
 	}

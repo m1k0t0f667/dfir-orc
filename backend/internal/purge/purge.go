@@ -1,6 +1,7 @@
 // Package purge deletes cases, collections and collectors for good: it stops
-// the work in progress, erases files and rows, rewrites the tables and drops
-// the old WAL segments, then checks that nothing is left (ADR 0021).
+// the work in progress, drops the database and the directory of the case (or,
+// for a single item, erases its rows and rewrites the tables of its case),
+// removes the old WAL segments, then checks that nothing is left (ADR 0021).
 package purge
 
 import (
@@ -20,7 +21,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/hbriffaux/dfir-orc/backend/internal/active"
+	"github.com/hbriffaux/dfir-orc/backend/internal/cases"
 	"github.com/hbriffaux/dfir-orc/backend/internal/httpx"
+	"github.com/hbriffaux/dfir-orc/backend/internal/jobs"
 )
 
 const (
@@ -30,10 +33,9 @@ const (
 )
 
 type Service struct {
-	DB             *pgxpool.Pool
-	Active         *active.Registry
-	CollectionsDir string
-	CollectorsDir  string
+	DB     *pgxpool.Pool // control database
+	Cases  *cases.Manager
+	Active *active.Registry
 	// MinFreeBytes must stay free while the tables are rewritten.
 	MinFreeBytes uint64
 	// StopTimeout bounds the wait for running work to stop (default 10 min).
@@ -42,8 +44,8 @@ type Service struct {
 	wake chan struct{}
 }
 
-func New(db *pgxpool.Pool, reg *active.Registry, collections, collectors string, minFree uint64) *Service {
-	return &Service{DB: db, Active: reg, CollectionsDir: collections, CollectorsDir: collectors, MinFreeBytes: minFree,
+func New(cs *cases.Manager, reg *active.Registry, minFree uint64) *Service {
+	return &Service{DB: cs.DB, Cases: cs, Active: reg, MinFreeBytes: minFree,
 		StopTimeout: 10 * time.Minute, wake: make(chan struct{}, 1)}
 }
 
@@ -80,15 +82,19 @@ type Deletion struct {
 	RequestedBy   string     `json:"requested_by"`
 	RequestedAt   time.Time  `json:"requested_at"`
 	FinishedAt    *time.Time `json:"finished_at"`
+
+	caseID   int64
+	caseUUID string
 }
 
-const deletionSelect = `SELECT id, kind, target_id, collection_ids, collector_ids, status, step, error, report,
-	requested_by_name, requested_at, finished_at FROM deletions`
+const deletionCols = `id, kind, target_id, collection_ids, collector_ids, status, step, error, report,
+	requested_by_name, requested_at, finished_at, COALESCE(case_id, 0), COALESCE(case_uuid::text, '')`
+const deletionSelect = `SELECT ` + deletionCols + ` FROM deletions`
 
 func scan(row pgx.Row) (Deletion, error) {
 	var d Deletion
 	err := row.Scan(&d.ID, &d.Kind, &d.TargetID, &d.CollectionIDs, &d.CollectorIDs, &d.Status, &d.Step, &d.Error, &d.Report,
-		&d.RequestedBy, &d.RequestedAt, &d.FinishedAt)
+		&d.RequestedBy, &d.RequestedAt, &d.FinishedAt, &d.caseID, &d.caseUUID)
 	return d, err
 }
 
@@ -140,23 +146,44 @@ func (s *Service) Request(ctx context.Context, kind string, id int64, confirm st
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 
-	table := map[string]string{KindCase: "cases", KindCollection: "collections", KindCollector: "collectors"}[kind]
-	if table == "" {
-		return d, fmt.Errorf("unknown deletion kind %q", kind)
-	}
-	var name string
+	// The control database is locked first: from then on the target cannot be
+	// opened and nothing can be added to it.
+	var name, uuid, state string
+	var caseID int64
 	var locked bool
-	if err := tx.QueryRow(ctx, `SELECT name, deleting_at IS NOT NULL FROM `+table+` WHERE id=$1 FOR UPDATE`, id).Scan(&name, &locked); err != nil {
+	switch kind {
+	case KindCase:
+		err = tx.QueryRow(ctx, `SELECT id, uuid::text, state, name, deleting_at IS NOT NULL FROM cases WHERE id=$1 AND state <> 'creating' FOR UPDATE`, id).
+			Scan(&caseID, &uuid, &state, &name, &locked)
+	case KindCollection, KindCollector:
+		err = tx.QueryRow(ctx, `SELECT c.id, c.uuid::text, c.state, c.deleting_at IS NOT NULL OR i.deleting_at IS NOT NULL
+			FROM case_items i JOIN cases c ON c.id=i.case_id WHERE i.kind=$1 AND i.id=$2 FOR UPDATE OF i`, kind, id).
+			Scan(&caseID, &uuid, &state, &locked)
+	default:
+		err = fmt.Errorf("unknown deletion kind %q", kind)
+	}
+	if err != nil {
 		return d, err
 	}
 	if locked {
 		return d, httpx.Errorf(http.StatusConflict, "suppression déjà demandée")
 	}
+	if state != cases.StateReady {
+		return d, httpx.Errorf(http.StatusConflict, "le dossier n'est pas encore converti : la suppression sera possible ensuite")
+	}
 	if kind == KindCase && strings.TrimSpace(confirm) != strings.TrimSpace(name) {
 		return d, httpx.Errorf(http.StatusBadRequest, "le nom saisi ne correspond pas au dossier")
 	}
-	if _, err := tx.Exec(ctx, `UPDATE `+table+` SET deleting_at=now() WHERE id=$1`, id); err != nil {
+	// A move writes in two cases: it ends, or fails, before either can go.
+	var moving bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM jobs WHERE kind=$1 AND status IN ('queued','running') AND CASE $2
+		WHEN 'case' THEN $3::bigint IN ((payload->>'from_case_id')::bigint, (payload->>'to_case_id')::bigint)
+		WHEN 'collection' THEN $3::bigint = (payload->>'collection_id')::bigint ELSE false END)`,
+		jobs.KindCollectionMove, kind, id).Scan(&moving); err != nil {
 		return d, err
+	}
+	if moving {
+		return d, httpx.Errorf(http.StatusConflict, "une collecte est en cours de déplacement : réessayez ensuite")
 	}
 	colls, builds := []int64{}, []int64{}
 	switch kind {
@@ -165,11 +192,14 @@ func (s *Service) Request(ctx context.Context, kind string, id int64, confirm st
 	case KindCollector:
 		builds = append(builds, id)
 	case KindCase:
+		if _, err := tx.Exec(ctx, `UPDATE cases SET deleting_at=now() WHERE id=$1`, id); err != nil {
+			return d, err
+		}
 		for _, x := range []struct {
-			table string
-			ids   *[]int64
-		}{{"collections", &colls}, {"collectors", &builds}} {
-			rows, err := tx.Query(ctx, `UPDATE `+x.table+` SET deleting_at=COALESCE(deleting_at, now()) WHERE case_id=$1 RETURNING id`, id)
+			kind string
+			ids  *[]int64
+		}{{KindCollection, &colls}, {KindCollector, &builds}} {
+			rows, err := tx.Query(ctx, `SELECT id FROM case_items WHERE kind=$1 AND case_id=$2 ORDER BY id`, x.kind, id)
 			if err != nil {
 				return d, err
 			}
@@ -178,9 +208,13 @@ func (s *Service) Request(ctx context.Context, kind string, id int64, confirm st
 			}
 		}
 	}
-	d, err = scan(tx.QueryRow(ctx, `INSERT INTO deletions (kind, target_id, collection_ids, collector_ids, requested_by, requested_by_name)
-		VALUES ($1,$2,$3,$4,$5,$6) RETURNING id, kind, target_id, collection_ids, collector_ids, status, step, error, report,
-		requested_by_name, requested_at, finished_at`, kind, id, colls, builds, userID, username))
+	if kind != KindCase {
+		if _, err := tx.Exec(ctx, `UPDATE case_items SET deleting_at=now() WHERE kind=$1 AND id=$2`, kind, id); err != nil {
+			return d, err
+		}
+	}
+	d, err = scan(tx.QueryRow(ctx, `INSERT INTO deletions (kind, target_id, case_id, case_uuid, collection_ids, collector_ids, requested_by, requested_by_name)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING `+deletionCols, kind, id, caseID, uuid, colls, builds, userID, username))
 	if err != nil {
 		return d, err
 	}
@@ -188,8 +222,26 @@ func (s *Service) Request(ctx context.Context, kind string, id int64, confirm st
 		return d, err
 	}
 	s.Active.Cancel(d.keys()...)
+	if kind != KindCase {
+		// Hidden from the lists at once; erase does it again if this fails.
+		if c, err := s.Cases.OpenAny(ctx, caseID); err == nil {
+			_ = markItems(ctx, c, &d)
+		}
+	}
+	s.Cases.Touch(caseID)
 	s.poke()
 	return d, nil
+}
+
+// markItems locks the items in the database of their case, where a trigger
+// refuses any new analysis.
+func markItems(ctx context.Context, c *cases.Case, d *Deletion) error {
+	for table, ids := range map[string][]int64{"collections": d.CollectionIDs, "collectors": d.CollectorIDs} {
+		if _, err := c.DB.Exec(ctx, `UPDATE `+table+` SET deleting_at=COALESCE(deleting_at, now()) WHERE id=ANY($1)`, ids); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Retry queues an incomplete deletion again. Every step can be replayed.
@@ -233,8 +285,8 @@ func (s *Service) Run(ctx context.Context) {
 	}
 }
 
-// Drain executes every queued deletion. The storage (shared tables, WAL) is
-// cleaned once for all of them.
+// Drain executes every queued deletion. The WAL is rotated once for all of
+// them.
 func (s *Service) Drain(ctx context.Context) error {
 	for {
 		batch, err := s.query(ctx, ` WHERE status='queued' ORDER BY id`)
@@ -244,7 +296,11 @@ func (s *Service) Drain(ctx context.Context) error {
 		var erased []*Deletion
 		for i := range batch {
 			d := &batch[i]
-			if err := s.erase(ctx, d); err != nil {
+			err := s.erase(ctx, d)
+			if err == nil {
+				err = s.rewriteAfter(ctx, d)
+			}
+			if err != nil {
 				if err := s.fail(ctx, d, err); err != nil {
 					return err
 				}
@@ -255,15 +311,14 @@ func (s *Service) Drain(ctx context.Context) error {
 		if len(erased) == 0 {
 			continue
 		}
-		tables, rotations, cerr := s.cleanStorage(ctx, func(step string) {
-			for _, d := range erased {
-				s.step(ctx, d, step)
-			}
-		})
 		for _, d := range erased {
-			err := cerr
+			s.step(ctx, d, "suppression des anciens journaux WAL")
+		}
+		rotations, werr := DropWAL(ctx, s.DB)
+		for _, d := range erased {
+			err := werr
 			if err == nil {
-				d.Report.Tables, d.Report.WALRotations = tables, rotations
+				d.Report.WALRotations = rotations
 				d.Report.Checks, err = s.verify(ctx, d)
 			}
 			if err != nil {
@@ -272,7 +327,7 @@ func (s *Service) Drain(ctx context.Context) error {
 				}
 				continue
 			}
-			d.Report.Checks = append(d.Report.Checks, "tables réécrites et anciens segments WAL supprimés")
+			d.Report.Checks = append(d.Report.Checks, "anciens segments WAL supprimés")
 			if _, err := s.DB.Exec(ctx, `UPDATE deletions SET status='done', step='', error='', report=$2, finished_at=now() WHERE id=$1`,
 				d.ID, d.Report); err != nil {
 				return err
@@ -295,35 +350,65 @@ func (s *Service) fail(ctx context.Context, d *Deletion, err error) error {
 	return uerr
 }
 
+// openCase returns the case of a deletion, nil once it has been erased.
+func (s *Service) openCase(ctx context.Context, d *Deletion) (*cases.Case, error) {
+	c, err := s.Cases.OpenAny(ctx, d.caseID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return c, err
+}
+
 // erase stops the work in progress, then removes files and rows.
 func (s *Service) erase(ctx context.Context, d *Deletion) error {
 	s.step(ctx, d, "arrêt des traitements")
-	wctx, cancel := context.WithTimeout(ctx, s.StopTimeout)
-	err := s.Active.Wait(wctx, d.keys()...)
-	cancel()
-	if err != nil {
-		return fmt.Errorf("un traitement ne s'arrête pas : %w", err)
+	var legacy bool
+	if err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM cases WHERE id=$1 AND state='legacy')`, d.caseID).Scan(&legacy); err != nil {
+		return err
 	}
-	if d.Report.InventoryAt == nil {
-		s.step(ctx, d, "inventaire")
-		if err := s.inventory(ctx, d); err != nil {
-			return fmt.Errorf("inventaire : %w", err)
+	if legacy {
+		return errors.New("le dossier n'a pas pu être converti : ses données sont encore dans les anciennes tables")
+	}
+	c, err := s.openCase(ctx, d)
+	// A case whose database is already dropped, or damaged, can still be
+	// erased: only its inventory is missing.
+	if err != nil && d.Kind != KindCase {
+		return err
+	}
+	if c != nil && d.Kind != KindCase {
+		if err := markItems(ctx, c, d); err != nil {
+			return err
 		}
 	}
-	s.step(ctx, d, "effacement des fichiers")
-	for _, dir := range s.dirs(d) {
-		if err := removeTree(dir); err != nil {
-			return fmt.Errorf("effacement des fichiers : %w", err)
+	wctx, cancel := context.WithTimeout(ctx, s.StopTimeout)
+	werr := s.Active.Wait(wctx, d.keys()...)
+	cancel()
+	if werr != nil {
+		return fmt.Errorf("un traitement ne s'arrête pas : %w", werr)
+	}
+	if c != nil && d.Report.InventoryAt == nil {
+		s.step(ctx, d, "inventaire")
+		if err := s.inventory(ctx, c, d); err != nil {
+			if d.Kind != KindCase {
+				return fmt.Errorf("inventaire : %w", err)
+			}
+			slog.Error("deletion without inventory", "id", d.ID, "err", err)
 		}
 	}
 	s.step(ctx, d, "effacement des données")
-	if err := s.deleteRows(ctx, d); err != nil {
+	if d.Kind == KindCase {
+		err = s.eraseCase(ctx, d)
+	} else if c != nil {
+		err = s.eraseItems(ctx, c, d)
+	}
+	if err != nil {
 		return fmt.Errorf("effacement des données : %w", err)
 	}
+	s.Cases.Touch(d.caseID)
 	return nil
 }
 
-func (s *Service) inventory(ctx context.Context, d *Deletion) error {
+func (s *Service) inventory(ctx context.Context, c *cases.Case, d *Deletion) error {
 	rep := Report{}
 	for _, x := range []struct {
 		sql string
@@ -333,7 +418,7 @@ func (s *Service) inventory(ctx context.Context, d *Deletion) error {
 		{`SELECT x.id, x.sha256, x.size, (SELECT count(*) FROM events e WHERE e.collection_id=x.id) FROM collections x WHERE x.id=ANY($1) ORDER BY x.id`, d.CollectionIDs, &rep.Collections},
 		{`SELECT id, sha256, file_size, 0::bigint FROM collectors WHERE id=ANY($1) ORDER BY id`, d.CollectorIDs, &rep.Collectors},
 	} {
-		rows, err := s.DB.Query(ctx, x.sql, x.ids)
+		rows, err := c.DB.Query(ctx, x.sql, x.ids)
 		if err != nil {
 			return err
 		}
@@ -341,8 +426,8 @@ func (s *Service) inventory(ctx context.Context, d *Deletion) error {
 			return err
 		}
 	}
-	if err := s.DB.QueryRow(ctx, `SELECT (SELECT count(*) FROM findings WHERE collection_id=ANY($1)),
-		(SELECT count(*) FROM iocs WHERE $2 AND case_id=$3)`, d.CollectionIDs, d.Kind == KindCase, d.TargetID).
+	if err := c.DB.QueryRow(ctx, `SELECT (SELECT count(*) FROM findings WHERE collection_id=ANY($1)),
+		(SELECT count(*) FROM iocs WHERE $2 AND NOT shared)`, d.CollectionIDs, d.Kind == KindCase).
 		Scan(&rep.Findings, &rep.IOCs); err != nil {
 		return err
 	}
@@ -353,165 +438,225 @@ func (s *Service) inventory(ctx context.Context, d *Deletion) error {
 	return err
 }
 
+// jobsOf selects the jobs about the items of a deletion.
+const jobsOf = `(payload->>'collection_id')::bigint = ANY($1) OR (payload->>'collector_id')::bigint = ANY($2)`
+
+// eraseCase drops the database and the directory of a case, then what the
+// control database knows about it.
+func (s *Service) eraseCase(ctx context.Context, d *Deletion) error {
+	if err := s.Cases.DropStorage(ctx, d.caseID, d.caseUUID); err != nil {
+		return err
+	}
+	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `DELETE FROM jobs WHERE `+jobsOf, d.CollectionIDs, d.CollectorIDs); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `DELETE FROM cases WHERE id=$1`, d.caseID) // and its items
+		return err
+	})
+}
+
+// dirs are the directories of the items of a deletion.
 func (s *Service) dirs(d *Deletion) []string {
+	c := &cases.Case{Dir: s.Cases.Dir(d.caseUUID)}
 	var out []string
 	for _, id := range d.CollectionIDs {
-		out = append(out, filepath.Join(s.CollectionsDir, strconv.FormatInt(id, 10)))
+		out = append(out, c.CollectionDir(id))
 	}
 	for _, id := range d.CollectorIDs {
-		out = append(out, filepath.Join(s.CollectorsDir, strconv.FormatInt(id, 10)))
+		out = append(out, c.CollectorDir(id))
 	}
 	return out
 }
 
-// removeTree deletes dir and makes sure it is gone. Read-only directories
-// extracted from an archive are made writable first when needed.
-func removeTree(dir string) error {
-	if err := os.RemoveAll(dir); err != nil {
-		_ = filepath.WalkDir(dir, func(p string, e os.DirEntry, _ error) error {
-			if e != nil && e.IsDir() {
-				_ = os.Chmod(p, 0o700)
-			}
-			return nil
-		})
-		if err := os.RemoveAll(dir); err != nil {
+// eraseItems removes a collection or a collector from its case.
+func (s *Service) eraseItems(ctx context.Context, c *cases.Case, d *Deletion) error {
+	for _, dir := range s.dirs(d) {
+		if err := cases.RemoveTree(dir); err != nil {
 			return err
 		}
 	}
-	return absent(dir)
-}
-
-func absent(dir string) error {
-	if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("%s existe encore", dir)
-	}
-	return nil
-}
-
-// Audit details kept after a deletion: nothing that describes the evidence.
-var auditKept = []string{"id", "case_id", "collection_id", "size", "sha256", "engines", "format", "tool", "os", "arch", "count", "status"}
-
-func (s *Service) deleteRows(ctx context.Context, d *Deletion) error {
-	tx, err := s.DB.Begin(ctx)
+	err := pgx.BeginFunc(ctx, c.DB, func(tx pgx.Tx) error {
+		// The audit log of the case keeps who did what and when, without names,
+		// paths or indicators.
+		if _, err := tx.Exec(ctx, `UPDATE audit_log SET `+cases.Redact+` WHERE `+cases.AuditOf(d.CollectionIDs, d.CollectorIDs),
+			cases.AuditKept()); err != nil {
+			return err
+		}
+		// Runs, events, findings and triage follow (ON DELETE CASCADE).
+		if _, err := tx.Exec(ctx, `DELETE FROM collections WHERE id = ANY($1)`, d.CollectionIDs); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `DELETE FROM collectors WHERE id = ANY($1)`, d.CollectorIDs)
+		return err
+	})
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	caseID := int64(0)
+	if _, err := s.DB.Exec(ctx, `DELETE FROM jobs WHERE `+jobsOf, d.CollectionIDs, d.CollectorIDs); err != nil {
+		return err
+	}
+	return s.Cases.DropItems(ctx, d.Kind, d.TargetID)
+}
+
+// rewriteAfter removes what the deleted rows left in the tables: those of
+// the case for an item, the register of cases for a whole case.
+func (s *Service) rewriteAfter(ctx context.Context, d *Deletion) error {
+	s.step(ctx, d, "réécriture des tables")
+	var err error
 	if d.Kind == KindCase {
-		caseID = d.TargetID
+		d.Report.Tables, err = Rewrite(ctx, s.DB, controlTables, s.Cases.Root, s.MinFreeBytes)
+		return err
 	}
-	for _, q := range []struct {
-		sql  string
-		args []any
-	}{
-		{`DELETE FROM jobs WHERE (payload->>'collection_id')::bigint = ANY($1) OR (payload->>'collector_id')::bigint = ANY($2)
-			OR (payload->>'run_id')::bigint IN (SELECT id FROM analysis_runs WHERE collection_id = ANY($1))`, []any{d.CollectionIDs, d.CollectorIDs}},
-		// The audit log keeps who did what and when, without names, paths or
-		// indicators. Rows are matched by id. Names are not unique, so they
-		// only serve for rows without an id, when an administrator deletes a
-		// whole case: an analyst must not be able to blank the trace of
-		// someone else's work by deleting an item of the same name.
-		{`UPDATE audit_log a SET target='', details=(SELECT COALESCE(jsonb_object_agg(k, v), '{}') FROM jsonb_each(a.details) e(k, v) WHERE k = ANY($4))
-			WHERE (a.action LIKE 'collection.%' AND a.details->>'id' IN (SELECT unnest($1::bigint[])::text))
-			   OR (a.action LIKE 'collector.%' AND a.details->>'id' IN (SELECT unnest($2::bigint[])::text))
-			   OR (a.action LIKE 'finding.%' AND a.details->>'collection_id' IN (SELECT unnest($1::bigint[])::text))
-			   OR ($3 > 0 AND (a.details->>'case_id' = $3::text
-			       OR (a.action LIKE 'collector.%' AND NOT a.details ? 'id' AND a.target IN (SELECT name FROM collectors WHERE id = ANY($2)))
-			       OR (a.action LIKE 'case.%' AND (a.details->>'id' = $3::text
-			           OR (NOT a.details ? 'id' AND EXISTS (SELECT 1 FROM cases c WHERE c.id = $3 AND c.name = a.target
-			               AND a.created_at BETWEEN c.created_at AND c.created_at + interval '1 minute'))))
-			       OR (a.action LIKE 'ioc.%' AND a.details->>'id' IN (SELECT id::text FROM iocs WHERE case_id = $3))
-			       OR (a.action LIKE 'finding.%' AND a.details->>'id' IN (SELECT id::text FROM finding_suppressions WHERE case_id = $3))))`,
-			[]any{d.CollectionIDs, d.CollectorIDs, caseID, auditKept}},
-		// Runs, events, findings and triage follow (ON DELETE CASCADE).
-		{`DELETE FROM collections WHERE id = ANY($1)`, []any{d.CollectionIDs}},
-		{`DELETE FROM collectors WHERE id = ANY($1)`, []any{d.CollectorIDs}},
-		// Indicators and suppressions of the case follow.
-		{`DELETE FROM cases WHERE id = $1`, []any{caseID}},
-	} {
-		if _, err := tx.Exec(ctx, q.sql, q.args...); err != nil {
-			return err
-		}
+	c, err := s.openCase(ctx, d)
+	if err != nil || c == nil {
+		return err // c == nil: dropped with its case
 	}
-	return tx.Commit(ctx)
+	d.Report.Tables, err = RewriteCase(ctx, c, s.MinFreeBytes)
+	return err
+}
+
+// RewriteCase rewrites the evidence tables of a case, after rows were
+// deleted from them. Only this case waits meanwhile.
+func RewriteCase(ctx context.Context, c *cases.Case, minFree uint64) ([]string, error) {
+	return Rewrite(ctx, c.DB, caseTables, c.Dir, minFree)
 }
 
 // verify looks for anything left of the deleted items.
 func (s *Service) verify(ctx context.Context, d *Deletion) ([]string, error) {
 	s.step(ctx, d, "vérification")
-	caseID := int64(0)
-	if d.Kind == KindCase {
-		caseID = d.TargetID
-	}
 	var left int64
-	if err := s.DB.QueryRow(ctx, `SELECT (SELECT count(*) FROM collections WHERE id=ANY($1)) + (SELECT count(*) FROM collectors WHERE id=ANY($2))
-		+ (SELECT count(*) FROM cases WHERE id=$3) + (SELECT count(*) FROM events WHERE collection_id=ANY($1))
-		+ (SELECT count(*) FROM findings WHERE collection_id=ANY($1))
-		+ (SELECT count(*) FROM jobs WHERE (payload->>'collection_id')::bigint=ANY($1) OR (payload->>'collector_id')::bigint=ANY($2))`,
-		d.CollectionIDs, d.CollectorIDs, caseID).Scan(&left); err != nil {
+	if err := s.DB.QueryRow(ctx, `SELECT (SELECT count(*) FROM jobs WHERE `+jobsOf+`)
+		+ (SELECT count(*) FROM cases WHERE $3 = 'case' AND id = $4)
+		+ (SELECT count(*) FROM case_items WHERE ($3 = 'case' AND case_id = $4) OR (kind = $3 AND id = $4))`,
+		d.CollectionIDs, d.CollectorIDs, d.Kind, d.TargetID).Scan(&left); err != nil {
 		return nil, err
+	}
+	if d.Kind == KindCase {
+		var db bool
+		if err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname=$1)`, s.Cases.DatabaseName(d.caseUUID)).Scan(&db); err != nil {
+			return nil, err
+		}
+		if db {
+			return nil, errors.New("vérification : la base du dossier existe encore")
+		}
+		if err := cases.Absent(s.Cases.Dir(d.caseUUID)); err != nil {
+			return nil, fmt.Errorf("vérification : %w", err)
+		}
+	} else if c, err := s.openCase(ctx, d); err != nil {
+		return nil, err
+	} else if c != nil {
+		var n int64
+		if err := c.DB.QueryRow(ctx, `SELECT (SELECT count(*) FROM collections WHERE id=ANY($1)) + (SELECT count(*) FROM collectors WHERE id=ANY($2))
+			+ (SELECT count(*) FROM events WHERE collection_id=ANY($1)) + (SELECT count(*) FROM findings WHERE collection_id=ANY($1))`,
+			d.CollectionIDs, d.CollectorIDs).Scan(&n); err != nil {
+			return nil, err
+		}
+		left += n
 	}
 	if left > 0 {
 		return nil, fmt.Errorf("vérification : %d lignes restent en base", left)
 	}
 	for _, dir := range s.dirs(d) {
-		if err := absent(dir); err != nil {
+		if err := cases.Absent(dir); err != nil {
 			return nil, fmt.Errorf("vérification : %w", err)
 		}
 	}
-	return []string{"aucune ligne en base", "aucun répertoire sur le volume de données"}, nil
+	if d.Kind == KindCase {
+		return []string{"base de données du dossier supprimée", "répertoire du dossier supprimé", "aucune ligne au registre ni dans la file de traitements"}, nil
+	}
+	return []string{"aucune ligne en base", "aucun répertoire sur le volume de données", "tables du dossier réécrites"}, nil
 }
 
 // ------------------------------------------------------------------ orphans
 
-// Orphans lists the directories of collections and collectors that no longer
-// have a row, left by an interrupted deletion or by an older version.
+// Orphans lists the databases and directories that belong to no case, left
+// by an interrupted operation or by an older version.
 func (s *Service) Orphans(ctx context.Context) ([]string, error) {
 	out := []string{}
-	for _, x := range []struct{ root, table string }{{s.CollectionsDir, "collections"}, {s.CollectorsDir, "collectors"}} {
-		// Directories first: an upload creates its row before its directory.
+	// What exists first, then the register: a case is registered before its
+	// database and its directory are created.
+	rows, err := s.DB.Query(ctx, `SELECT datname::text FROM pg_database WHERE starts_with(datname, $1)`, s.Cases.DatabaseName(""))
+	if err != nil {
+		return nil, err
+	}
+	dbs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	var dirs []string
+	for _, x := range []struct{ kind, root string }{{"cases", s.Cases.Root},
+		{"collections", s.legacyRoot("collections")}, {"collectors", s.legacyRoot("collectors")}} {
 		entries, err := os.ReadDir(x.root)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, err
-		}
-		rows, err := s.DB.Query(ctx, `SELECT id FROM `+x.table)
-		if err != nil {
-			return nil, err
-		}
-		ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-		if err != nil {
-			return nil, err
-		}
-		known := map[string]bool{}
-		for _, id := range ids {
-			known[strconv.FormatInt(id, 10)] = true
 		}
 		for _, e := range entries {
-			if _, err := strconv.ParseInt(e.Name(), 10, 64); err == nil && e.IsDir() && !known[e.Name()] {
-				out = append(out, x.table+"/"+e.Name())
+			if e.IsDir() && (x.kind == "cases" || isNumber(e.Name())) {
+				dirs = append(dirs, x.kind+"/"+e.Name())
 			}
+		}
+	}
+	known := map[string]bool{}
+	legacy := false
+	rows, err = s.DB.Query(ctx, `SELECT uuid::text, state FROM cases`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var uuid, state string
+		if err := rows.Scan(&uuid, &state); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		known[s.Cases.DatabaseName(uuid)], known["cases/"+uuid] = true, true
+		legacy = legacy || state == cases.StateLegacy
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, n := range dbs {
+		if !known[n] && s.Cases.IsCaseDatabase(n) {
+			out = append(out, "database/"+n)
+		}
+	}
+	for _, n := range dirs {
+		// The former directories are still in use until every case is converted.
+		if !known[n] && (strings.HasPrefix(n, "cases/") || !legacy) {
+			out = append(out, n)
 		}
 	}
 	sort.Strings(out)
 	return out, nil
 }
 
-// EraseOrphans removes the directories reported by Orphans.
+// legacyRoot is where older versions kept collections and collectors.
+func (s *Service) legacyRoot(kind string) string {
+	return filepath.Join(filepath.Dir(s.Cases.Root), kind)
+}
+
+func isNumber(s string) bool {
+	_, err := strconv.ParseInt(s, 10, 64)
+	return err == nil
+}
+
+// EraseOrphans removes what Orphans reports.
 func (s *Service) EraseOrphans(ctx context.Context) ([]string, error) {
 	list, err := s.Orphans(ctx)
 	if err != nil {
 		return nil, err
 	}
-	roots := map[string]string{"collections": s.CollectionsDir, "collectors": s.CollectorsDir}
 	var errs []error
 	done := []string{}
 	for _, o := range list {
-		kind, id, _ := strings.Cut(o, "/")
-		if err := removeTree(filepath.Join(roots[kind], id)); err != nil {
+		kind, name, _ := strings.Cut(o, "/")
+		if kind == "database" {
+			_, err = s.DB.Exec(ctx, `DROP DATABASE IF EXISTS `+pgx.Identifier{name}.Sanitize()+` WITH (FORCE)`)
+		} else {
+			err = cases.RemoveTree(filepath.Join(s.legacyRoot(kind), name))
+		}
+		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
@@ -520,16 +665,12 @@ func (s *Service) EraseOrphans(ctx context.Context) ([]string, error) {
 	return done, errors.Join(errs...)
 }
 
-// Startup reports orphans and closes the uploads cut by the last shutdown.
-// It must run before the server accepts requests.
+// Startup reports the orphans.
 func (s *Service) Startup(ctx context.Context) {
-	if _, err := s.DB.Exec(ctx, `UPDATE collections SET status='failed', error='envoi interrompu par un arrêt du serveur' WHERE status='uploading'`); err != nil {
-		slog.Error("interrupted uploads", "err", err)
-	}
 	list, err := s.Orphans(ctx)
 	if err != nil {
-		slog.Error("orphan directories", "err", err)
+		slog.Error("orphans", "err", err)
 	} else if len(list) > 0 {
-		slog.Warn("directories without a collection or collector: erase them from the Cases page", "dirs", list)
+		slog.Warn("databases or directories without a case: erase them from the Cases page", "orphans", list)
 	}
 }

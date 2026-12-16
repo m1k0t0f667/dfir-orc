@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/hbriffaux/dfir-orc/backend/internal/auth"
+	"github.com/hbriffaux/dfir-orc/backend/internal/cases"
 	"github.com/hbriffaux/dfir-orc/backend/internal/httpx"
 	"github.com/hbriffaux/dfir-orc/backend/internal/purge"
 )
@@ -17,11 +18,22 @@ func (s *Server) requestDeletion(w http.ResponseWriter, r *http.Request, kind, c
 		return err
 	}
 	u := auth.FromContext(r.Context())
+	var c *cases.Case
+	if kind != purge.KindCase {
+		if c, err = s.Cases.ForItem(r.Context(), kind, id); err != nil {
+			return err
+		}
+	}
 	d, err := s.Purge.Request(r.Context(), kind, id, confirm, u.ID, u.Username)
 	if err != nil {
 		return err
 	}
-	auth.Audit(r.Context(), s.DB, kind+".delete", "", map[string]any{"id": id, "deletion": d.ID})
+	details := map[string]any{"id": id, "deletion": d.ID}
+	if c != nil {
+		s.Cases.Audit(r.Context(), c, kind+".delete", "", details)
+	} else {
+		auth.Audit(r.Context(), s.DB, kind+".delete", "", details)
+	}
 	httpx.JSON(w, http.StatusAccepted, d)
 	return nil
 }

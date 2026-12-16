@@ -4,9 +4,12 @@ package jobs
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
-	"runtime/debug"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,6 +21,7 @@ const (
 	KindCollectorBuild   = "collector.build"
 	KindCollectionIngest = "collection.ingest"
 	KindCollectionUnlock = "collection.unlock"
+	KindCollectionMove   = "collection.move"
 	KindAnalysisRun      = "analysis.run"
 	KindSourcesUpdate    = "sources.update"
 	KindSourcesCheck     = "sources.check"
@@ -28,13 +32,22 @@ const (
 	// most this many times, so a job that kills the process cannot put the
 	// container in a restart loop.
 	maxAttempts  = 3
-	pollInterval         = 2 * time.Second
+	pollInterval = 2 * time.Second
 )
 
 type Handler func(ctx context.Context, payload json.RawMessage) error
 
-// AbandonFunc records the failure of a job given up after repeated crashes
-// (e.g. marks its collection failed), since its handler never returned.
+// evidence are the jobs working on a case. Their errors may quote file names,
+// host names or indicators: the handler records them in the case, the queue
+// and the logs only say that the job failed (ADR 0021).
+var evidence = map[string]bool{KindCollectorBuild: true, KindCollectionIngest: true, KindCollectionUnlock: true,
+	KindCollectionMove: true, KindAnalysisRun: true}
+
+const evidenceError = "échec : détail dans le dossier"
+
+// AbandonFunc records the failure of a job whose handler never returned: it
+// panicked, or crashed the process repeatedly (e.g. marks its collection
+// failed).
 type AbandonFunc func(ctx context.Context, payload json.RawMessage, msg string)
 
 type Queue struct {
@@ -55,8 +68,8 @@ func (q *Queue) Handle(kind string, h Handler) {
 	q.handlers[kind] = h
 }
 
-// OnAbandon registers fn to run when a job of this kind is given up after
-// crashing the process maxAttempts times.
+// OnAbandon registers fn to run when a job of this kind panics, or is given
+// up after crashing the process maxAttempts times.
 func (q *Queue) OnAbandon(kind string, fn AbandonFunc) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -191,7 +204,22 @@ func (q *Queue) runOne(ctx context.Context) (bool, error) {
 	status, msg := "done", ""
 	if runErr != nil {
 		status, msg = "failed", runErr.Error()
-		slog.Error("job failed", "id", id, "kind", kind, "err", runErr)
+		var p panicError
+		if errors.As(runErr, &p) {
+			q.mu.RLock()
+			fn := q.abandon[kind]
+			q.mu.RUnlock()
+			if fn != nil {
+				fn(context.WithoutCancel(ctx), payload, "erreur interne : "+p.value)
+			}
+		}
+		if evidence[kind] {
+			msg = evidenceError
+			if p.stack != "" {
+				msg += "\n" + p.stack
+			}
+		}
+		slog.Error("job failed", "id", id, "kind", kind, "err", msg)
 	} else {
 		slog.Info("job done", "id", id, "kind", kind, "duration", time.Since(start).Round(time.Millisecond))
 	}
@@ -199,13 +227,33 @@ func (q *Queue) runOne(ctx context.Context) (bool, error) {
 	return true, err
 }
 
+// panicError is a panic of a handler. The stack holds no value, only code
+// locations and addresses.
+type panicError struct{ value, stack string }
+
+func (p panicError) Error() string { return "panic: " + p.value + "\n" + p.stack }
+
 func safeRun(ctx context.Context, h Handler, payload []byte) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("panic: %v\n%s", r, debug.Stack())
+			err = panicError{fmt.Sprint(r), panicStack()}
 		}
 	}()
 	return h(ctx, payload)
+}
+
+// panicStack lists the functions that led to the panic, without arguments.
+func panicStack() string {
+	pcs := make([]uintptr, 32)
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(4, pcs)])
+	var b strings.Builder
+	for {
+		f, more := frames.Next()
+		fmt.Fprintf(&b, "%s (%s:%d)\n", f.Function, filepath.Base(f.File), f.Line)
+		if !more {
+			return b.String()
+		}
+	}
 }
 
 type Job struct {

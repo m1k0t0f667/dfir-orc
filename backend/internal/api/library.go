@@ -7,9 +7,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"gopkg.in/yaml.v3"
 
 	"github.com/hbriffaux/dfir-orc/backend/internal/auth"
+	"github.com/hbriffaux/dfir-orc/backend/internal/cases"
 	"github.com/hbriffaux/dfir-orc/backend/internal/httpx"
 	"github.com/hbriffaux/dfir-orc/backend/internal/jobs"
 	"github.com/hbriffaux/dfir-orc/backend/internal/sealing"
@@ -167,8 +169,7 @@ type keyView struct {
 func (s *Server) listKeys(w http.ResponseWriter, r *http.Request) error {
 	// The private key itself is never returned by the API.
 	rows, err := s.DB.Query(r.Context(), `SELECT k.id, k.name, k.certificate, k.fingerprint, k.subject, k.not_after,
-		k.private_key <> '', COALESCE(u.username,''), k.created_at,
-		(SELECT count(*) FROM collectors c WHERE (c.options->'velociraptor'->>'encryption_key_id')::bigint = k.id)
+		k.private_key <> '', COALESCE(u.username,''), k.created_at
 		FROM encryption_keys k LEFT JOIN users u ON u.id=k.created_by ORDER BY k.name`)
 	if err != nil {
 		return err
@@ -178,13 +179,34 @@ func (s *Server) listKeys(w http.ResponseWriter, r *http.Request) error {
 	for rows.Next() {
 		var k keyView
 		if err := rows.Scan(&k.ID, &k.Name, &k.Certificate, &k.Fingerprint, &k.Subject, &k.NotAfter, &k.HasPrivateKey,
-			&k.CreatedBy, &k.CreatedAt, &k.InUse); err != nil {
+			&k.CreatedBy, &k.CreatedAt); err != nil {
 			return err
 		}
 		out = append(out, k)
 	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	used, err := gather(r.Context(), s.Cases, "", func(ctx context.Context, c *cases.Case) ([]int64, error) {
+		rows, err := c.DB.Query(ctx, `SELECT (options->'velociraptor'->>'encryption_key_id')::bigint FROM collectors
+			WHERE options->'velociraptor' ? 'encryption_key_id'`)
+		if err != nil {
+			return nil, err
+		}
+		return pgx.CollectRows(rows, pgx.RowTo[int64])
+	})
+	if err != nil {
+		return err
+	}
+	for i := range out {
+		for _, id := range used {
+			if id == out[i].ID {
+				out[i].InUse++
+			}
+		}
+	}
 	httpx.JSON(w, http.StatusOK, out)
-	return rows.Err()
+	return nil
 }
 
 func (s *Server) createKey(w http.ResponseWriter, r *http.Request) error {

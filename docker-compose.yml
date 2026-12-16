@@ -20,6 +20,9 @@ services:
       - log_min_error_statement=panic
       - -c
       - log_error_verbosity=terse
+      # Every open case has its own database, hence its own connections.
+      - -c
+      - max_connections=200
     logging: &logs
       driver: json-file
       options:

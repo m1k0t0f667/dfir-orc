@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/hbriffaux/dfir-orc/backend/internal/auth"
@@ -180,24 +181,40 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+type auditRow struct {
+	ID        int64          `json:"id"`
+	Username  string         `json:"username"`
+	Action    string         `json:"action"`
+	Target    string         `json:"target"`
+	Details   map[string]any `json:"details"`
+	CreatedAt time.Time      `json:"created_at"`
+}
+
+// listAudit is the log of the platform. Actions on a case only show numbers
+// here: their details are in the log of the case.
 func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) error {
-	rows, err := s.DB.Query(r.Context(), `SELECT a.id, COALESCE(u.username, ''), a.action, a.target, a.details, a.created_at
-		FROM audit_log a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT $1`, httpx.QueryInt(r, "limit", 200, 1000))
+	return writeAudit(w, r, s.DB, "users")
+}
+
+// caseAudit is the detailed log of a case, erased with it.
+func (s *Server) caseAudit(w http.ResponseWriter, r *http.Request) error {
+	c, err := s.pathCase(r)
+	if err != nil {
+		return err
+	}
+	return writeAudit(w, r, c.DB, "people")
+}
+
+func writeAudit(w http.ResponseWriter, r *http.Request, db *pgxpool.Pool, names string) error {
+	rows, err := db.Query(r.Context(), `SELECT a.id, COALESCE(u.username, ''), a.action, a.target, a.details, a.created_at
+		FROM audit_log a LEFT JOIN `+names+` u ON u.id=a.user_id ORDER BY a.id DESC LIMIT $1`, httpx.QueryInt(r, "limit", 200, 1000))
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	type entry struct {
-		ID        int64          `json:"id"`
-		Username  string         `json:"username"`
-		Action    string         `json:"action"`
-		Target    string         `json:"target"`
-		Details   map[string]any `json:"details"`
-		CreatedAt time.Time      `json:"created_at"`
-	}
-	out := []entry{}
+	out := []auditRow{}
 	for rows.Next() {
-		var e entry
+		var e auditRow
 		if err := rows.Scan(&e.ID, &e.Username, &e.Action, &e.Target, &e.Details, &e.CreatedAt); err != nil {
 			return err
 		}

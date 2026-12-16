@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hbriffaux/dfir-orc/backend/internal/casestest"
 	"github.com/hbriffaux/dfir-orc/backend/internal/jobs"
 )
 
@@ -120,15 +121,17 @@ func TestApplyUnlock(t *testing.T) {
 }
 
 func TestIntegrationUnlock(t *testing.T) {
-	pool := testDB(t)
+	mgr := casestest.New(t)
 	ctx := context.Background()
-	mustExec(t, pool, `TRUNCATE users, cases, collections, jobs RESTART IDENTITY CASCADE`)
+	c := casestest.Case(t, mgr, "h")
+	pool := c.DB
 	rel := "ORC_W_host_Detail/GetThis_Protected.7z"
 	meta, _ := json.Marshal(map[string]any{"protected_archives": []string{rel}})
-	id := mustInt(t, pool, `INSERT INTO collections (name, original_filename, status, format, meta) VALUES ('h','h.7z','extracting','orc',$1) RETURNING id`, meta)
-	svc := &Service{DB: pool, Q: jobs.New(pool), Root: t.TempDir()}
-	writeFile(t, filepath.Join(svc.FilesDir(id), rel), "pw:s3cret")
-	pwFile := filepath.Join(svc.UploadDir(id), UnlockPasswordFile)
+	id := casestest.Collection(t, mgr, c, "h")
+	mustExec(t, pool, `UPDATE collections SET status='extracting', format='orc', meta=$2 WHERE id=$1`, id, meta)
+	svc := &Service{DB: mgr.DB, Cases: mgr, Q: jobs.New(mgr.DB)}
+	writeFile(t, filepath.Join(c.FilesDir(id), rel), "pw:s3cret")
+	pwFile := filepath.Join(c.UploadDir(id), UnlockPasswordFile)
 	payload, _ := json.Marshal(UnlockPayload{CollectionID: id})
 
 	state := func() (string, map[string]any) {
@@ -167,7 +170,7 @@ func TestIntegrationUnlock(t *testing.T) {
 	if n := mustInt(t, pool, `SELECT count(*) FROM analysis_runs WHERE collection_id=$1 AND status='queued'`, id); n != int64(len(PrimaryEngines)) {
 		t.Fatalf("analyses relancées : %d", n)
 	}
-	if n := mustInt(t, pool, `SELECT count(*) FROM jobs WHERE payload::text LIKE '%s3cret%'`); n != 0 {
+	if n := mustInt(t, mgr.DB, `SELECT count(*) FROM jobs WHERE payload::text LIKE '%s3cret%'`); n != 0 {
 		t.Fatal("mot de passe présent dans une tâche")
 	}
 

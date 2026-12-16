@@ -33,8 +33,7 @@ export function DeleteCaseDialog({ c, onClose, onDone }: { c: Case; onClose: () 
           arrêtées.
         </p>
         <p className="muted small">
-          Les rapports et fichiers déjà téléchargés ne sont pas concernés, ni les IOC et règles communs à toute la plateforme. Les autres dossiers
-          peuvent répondre lentement pendant le nettoyage de la base.
+          Les rapports et fichiers déjà téléchargés ne sont pas concernés, ni les IOC et règles communs à toute la plateforme.
         </p>
         <label className="field">
           <span>
@@ -55,10 +54,9 @@ const active = (d: Deletion) => d.status === "queued" || d.status === "running";
 export function DeletionsPanel() {
   const { can } = useAuth();
   const act = useAction();
-  const [round, setRound] = useState(0); // restarts the polling after a retry
   const { data, error, reload } = useLoad(
     () => api.get<{ items: Deletion[]; orphans: string[] }>("/deletions", { limit: 20 }),
-    [round],
+    [],
     { pollMs: 2000, pollWhile: (d) => d.items.some(active) },
   );
   if (error) return <ErrorNote error={error} />;
@@ -72,15 +70,16 @@ export function DeletionsPanel() {
       {data.orphans.length > 0 && (
         <div className="notice warn row">
           <span className="grow">
-            {data.orphans.length} répertoire{data.orphans.length > 1 ? "s" : ""} sans collecte ni collecteur sur le disque, laissé
-            {data.orphans.length > 1 ? "s" : ""} par une ancienne suppression.
+            {data.orphans.length > 1
+              ? `${data.orphans.length} répertoires ou bases ne correspondent plus à aucun dossier, laissés par une ancienne suppression.`
+              : "Un répertoire ou une base ne correspond plus à aucun dossier, laissé par une ancienne suppression."}
           </span>
           {can("admin") && (
             <button
               className="danger small"
               disabled={act.busy}
               onClick={() =>
-                window.confirm(`Effacer définitivement ces répertoires ?\n${data.orphans.slice(0, 20).join("\n")}`) &&
+                window.confirm(`Effacer définitivement ces répertoires et bases ?\n${data.orphans.slice(0, 20).join("\n")}`) &&
                 act.run(() => api.post("/deletions-actions/erase-orphans")).then(reload)
               }
             >
@@ -123,7 +122,7 @@ export function DeletionsPanel() {
                         className="small"
                         disabled={act.busy}
                         onClick={() =>
-                          act.run(() => api.post(`/deletions/${d.id}/retry`)).then(() => setRound((n) => n + 1))
+                          act.run(() => api.post(`/deletions/${d.id}/retry`)).then(reload)
                         }
                       >
                         Relancer

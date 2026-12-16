@@ -10,8 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/hbriffaux/dfir-orc/backend/internal/active"
 )
 
@@ -142,14 +140,16 @@ func (s *Service) unlock(ctx context.Context, raw json.RawMessage, ex extractor)
 	}
 	ctx, end := s.Active.Begin(ctx, active.Collection(p.CollectionID))
 	defer end()
-	pwFile := filepath.Join(s.UploadDir(p.CollectionID), UnlockPasswordFile)
+	c, err := s.collectionCase(ctx, p.CollectionID)
+	if err != nil || c == nil {
+		return err
+	}
+	pwFile := filepath.Join(c.UploadDir(p.CollectionID), UnlockPasswordFile)
 	pw, readErr := os.ReadFile(pwFile)
 	_ = os.Remove(pwFile)
 
 	var metaRaw []byte
-	if err := s.DB.QueryRow(ctx, `SELECT meta FROM collections WHERE id=$1 AND deleting_at IS NULL`, p.CollectionID).Scan(&metaRaw); errors.Is(err, pgx.ErrNoRows) {
-		return nil // deleted meanwhile
-	} else if err != nil {
+	if err := c.DB.QueryRow(ctx, `SELECT meta FROM collections WHERE id=$1`, p.CollectionID).Scan(&metaRaw); err != nil {
 		return err
 	}
 	meta := map[string]any{}
@@ -157,7 +157,6 @@ func (s *Service) unlock(ctx context.Context, raw json.RawMessage, ex extractor)
 	locked := ProtectedArchives(meta)
 
 	var done []string
-	var err error
 	switch {
 	case readErr != nil:
 		err = errors.New("mot de passe absent : relancez le déverrouillage")
@@ -165,19 +164,19 @@ func (s *Service) unlock(ctx context.Context, raw json.RawMessage, ex extractor)
 		err = errors.New("aucune archive protégée")
 	default:
 		if err = s.diskGuard(); err == nil {
-			done, err = unlockArchives(ctx, s.FilesDir(p.CollectionID), locked, string(pw), ex, &extractStats{})
+			done, err = unlockArchives(ctx, c.FilesDir(p.CollectionID), locked, string(pw), ex, &extractStats{})
 		}
 	}
 	applyUnlock(meta, locked, done, err)
 
 	b, _ := json.Marshal(meta)
-	if _, uerr := s.DB.Exec(context.WithoutCancel(ctx), `UPDATE collections SET status='ready', meta=$2 WHERE id=$1`, p.CollectionID, b); uerr != nil {
+	if _, uerr := c.DB.Exec(context.WithoutCancel(ctx), `UPDATE collections SET status='ready', meta=$2 WHERE id=$1`, p.CollectionID, b); uerr != nil {
 		return uerr
 	}
 	if len(done) == 0 {
 		return nil // outcome shown on the collection; retrying would not help
 	}
-	_, serr := s.Start(ctx, p.CollectionID, PrimaryEngines, p.UserID)
+	_, serr := s.Start(ctx, c, p.CollectionID, PrimaryEngines, p.UserID)
 	return serr
 }
 

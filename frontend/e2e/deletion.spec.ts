@@ -63,9 +63,9 @@ test("une suppression incomplète donne sa cause, se relance, puis livre son pro
   await expect(row.getByRole("link", { name: "Procès-verbal" })).toHaveAttribute("href", "/api/deletions/7/report");
 });
 
-test("les répertoires orphelins ne s'effacent qu'après confirmation", async ({ page }) => {
+test("les répertoires et bases orphelins ne s'effacent qu'après confirmation", async ({ page }) => {
   await mockApi(page);
-  const state = await deletions(page, [], ["collections/999"]);
+  const state = await deletions(page, [], ["collections/999", "database/dfirlab_case_x"]);
   let erased = 0;
   await page.route("**/api/deletions-actions/erase-orphans", (r) => {
     erased++;
@@ -79,7 +79,7 @@ test("les répertoires orphelins ne s'effacent qu'après confirmation", async ({
   expect(erased).toBe(0);
   page.once("dialog", (d) => (expect(d.message()).toContain("collections/999"), d.accept()));
   await erase.click();
-  await expect(page.getByText("sans collecte ni collecteur")).toHaveCount(0);
+  await expect(page.getByText("ne correspondent plus à aucun dossier")).toHaveCount(0);
   expect(erased).toBe(1);
 });
 

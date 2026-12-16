@@ -10,17 +10,11 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/hbriffaux/dfir-orc/backend/internal/analysis"
 	"github.com/hbriffaux/dfir-orc/backend/internal/auth"
-	"github.com/hbriffaux/dfir-orc/backend/internal/config"
-	"github.com/hbriffaux/dfir-orc/backend/internal/db"
-	"github.com/hbriffaux/dfir-orc/backend/internal/jobs"
-	"github.com/hbriffaux/dfir-orc/backend/internal/sources"
+	"github.com/hbriffaux/dfir-orc/backend/internal/casestest"
 )
 
 const sigmaWeb = `title: ToolShell maison
@@ -49,37 +43,18 @@ level: medium
 //
 //	DFIRLAB_TEST_DB=postgres://postgres:test@127.0.0.1:55432/t go test ./internal/api -run IntegrationSigma -v
 func TestIntegrationSigmaRules(t *testing.T) {
-	url := os.Getenv("DFIRLAB_TEST_DB")
-	if url == "" {
-		t.Skip("set DFIRLAB_TEST_DB to run database tests")
-	}
 	ctx := context.Background()
-	pool, err := db.Open(ctx, url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	if err := db.Migrate(ctx, pool); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(ctx, `TRUNCATE users, cases, collections, sigma_rules, jobs, audit_log RESTART IDENTITY CASCADE`); err != nil {
-		t.Fatal(err)
-	}
+	m := casestest.New(t)
 	hash, _ := auth.HashPassword("motdepasse-test")
-	if _, err := pool.Exec(ctx, `INSERT INTO users (username, password_hash, role) VALUES ('ana',$1,'analyst')`, hash); err != nil {
-		t.Fatal(err)
-	}
-	var collID int64
-	if err := pool.QueryRow(ctx, `INSERT INTO collections (name, original_filename, hostname, status) VALUES ('sp01','a.7z','SP01','ready') RETURNING id`).Scan(&collID); err != nil {
-		t.Fatal(err)
-	}
+	casestest.User(t, m, "ana", hash, "analyst")
+	ca := casestest.Case(t, m, "web")
+	collID, pool := casestest.Collection(t, m, ca, "SP01"), ca.DB
 	if _, err := pool.Exec(ctx, `INSERT INTO analysis_runs (collection_id, engine, status, source_versions) VALUES
 		($1,'weblogs','done','{}'), ($1,'chainsaw','done','{}'), ($1,'timeline','done','{}')`, collID); err != nil {
 		t.Fatal(err)
 	}
 
-	svc := &analysis.Service{DB: pool, Q: jobs.New(pool), Root: t.TempDir(), Reg: sources.NewRegistry(pool, nil, t.TempDir(), "")}
-	srv := &Server{Cfg: &config.Config{}, DB: pool, Auth: &auth.Service{DB: pool, TTL: time.Hour}, Analysis: svc, Q: svc.Q}
+	srv := testServer(t, m)
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 	jar, _ := cookiejar.New(nil)
@@ -170,7 +145,7 @@ func TestIntegrationSigmaRules(t *testing.T) {
 	}
 
 	// The weblogs and chainsaw results are now outdated, not the timeline.
-	out, err := svc.Outdated(ctx, collID)
+	out, err := srv.Analysis.Outdated(ctx, ca, collID)
 	if err != nil {
 		t.Fatal(err)
 	}

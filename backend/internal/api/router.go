@@ -11,6 +11,7 @@ import (
 
 	"github.com/hbriffaux/dfir-orc/backend/internal/analysis"
 	"github.com/hbriffaux/dfir-orc/backend/internal/auth"
+	"github.com/hbriffaux/dfir-orc/backend/internal/cases"
 	"github.com/hbriffaux/dfir-orc/backend/internal/config"
 	"github.com/hbriffaux/dfir-orc/backend/internal/httpx"
 	"github.com/hbriffaux/dfir-orc/backend/internal/jobs"
@@ -18,13 +19,14 @@ import (
 	"github.com/hbriffaux/dfir-orc/backend/internal/purge"
 	"github.com/hbriffaux/dfir-orc/backend/internal/settings"
 	"github.com/hbriffaux/dfir-orc/backend/internal/sources"
+	"github.com/hbriffaux/dfir-orc/backend/internal/transfer"
 	"github.com/hbriffaux/dfir-orc/backend/internal/uac"
 	"github.com/hbriffaux/dfir-orc/backend/internal/velo"
 )
 
 type Server struct {
 	Cfg      *config.Config
-	DB       *pgxpool.Pool
+	DB       *pgxpool.Pool // control database: no evidence in it
 	Auth     *auth.Service
 	Q        *jobs.Queue
 	Reg      *sources.Registry
@@ -34,6 +36,8 @@ type Server struct {
 	Analysis *analysis.Service
 	Settings *settings.Store
 	Purge    *purge.Service
+	Cases    *cases.Manager
+	Mover    *transfer.Mover
 }
 
 func (s *Server) Handler() http.Handler {
@@ -68,6 +72,7 @@ func (s *Server) Handler() http.Handler {
 	h("GET /api/cases/{case}/stack/fields", V, s.stackFields)
 	h("GET /api/cases/{case}/report", V, s.caseReport)
 	h("GET /api/cases/{case}/export", V, s.exportCase)
+	h("GET /api/cases/{case}/audit", A, s.caseAudit)
 
 	h("GET /api/deletions", R, s.listDeletions)
 	h("POST /api/deletions/{id}/retry", R, s.retryDeletion)

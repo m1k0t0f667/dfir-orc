@@ -63,6 +63,8 @@ function seedFindings(): Finding[] {
 
 export interface Mock {
   findings: Finding[];
+  cases: Case[];
+  collections: Collection[];
   /** Bodies sent by the page, in order. */
   sent: { method: string; path: string; body: any }[];
   /** Milliseconds to hold the answer to a request. */
@@ -71,7 +73,7 @@ export interface Mock {
 }
 
 export async function mockApi(page: Page, role: User["role"] = "admin"): Promise<Mock> {
-  const mock: Mock = { findings: seedFindings(), sent: [], delay: () => 0, fail: () => false };
+  const mock: Mock = { findings: seedFindings(), cases: [], collections: [], sent: [], delay: () => 0, fail: () => false };
   const suppressions: any[] = [];
   const cases: Case[] = [
     ["INC-2026-058 — Rançongiciel, Ateliers Morvan", "open", 5],
@@ -83,6 +85,8 @@ export async function mockApi(page: Page, role: User["role"] = "admin"): Promise
     name: name as string,
     description: i ? "" : "Chiffrement constaté le 4 décembre à 6 h sur le serveur de fichiers.",
     status: status as Case["status"],
+    state: "ready" as const,
+    state_error: "",
     created_by: "c.martel",
     created_at: "2026-12-04T07:42:00Z",
     collections: collections as number,
@@ -110,6 +114,7 @@ export async function mockApi(page: Page, role: User["role"] = "admin"): Promise
     active_runs: 0,
     runs: [],
   })) as Collection[];
+  Object.assign(mock, { cases, collections });
 
   const select = (path: string, q: URLSearchParams) => {
     const [, kind, id] = path.split("/");
@@ -136,7 +141,11 @@ export async function mockApi(page: Page, role: User["role"] = "admin"): Promise
     if (path === "/cases") return cases;
     if (/^\/cases\/\d+$/.test(path)) return cases.find((c) => c.id === Number(path.slice(7)));
     if (path === "/collections") return q.get("case_id") && q.get("case_id") !== "1" ? [] : collections;
-    if (/^\/collections\/\d+$/.test(path)) return collections.find((c) => c.id === Number(path.slice(13)));
+    if (/^\/collections\/\d+$/.test(path)) {
+      const c = collections.find((c) => c.id === Number(path.slice(13)));
+      if (c && method === "PATCH" && body.case_id) c.status = "moving";
+      return c;
+    }
     if (path === "/deletions") return { items: [], orphans: [] };
     if (path === "/users/directory") return USERS.map((username, i) => ({ id: i + 1, username }));
     if (path === "/dashboard")
@@ -166,6 +175,8 @@ export async function mockApi(page: Page, role: User["role"] = "admin"): Promise
       return [...groups.values()].sort((a, b) => ORDER.indexOf(a.severity) - ORDER.indexOf(b.severity));
     }
     if (path === "/findings/triage") {
+      // Finding numbers are only unique within a case.
+      if (body.finding_ids && !body.case_id && !body.collection_id) return undefined;
       const hit = mock.findings.filter((f) =>
         body.finding_ids
           ? body.finding_ids.includes(f.id)
