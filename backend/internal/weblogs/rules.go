@@ -16,5 +16,12 @@ type RuleFile = logfiles.RuleFile
 
 func PlatformRules() []RuleFile { return logfiles.EmbeddedRules(platformRules) }
 
-// PlatformRulesVersion fingerprints the embedded rules.
-func PlatformRulesVersion() string { return logfiles.RulesVersion(PlatformRules()) }
+// parserVersion changes when the engine reads or reports something new, so
+// that existing passes are marked as to be re-run. 2: IIS native and NCSA
+// formats, ANSI logs, IIS configuration coverage (ADR 0026).
+const parserVersion = "2"
+
+// PlatformRulesVersion fingerprints the embedded rules and the parser.
+func PlatformRulesVersion() string {
+	return logfiles.RulesVersion(append(PlatformRules(), RuleFile{Name: "parser", Data: []byte(parserVersion)}))
+}

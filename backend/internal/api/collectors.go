@@ -44,6 +44,10 @@ type orcOptions struct {
 	// collect the IIS logs of those days, selected by file name.
 	IISLogsFrom string `json:"iis_logs_from,omitempty"`
 	IISLogsTo   string `json:"iis_logs_to,omitempty"`
+	// IISWebConfOff leaves out the archive that reads the IIS configuration
+	// on the server and collects the directories it declares (on by
+	// default, ADR 0026).
+	IISWebConfOff bool `json:"iis_webconf_off,omitempty"`
 }
 
 // iisLogs converts and checks the IIS log options.
@@ -366,7 +370,8 @@ func (s *Server) BuildCollector(ctx context.Context, raw json.RawMessage) error 
 		if err != nil {
 			return fail(err)
 		}
-		req := orc.BuildRequest{Selection: opts.Selection, IISExtended: opts.IISExtended, IISLogs: iisLogs}
+		req := orc.BuildRequest{Selection: opts.Selection, IISExtended: opts.IISExtended, IISLogs: iisLogs,
+			WebConf: !opts.IISWebConfOff}
 		if opts.YaraMode == "library" && len(opts.YaraRuleIDs) > 0 {
 			rules, err := s.yaraContent(ctx, opts.YaraRuleIDs)
 			if err != nil {

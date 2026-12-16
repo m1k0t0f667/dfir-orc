@@ -126,6 +126,7 @@ func serve(ctx context.Context) error {
 	}
 	veloSvc := velo.New(reg, cfg.Path("velociraptor"))
 	orcSvc := orc.New(reg, cfg.Path("orc"))
+	orcSvc.WinToolsDir = cfg.WinToolsDir
 	uacSvc := uac.New(reg)
 	yara := analysis.NewYara(pool, reg, cfg.Path("yara"))
 	an := &analysis.Service{DB: pool, Cases: cs, Reg: reg, Q: queue, Yara: yara, MinFreeBytes: cfg.MinFreeBytes,

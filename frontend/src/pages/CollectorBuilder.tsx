@@ -408,6 +408,8 @@ function OrcBuilder({ onSubmit, busy }: { onSubmit: (opts: object) => void; busy
   const [yaraMode, setYaraMode] = useState<"default" | "library">("default");
   const [yaraIds, setYaraIds] = useState<number[]>([]);
   const [iis, setIis] = useState(false);
+  // Archive reading the IIS configuration on the server (ADR 0026): on by default.
+  const [webConf, setWebConf] = useState(true);
   // Stock IIS_log sample (GetThis_Default): no size cap by default, optional
   // date interval applied to the log file names.
   const [iisUnlimited, setIisUnlimited] = useState(true);
@@ -525,6 +527,19 @@ function OrcBuilder({ onSubmit, busy }: { onSubmit: (opts: object) => void; busy
               )}
             </span>
           </label>
+          <label className="check">
+            <input type="checkbox" checked={webConf} onChange={(e) => setWebConf(e.target.checked)} />
+            <span>
+              <b>Lire la configuration IIS sur le serveur</b>
+              <div className="muted small">
+                Le collecteur lit applicationHost.config (configuration partagée comprise) et le registre de HTTP.sys sur le serveur, puis collecte
+                les dossiers qu'ils déclarent : journaux de chaque site (y compris hors d'inetpub, aux formats IIS, NCSA, ANSI ou binaire), journaux
+                FTP, HTTPERR, traces des requêtes en échec et pages des sites (web shells). Le rapport de lecture signale à l'analyse une
+                journalisation coupée, envoyée vers ETW ou un dossier non collectable (partage réseau, ReFS). Sans effet sur un poste sans IIS.
+                Ajoute l'outil dfirlab-webconf.exe, non signé, au collecteur.
+              </div>
+            </span>
+          </label>
           <div className="stack-s">
             <b>Journaux IIS (u_ex*.log)</b>
             <label className="check">
@@ -621,6 +636,7 @@ function OrcBuilder({ onSubmit, busy }: { onSubmit: (opts: object) => void; busy
                 iis_logs_unlimited: iisUnlimited,
                 iis_logs_from: iisFrom || undefined,
                 iis_logs_to: iisTo || undefined,
+                iis_webconf_off: webConf ? undefined : true,
               },
             })
           }

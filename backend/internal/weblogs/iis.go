@@ -3,6 +3,7 @@ package weblogs
 import (
 	"bufio"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,14 +16,26 @@ const (
 	ServerHTTPErr = "httperr" // HTTP.sys error logs (HTTPERR\httperr*.log)
 )
 
+// IIS log formats (LogFile.Format).
+const (
+	FormatW3C  = "w3c"
+	FormatIIS  = "iis"  // IIS native format (u_in*.log), local time
+	FormatNCSA = "ncsa" // NCSA common log format (u_nc*.log)
+)
+
 var (
 	// u_ex261201.log, u_ex26120110.log (hourly), u_ex261201_x.log
-	// (custom fields), u_in / u_nc (IIS and NCSA formats under UTF-8).
-	reIISUtf8 = regexp.MustCompile(`(?i)^u_(ex|in|nc)\d{4,}.*\.log(\.gz)?$`)
-	// ex261201.log: W3C logs without the UTF-8 prefix (older servers).
-	reIISAnsi = regexp.MustCompile(`(?i)^ex\d{6,}.*\.log(\.gz)?$`)
+	// (custom fields), u_in / u_nc (IIS and NCSA formats under UTF-8),
+	// u_extend1.log (size-based rollover).
+	reIISUtf8 = regexp.MustCompile(`(?i)^u_(ex|in|nc)(\d{4,}|tend\d+).*\.log(\.gz)?$`)
+	// ex261201.log: logs without the UTF-8 prefix (logInUTF8=false).
+	reIISAnsi = regexp.MustCompile(`(?i)^(ex|in|nc)(\d{6,}|tend\d+).*\.log(\.gz)?$`)
 	reHTTPErr = regexp.MustCompile(`(?i)^httperr\d+\.log(\.gz)?$`)
 )
+
+// webConfSample is the GetThis sample of the logs collected from the
+// directories the IIS configuration declares (dfirlab-webconf).
+const webConfSample = "dfirlab_webconf_logs"
 
 // iisLog reports whether a file is an IIS or HTTP.sys log, from its original
 // name (DFIR-ORC renames collected files) and its path.
@@ -35,10 +48,89 @@ func iisLog(lowerRel, origName string) (server string, ok bool) {
 		return ServerHTTPErr, true
 	case reIISUtf8.MatchString(origName):
 		return ServerIIS, true
-	case reIISAnsi.MatchString(origName) && strings.Contains(lowerRel, "w3svc"):
+	case reIISAnsi.MatchString(origName) && (strings.Contains(lowerRel, "w3svc") || strings.Contains(lowerRel, webConfSample)):
 		return ServerIIS, true
 	}
 	return "", false
+}
+
+// iisFormat returns the format of an IIS log from its first lines, empty
+// when it is not one IIS writes.
+func iisFormat(path, server string) string {
+	if isW3C(path) {
+		return FormatW3C
+	}
+	if server != ServerIIS {
+		return ""
+	}
+	rc, err := logfiles.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer rc.Close()
+	sc := bufio.NewScanner(rc)
+	sc.Buffer(make([]byte, 64<<10), 1<<20)
+	for i := 0; i < 8 && sc.Scan(); i++ {
+		line := strings.TrimSpace(strings.TrimPrefix(sc.Text(), "\ufeff"))
+		if line == "" {
+			continue
+		}
+		switch {
+		case parseIISNative(line) != nil:
+			return FormatIIS
+		case ParseAccess(line) != nil:
+			return FormatNCSA
+		}
+		return ""
+	}
+	return ""
+}
+
+// parseIISNative parses a line of the IIS native log format: comma
+// separated, local time, no header.
+//
+//	192.168.1.5, -, 12/01/26, 7:55:20, W3SVC2, WEB1, 10.0.0.4, 4502, 163, 3223, 200, 0, GET, /logo.gif, -,
+func parseIISNative(line string) *Event {
+	parts := strings.Split(line, ", ")
+	if len(parts) < 15 {
+		return nil
+	}
+	for i := range parts {
+		parts[i] = strings.TrimSpace(strings.TrimSuffix(parts[i], ","))
+	}
+	ts, ok := iisNativeTime(parts[2], parts[3])
+	if !ok {
+		return nil
+	}
+	f := map[string]string{
+		"c-ip": dash(parts[0]), "cs-username": dash(parts[1]), "s-sitename": dash(parts[4]),
+		"s-computername": dash(parts[5]), "s-ip": dash(parts[6]), "time-taken": dash(parts[7]),
+		"cs-bytes": dash(parts[8]), "sc-bytes": dash(parts[9]), "sc-status": dash(parts[10]),
+		"sc-win32-status": dash(parts[11]), "cs-method": dash(parts[12]),
+	}
+	if _, err := strconv.Atoi(f["sc-status"]); err != nil {
+		return nil
+	}
+	// Parameters may themselves contain ", ": they run to the end.
+	stem, query := dash(parts[13]), dash(strings.TrimSpace(strings.Join(parts[14:], ", ")))
+	target := stem
+	if query != "" {
+		target += "?" + query
+		f["uri-query-string"] = query
+	}
+	f["cs-uri-stem"], f["cs-uri"], f["cs-uri-query"] = stem, target, target
+	f["request"] = strings.TrimSpace(f["cs-method"] + " " + target)
+	// The IIS format is written in the server's local time.
+	return &Event{TS: ts, TZKnown: false, Fields: f}
+}
+
+func iisNativeTime(date, clock string) (time.Time, bool) {
+	for _, layout := range []string{"1/2/06 15:04:05", "1/2/2006 15:04:05"} {
+		if t, err := time.Parse(layout, date+" "+clock); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
 }
 
 // isW3C checks the header of a log: IIS and HTTP.sys write W3C extended

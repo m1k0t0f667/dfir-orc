@@ -30,7 +30,9 @@ COPY backend/ ./
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags="-s -w" -o /out/dfirlab ./cmd/dfirlab \
- && CGO_ENABLED=0 go build -trimpath -o /out/seeder ./cmd/dfirlab
+ && CGO_ENABLED=0 go build -trimpath -o /out/seeder ./cmd/dfirlab \
+ && CGO_ENABLED=0 GOOS=windows GOARCH=386 \
+    go build -trimpath -ldflags="-s -w" -o /out/wintools/dfirlab-webconf.exe ./cmd/dfirlab-webconf
 
 # ---------------------------------------------------------------- offline seed
 # Runs natively on the build platform and downloads the binaries matching
@@ -56,6 +58,7 @@ RUN apt-get update \
 COPY --from=build /out/dfirlab /usr/local/bin/dfirlab
 COPY --from=web /web/dist /app/web
 COPY --from=seed /seed /opt/dfirlab/seed
+COPY --from=build /out/wintools /opt/dfirlab/wintools
 ENV DATA_DIR=/data STATIC_DIR=/app/web SEED_DIR=/opt/dfirlab/seed LISTEN_ADDR=:8080 HOME=/data TMPDIR=/data/tmp
 USER dfirlab
 VOLUME ["/data"]

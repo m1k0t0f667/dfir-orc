@@ -18,6 +18,9 @@ type Service struct {
 	reg *sources.Registry
 	dir string
 	mu  sync.Mutex
+	// WinToolsDir holds the Windows tools DFIR Lab adds to the collectors
+	// (dfirlab-webconf.exe).
+	WinToolsDir string
 }
 
 func New(reg *sources.Registry, dir string) *Service { return &Service{reg: reg, dir: dir} }
@@ -133,6 +136,9 @@ type BuildRequest struct {
 	IISExtended bool `json:"-"`
 	// IISLogs tunes the stock IIS_log sample (size caps, date interval).
 	IISLogs IISLogOptions `json:"-"`
+	// WebConf adds the archive that reads the IIS configuration on the
+	// server and collects the directories it declares (ADR 0026).
+	WebConf bool `json:"-"`
 }
 
 type BuildResult struct {
@@ -180,13 +186,25 @@ func (s *Service) Build(ctx context.Context, req BuildRequest, outDir, baseName 
 	if err := req.IISLogs.Validate(); err != nil {
 		return nil, err
 	}
+	final := pruned
+	webConfTool := ""
+	if req.WebConf {
+		if p, err := webConfToolPath(s.WinToolsDir); err != nil {
+			fmt.Fprintf(&log, "lecture de la configuration IIS ignorée : %v\n", err)
+		} else if final, err = AddWebConfArchive(final, req.IISLogs); err != nil {
+			return nil, err
+		} else {
+			webConfTool = p
+			log.WriteString("archive " + WebConfArchiveKeyword + " ajoutée : lecture de la configuration IIS et collecte des dossiers qu'elle déclare\n")
+		}
+	}
 	var res []Resource
 	iisAdded, iisLogsFound := false, false
 	for _, f := range cs.embed.Files {
 		var data []byte
 		switch {
 		case f.Name == "WOLFLAUNCHER_CONFIG":
-			data = pruned
+			data = final
 		case strings.EqualFold(f.Name, "yara_rules") && strings.TrimSpace(req.YaraRules) != "":
 			data = []byte(req.YaraRules)
 		default:
@@ -231,10 +249,7 @@ func (s *Service) Build(ctx context.Context, req BuildRequest, outDir, baseName 
 	}
 	defer os.RemoveAll(work)
 	for _, a := range cs.embed.Archives {
-		staging := filepath.Join(work, a.Name)
-		if err := os.MkdirAll(staging, 0o755); err != nil {
-			return nil, err
-		}
+		files := map[string]string{}
 		var names []string
 		for _, f := range a.Files {
 			src, ok := tools[strings.ToLower(f.Name)]
@@ -242,33 +257,26 @@ func (s *Service) Build(ctx context.Context, req BuildRequest, outDir, baseName 
 				fmt.Fprintf(&log, "outil %s absent des sources : ignoré\n", f.Name)
 				continue
 			}
-			b, err := os.ReadFile(src)
-			if err != nil {
-				return nil, err
-			}
-			if err := os.WriteFile(filepath.Join(staging, f.Name), b, 0o644); err != nil {
-				return nil, err
-			}
+			files[f.Name] = src
 			names = append(names, f.Name)
 		}
 		if len(names) == 0 {
 			continue
 		}
-		arch := filepath.Join(work, a.Name+".7z")
-		args := append([]string{"a", "-t7z", "-mx=" + sevenZipLevel(a.Compression), "-bd", arch}, names...)
-		bin, err := sevenZip()
-		if err != nil {
-			return nil, err
-		}
-		if _, err := execx.Run(ctx, execx.Opts{Dir: staging}, bin, args...); err != nil {
-			return nil, err
-		}
-		b, err := os.ReadFile(arch)
+		b, err := make7z(ctx, work, a.Name, sevenZipLevel(a.Compression), names, files)
 		if err != nil {
 			return nil, err
 		}
 		res = append(res, binaryRes(a.Name, b))
 		fmt.Fprintf(&log, "archive BINARY/%s : %s\n", strings.ToUpper(a.Name), strings.Join(names, ", "))
+	}
+	if webConfTool != "" {
+		b, err := make7z(ctx, work, webConfArchive, "9", []string{WebConfTool}, map[string]string{WebConfTool: webConfTool})
+		if err != nil {
+			return nil, err
+		}
+		res = append(res, binaryRes(webConfArchive, b))
+		fmt.Fprintf(&log, "archive BINARY/%s : %s\n", strings.ToUpper(webConfArchive), WebConfTool)
 	}
 
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
@@ -284,7 +292,7 @@ func (s *Service) Build(ctx context.Context, req BuildRequest, outDir, baseName 
 	if err != nil {
 		return nil, fmt.Errorf("vérification du binaire : %w", err)
 	}
-	if string(got["BINARY/WOLFLAUNCHER_CONFIG"]) != string(pruned) {
+	if string(got["BINARY/WOLFLAUNCHER_CONFIG"]) != string(final) {
 		return nil, fmt.Errorf("vérification du binaire : configuration absente ou altérée")
 	}
 	versions := map[string]string{capsule.ID: capsule.Version}
@@ -295,6 +303,34 @@ func (s *Service) Build(ctx context.Context, req BuildRequest, outDir, baseName 
 		versions[k] = v
 	}
 	return &BuildResult{Path: out, FileName: fileName, Versions: versions, Log: log.String()}, nil
+}
+
+// make7z packs files (name -> source path) into a 7z archive and returns
+// its content.
+func make7z(ctx context.Context, work, name, level string, names []string, files map[string]string) ([]byte, error) {
+	staging := filepath.Join(work, name)
+	if err := os.MkdirAll(staging, 0o755); err != nil {
+		return nil, err
+	}
+	for _, n := range names {
+		b, err := os.ReadFile(files[n])
+		if err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(filepath.Join(staging, n), b, 0o644); err != nil {
+			return nil, err
+		}
+	}
+	arch := filepath.Join(work, name+".7z")
+	bin, err := sevenZip()
+	if err != nil {
+		return nil, err
+	}
+	args := append([]string{"a", "-t7z", "-mx=" + level, "-bd", arch}, names...)
+	if _, err := execx.Run(ctx, execx.Opts{Dir: staging}, bin, args...); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(arch)
 }
 
 func sevenZipLevel(c string) string {

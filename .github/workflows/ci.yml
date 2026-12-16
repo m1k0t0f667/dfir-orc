@@ -56,6 +56,10 @@ jobs:
           for t in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
             CGO_ENABLED=0 GOOS=${t%/*} GOARCH=${t#*/} go build -trimpath -o /dev/null ./cmd/dfirlab-mcp
           done
+      - name: Build the IIS configuration reader (windows/386, embedded in ORC collectors)
+        run: |
+          GOOS=windows GOARCH=386 go vet ./cmd/dfirlab-webconf
+          CGO_ENABLED=0 GOOS=windows GOARCH=386 go build -trimpath -o /dev/null ./cmd/dfirlab-webconf
 
   frontend:
     name: Frontend (React)
