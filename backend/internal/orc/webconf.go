@@ -18,9 +18,15 @@ const WebConfTool = "dfirlab-webconf.exe"
 const webConfArchive = "DFIRLab"
 
 // webConfGetThis is where WebConfTool writes the GetThis configuration the
-// next command runs (ORC expands %windir% in arguments). It is removed by
-// the last command of the archive.
-const webConfGetThis = `%windir%\Temp\DFIRLab_WebConf_GetThis.xml`
+// next command runs (ORC expands %windir% in the configuration path).
+// Windows\Temp lets any user create entries: the tool (re)creates the
+// directory with an ACL limited to SYSTEM and Administrators, so nobody
+// else can plant the file or a link in its place. The last command of the
+// archive removes the directory.
+const (
+	webConfDir     = `%windir%\Temp\DFIRLab_WebConf`
+	webConfGetThis = webConfDir + `\GetThis.xml`
+)
 
 // WebConfArchiveKeyword identifies the added archive in the configuration.
 const WebConfArchiveKeyword = "DFIRLab_WebConf"
@@ -68,7 +74,7 @@ func webConfArchiveXML(o IISLogOptions) string {
 
         <command keyword="WebConf_cleanup" queue="flush">
             <execute name="cmd.exe" run="%windir%\System32\cmd.exe" />
-            <argument>/c del /q "` + webConfGetThis + `"</argument>
+            <argument>/c rmdir /s /q "` + webConfDir + `"</argument>
             <output name="WebConf_cleanup.log" source="StdOutErr" />
         </command>
     </archive>

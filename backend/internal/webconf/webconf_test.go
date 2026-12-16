@@ -227,3 +227,28 @@ func TestSharedConfig(t *testing.T) {
 		t.Errorf("UNC : %q", got)
 	}
 }
+
+// The root web.config is read on local volumes only: reading one on a
+// share would make the server authenticate to it.
+func TestSiteWebConfigLocalOnly(t *testing.T) {
+	var read []string
+	e := env()
+	e.ReadFile = func(p string) ([]byte, error) {
+		read = append(read, p)
+		return []byte(`<configuration><system.webServer><httpLogging dontLog="true" /></system.webServer></configuration>`), nil
+	}
+	const cfg = `<configuration><system.applicationHost><sites>
+	  <site name="Local" id="1"><application path="/"><virtualDirectory path="/" physicalPath="D:\Sites\Local" /></application></site>
+	  <site name="Partage" id="2"><application path="/"><virtualDirectory path="/" physicalPath="\\fs01\web" /></application></site>
+	</sites></system.applicationHost></configuration>`
+	r, err := Analyze(e, []byte(cfg), "applicationHost.config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(read) != 1 || read[0] != `D:\Sites\Local\web.config` {
+		t.Errorf("fichiers lus : %v", read)
+	}
+	if !r.Sites[0].DontLog || r.Sites[1].DontLog {
+		t.Errorf("dontLog : %v %v", r.Sites[0].DontLog, r.Sites[1].DontLog)
+	}
+}

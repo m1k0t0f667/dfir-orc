@@ -3,9 +3,12 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -55,4 +58,54 @@ func fsType(vol string) string {
 		return ""
 	}
 	return windows.UTF16ToString(name)
+}
+
+// privateDirSDDL: owner Administrators, full control for SYSTEM and
+// Administrators only, not inherited from Windows\Temp.
+const privateDirSDDL = "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+
+// writePrivateFile writes p in a directory only SYSTEM and Administrators
+// can modify. Its parent (Windows\Temp) lets any user create entries: an
+// existing directory or file of the same name, or a link, is moved aside
+// rather than trusted, then the directory is created with a restrictive
+// ACL and the file with exclusive creation.
+func writePrivateFile(p string, b []byte) error {
+	dir := filepath.Dir(p)
+	if err := moveAside(dir); err != nil {
+		return err
+	}
+	sd, err := windows.SecurityDescriptorFromString(privateDirSDDL)
+	if err != nil {
+		return err
+	}
+	name, err := windows.UTF16PtrFromString(dir)
+	if err != nil {
+		return err
+	}
+	sa := &windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: sd}
+	if err := windows.CreateDirectory(name, sa); err != nil {
+		return fmt.Errorf("création de %s : %w", dir, err)
+	}
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(b); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// moveAside renames an existing entry (directory, file or reparse point)
+// out of the way. Renaming a link moves the link, not its target.
+func moveAside(p string) error {
+	if _, err := os.Lstat(p); os.IsNotExist(err) {
+		return nil
+	}
+	aside := fmt.Sprintf("%s.old-%d", p, time.Now().UnixNano())
+	if err := os.Rename(p, aside); err != nil {
+		return fmt.Errorf("%s existe déjà et ne peut pas être écarté : %w", p, err)
+	}
+	return nil
 }

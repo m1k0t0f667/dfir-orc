@@ -10,3 +10,5 @@ func inetsrvConfigDir() string { return `C:\Windows\System32\inetsrv\config` }
 func httpErrSettings() (string, bool, bool) { return "", true, false }
 
 func fsType(string) string { return "" }
+
+func writePrivateFile(p string, b []byte) error { return writeFile(p, b) }

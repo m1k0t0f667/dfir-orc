@@ -56,7 +56,7 @@ func main() {
 	r.Host, _ = os.Hostname()
 
 	cfg := r.GetThisConfig(o)
-	if err := writeFile(expandWin(args["getthis"]), cfg); err != nil {
+	if err := writePrivateFile(expandWin(args["getthis"]), cfg); err != nil {
 		fmt.Fprintln(os.Stderr, "configuration GetThis :", err)
 		os.Exit(1)
 	}

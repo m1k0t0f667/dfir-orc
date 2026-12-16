@@ -32,7 +32,14 @@ configuration du serveur au moment de le construire.
 - Le constructeur ajoute à la fin de `ORC_config.xml` une archive optionnelle
   `DFIRLab_WebConf` : l'outil, puis `GetThis /config=%windir%\Temp\…` (ORC
   étend les variables d'environnement du chemin de configuration), puis la
-  suppression du fichier. `concurrency="1"` et `queue="flush"` les enchaînent.
+  suppression du dossier. `concurrency="1"` et `queue="flush"` les enchaînent.
+  `Windows\Temp` laisse tout utilisateur y créer des entrées : l'outil écarte
+  ce qui porte déjà le nom du dossier (lien compris), le recrée avec une ACL
+  réservée à SYSTEM et aux administrateurs, et crée le fichier en exclusif.
+- Le `web.config` racine d'un site n'est lu que sur un volume local : lu sur
+  un partage, il ferait s'authentifier le compte machine auprès du serveur
+  distant. La configuration partagée (`redirection.config`) est lue là où IIS
+  la lit déjà.
   L'option est cochée par défaut (`iis_webconf_off` pour la retirer).
 - Les journaux `u_ex*` restent collectés par l'échantillon `IIS_log` de la
   configuration de base (tous les volumes NTFS) : l'outil prend les autres

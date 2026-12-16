@@ -335,8 +335,10 @@ func Analyze(env Env, appHost []byte, appHostPath string) (*Report, error) {
 			s.Apps = append(s.Apps, app)
 		}
 		// The root web.config of the site may turn logging off too.
+		// Only on local NTFS volumes: reading a web.config on a share would
+		// make the server authenticate to it with its machine account.
 		if env.ReadFile != nil {
-			if root := s.rootPath(); root != "" {
+			if root := s.rootPath(); root != "" && local(env, root) {
 				if b, err := env.ReadFile(joinWin(root, "web.config")); err == nil {
 					if wc, err := parseXML(b); err == nil {
 						if hl := wc.path("configuration/system.webServer/httpLogging"); hl != nil {
@@ -368,6 +370,11 @@ func Analyze(env Env, appHost []byte, appHostPath string) (*Report, error) {
 	r.HTTPErr = HTTPErr{Directory: `%SystemRoot%\System32\LogFiles`, Source: "default", Enabled: true}
 	r.HTTPErr.Resolved = joinWin(env.Resolve(r.HTTPErr.Directory), "HTTPERR")
 	return r, nil
+}
+
+func local(env Env, p string) bool {
+	ok, _ := env.collectable(p)
+	return ok
 }
 
 // SetHTTPErr records the HTTP.sys error log settings read from the

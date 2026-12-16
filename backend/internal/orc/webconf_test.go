@@ -43,8 +43,9 @@ func TestAddWebConfArchive(t *testing.T) {
 	s := string(out)
 	for _, want := range []string{
 		`run="7z:#DFIRLab|dfirlab-webconf.exe"`,
-		`/getthis=%windir%\Temp\DFIRLab_WebConf_GetThis.xml /unlimited /from=2026-12-01</argument>`,
-		`/config=%windir%\Temp\DFIRLab_WebConf_GetThis.xml `,
+		`/getthis=%windir%\Temp\DFIRLab_WebConf\GetThis.xml /unlimited /from=2026-12-01</argument>`,
+		`/config=%windir%\Temp\DFIRLab_WebConf\GetThis.xml `,
+		`rmdir /s /q "%windir%\Temp\DFIRLab_WebConf"`,
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("absent : %s", want)
