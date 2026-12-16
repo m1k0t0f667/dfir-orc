@@ -180,7 +180,7 @@ Les artefacts dérivés sont reconstruits automatiquement : catalogue Velocirapt
 
 ### Utilisateurs
 
-Rôles **lecteur**, **analyste**, **administrateur** ; sessions en base, cookie `HttpOnly`/`SameSite=Strict`, protection CSRF par en-tête, journal d'audit.
+Rôles intégrés **lecteur**, **analyste**, **administrateur**, et rôles personnalisés composés de permissions (Utilisateurs → Rôles, [ADR 0023](docs/adr/0023-roles-et-permissions.md)) ; sessions en base, cookie `HttpOnly`/`SameSite=Strict`, protection CSRF par en-tête, journal d'audit.
 
 ## Architecture
 

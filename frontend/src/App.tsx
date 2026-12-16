@@ -147,12 +147,12 @@ function Shell() {
             element={
               <Zone
                 label="Administration"
-                pages={can("admin") ? [["/jobs", "Tâches"], ["/users", "Utilisateurs"]] : [["/jobs", "Tâches"]]}
+                pages={can("users.manage") ? [["/jobs", "Tâches"], ["/users", "Utilisateurs"]] : [["/jobs", "Tâches"]]}
               />
             }
           >
             <Route path="/jobs" element={<JobsPage />} />
-            <Route path="/users" element={can("admin") ? <UsersPage /> : <Navigate to="/" />} />
+            <Route path="/users" element={can("users.manage") ? <UsersPage /> : <Navigate to="/" />} />
           </Route>
           <Route path="*" element={<Navigate to="/" />} />
         </Routes>

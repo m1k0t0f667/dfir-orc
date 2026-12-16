@@ -164,7 +164,7 @@ func (s *Server) getCollector(w http.ResponseWriter, r *http.Request) error {
 
 // redactCollectors hides the collection encryption password from viewers.
 func redactCollectors(r *http.Request, rows []collectorRow) {
-	if auth.FromContext(r.Context()).Can(auth.RoleAnalyst) {
+	if auth.FromContext(r.Context()).Can(auth.PermSecretsRead) {
 		return
 	}
 	for i := range rows {

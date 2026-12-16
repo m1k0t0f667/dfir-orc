@@ -80,7 +80,7 @@ export default function Collectors() {
             À lancer sur les machines à investiguer. L'archive produite s'importe dans <Link to="/collections">Collectes</Link>.
           </p>
         </div>
-        {can("analyst") && (
+        {can("collectors.write") && (
           <Link className="btn primary spacer" to="/collectors/new">
             Créer un collecteur
           </Link>
@@ -188,12 +188,12 @@ export function CollectorDetail() {
           </p>
         </div>
         <div className="spacer row">
-          {c.status === "ready" && can("analyst") && (
+          {c.status === "ready" && can("collectors.write") && (
             <a className="btn primary" href={`/api/collectors/${c.id}/download`}>
               Télécharger
             </a>
           )}
-          {can("analyst") && c.tool === "velociraptor" && (
+          {can("collectors.write") && c.tool === "velociraptor" && (
             <a
               className="btn"
               href={`/api/collectors/${c.id}/velociraptor-export`}
@@ -203,12 +203,12 @@ export function CollectorDetail() {
               Export serveur Velociraptor
             </a>
           )}
-          {can("analyst") && !busy(c.status) && (
+          {can("collectors.write") && !busy(c.status) && (
             <button onClick={() => act.run(() => api.post(`/collectors/${c.id}/rebuild`)).then(reload)}>
               Regénérer avec les versions actuelles
             </button>
           )}
-          {can("analyst") && (
+          {can("collectors.write") && (
             <button
               className="danger"
               onClick={() =>

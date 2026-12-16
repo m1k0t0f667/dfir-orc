@@ -209,8 +209,8 @@ export default function FindingsPanel({ scope, hosts, head }: { scope: FindingSc
       End: inList && (() => go(count - 1)),
       Enter: inList && (() => setOpen(true)),
       "/": () => search.current?.select(),
-      x: list && can("analyst") && !!curFinding && (() => toggle(curFinding.id)),
-      " ": inList && list && can("analyst") && !!curFinding && (() => toggle(curFinding.id)),
+      x: list && can("findings.triage") && !!curFinding && (() => toggle(curFinding.id)),
+      " ": inList && list && can("findings.triage") && !!curFinding && (() => toggle(curFinding.id)),
       Escape: open ? () => setOpen(false) : selected.size > 0 && (() => setSelected(new Set())),
     };
     const run = keys[e.key.length === 1 ? e.key.toLowerCase() : e.key];
@@ -368,7 +368,7 @@ export default function FindingsPanel({ scope, hosts, head }: { scope: FindingSc
         )}
         <ErrorNote error={act.error} />
         <div className={`f-cols ${shape}`} aria-hidden={!list}>
-          {list && can("analyst") && (
+          {list && can("findings.triage") && (
             <input
               type="checkbox"
               aria-label="Tout sélectionner sur cette page"
@@ -446,7 +446,7 @@ export default function FindingsPanel({ scope, hosts, head }: { scope: FindingSc
                         setOpen(true);
                       }}
                     >
-                      {can("analyst") && (
+                      {can("findings.triage") && (
                         <input
                           type="checkbox"
                           tabIndex={-1}
@@ -523,7 +523,7 @@ export default function FindingsPanel({ scope, hosts, head }: { scope: FindingSc
           {!message && !missing && (
             <span className="keys" aria-hidden="true">
               <kbd>J</kbd> <kbd>K</kbd> parcourir
-              {list && can("analyst") && (
+              {list && can("findings.triage") && (
                 <>
                   <kbd>X</kbd> sélectionner
                 </>

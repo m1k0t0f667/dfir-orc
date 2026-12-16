@@ -226,7 +226,7 @@ export default function SigmaPage() {
             modification marque les analyses concernées « à relancer ».
           </p>
         </div>
-        {can("analyst") && (
+        {can("library.write") && (
           <div className="spacer row">
             {!!rules.data?.length && (
               <a className="btn" href="/api/sigma-rules/export" download>
@@ -289,7 +289,7 @@ export default function SigmaPage() {
                           <input
                             type="checkbox"
                             aria-label="Active"
-                            disabled={!can("analyst")}
+                            disabled={!can("library.write")}
                             checked={r.enabled}
                             onChange={(e) => act.run(() => api.patch(`/sigma-rules/${r.id}`, { enabled: e.target.checked })).then(rules.reload)}
                           />
@@ -299,7 +299,7 @@ export default function SigmaPage() {
                           <div className="muted">{r.created_by}</div>
                         </td>
                         <td className="nowrap">
-                          {can("analyst") && (
+                          {can("library.write") && (
                             <>
                               <button className="small" onClick={() => setEditing(r)}>
                                 Modifier

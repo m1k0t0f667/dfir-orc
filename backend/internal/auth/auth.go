@@ -1,4 +1,4 @@
-// Package auth implements users, roles and cookie sessions.
+// Package auth implements users, roles, permissions and cookie sessions.
 package auth
 
 import (
@@ -9,6 +9,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,31 +21,74 @@ import (
 )
 
 const (
-	RoleAdmin   = "admin"
-	RoleAnalyst = "analyst"
-	RoleViewer  = "viewer"
-
 	cookieName = "dfirlab_session"
 	// CSRFHeader must be present on every state-changing request. Browsers
 	// cannot add it cross-origin without a CORS preflight, which we never allow.
 	CSRFHeader = "X-Requested-With"
 )
 
-var roleRank = map[string]int{RoleViewer: 1, RoleAnalyst: 2, RoleAdmin: 3}
-
-func ValidRole(r string) bool { _, ok := roleRank[r]; return ok }
-
 type User struct {
 	ID          int64      `json:"id"`
 	Username    string     `json:"username"`
 	Role        string     `json:"role"`
+	RoleLabel   string     `json:"role_label"`
 	Disabled    bool       `json:"disabled"`
 	CreatedAt   time.Time  `json:"created_at"`
 	LastLoginAt *time.Time `json:"last_login_at"`
+	// Permissions of the session user only: every permission when the
+	// role has them all.
+	Permissions []string `json:"permissions,omitempty"`
+	all         bool
 }
 
-// Can reports whether the user has at least the given role.
-func (u *User) Can(role string) bool { return u != nil && roleRank[u.Role] >= roleRank[role] }
+// Can reports whether the user holds the permission.
+func (u *User) Can(perm string) bool {
+	return u != nil && (u.all || slices.Contains(u.Permissions, perm))
+}
+
+// CanGrant reports whether the user may give a role with these permissions:
+// nobody hands out more than they hold.
+func (u *User) CanGrant(all bool, perms []string) bool {
+	if u == nil {
+		return false
+	}
+	if u.all {
+		return true
+	}
+	return !all && containsAll(u.Permissions, perms)
+}
+
+// UserColumns selects a user and its role from "users u JOIN roles r".
+const UserColumns = `u.id, u.username, u.role, r.label, u.disabled, u.created_at, u.last_login_at, r.all_permissions, r.permissions`
+
+// ScanUser reads the columns of UserColumns.
+func ScanUser(row pgx.Row, u *User) error {
+	if err := row.Scan(&u.ID, &u.Username, &u.Role, &u.RoleLabel, &u.Disabled, &u.CreatedAt, &u.LastLoginAt, &u.all, &u.Permissions); err != nil {
+		return err
+	}
+	if u.all {
+		u.Permissions = AllPermissions()
+	}
+	return nil
+}
+
+// EnsureRoles writes the built-in roles, as defined by this version.
+func (s *Service) EnsureRoles(ctx context.Context) error {
+	for _, r := range BuiltinRoles {
+		perms := r.Perms
+		if perms == nil {
+			perms = []string{}
+		}
+		if _, err := s.DB.Exec(ctx, `INSERT INTO roles (name, label, description, builtin, all_permissions, permissions)
+			VALUES ($1,$2,$3,true,$4,$5)
+			ON CONFLICT (name) DO UPDATE SET label=EXCLUDED.label, description=EXCLUDED.description, builtin=true,
+				all_permissions=EXCLUDED.all_permissions, permissions=EXCLUDED.permissions, updated_at=now()`,
+			r.Name, r.Label, r.Description, r.All, perms); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 type Service struct {
 	DB     *pgxpool.Pool
@@ -110,9 +154,11 @@ func (s *Service) Login(ctx context.Context, w http.ResponseWriter, username, pa
 		u    User
 		hash string
 	)
-	err := s.DB.QueryRow(ctx, `SELECT id, username, role, disabled, created_at, last_login_at, password_hash
-		FROM users WHERE username=$1`, strings.TrimSpace(username)).
-		Scan(&u.ID, &u.Username, &u.Role, &u.Disabled, &u.CreatedAt, &u.LastLoginAt, &hash)
+	err := s.DB.QueryRow(ctx, `SELECT password_hash FROM users WHERE username=$1`, strings.TrimSpace(username)).Scan(&hash)
+	if err == nil {
+		err = ScanUser(s.DB.QueryRow(ctx, `SELECT `+UserColumns+` FROM users u JOIN roles r ON r.name=u.role
+			WHERE u.username=$1`, strings.TrimSpace(username)), &u)
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Constant-ish time: still run bcrypt.
 		_ = bcrypt.CompareHashAndPassword([]byte("$2a$12$0000000000000000000000000000000000000000000000000000."), []byte(password))
@@ -156,10 +202,9 @@ func (s *Service) userFromRequest(r *http.Request) (*User, error) {
 		return nil, nil
 	}
 	var u User
-	err = s.DB.QueryRow(r.Context(), `SELECT u.id, u.username, u.role, u.disabled, u.created_at, u.last_login_at
-		FROM sessions s JOIN users u ON u.id=s.user_id
-		WHERE s.token_hash=$1 AND s.expires_at > now() AND NOT u.disabled`, tokenHash(c.Value)).
-		Scan(&u.ID, &u.Username, &u.Role, &u.Disabled, &u.CreatedAt, &u.LastLoginAt)
+	err = ScanUser(s.DB.QueryRow(r.Context(), `SELECT `+UserColumns+`
+		FROM sessions s JOIN users u ON u.id=s.user_id JOIN roles r ON r.name=u.role
+		WHERE s.token_hash=$1 AND s.expires_at > now() AND NOT u.disabled`, tokenHash(c.Value)), &u)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -186,14 +231,15 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 	})
 }
 
-// Require wraps a handler so it only runs for users with at least role.
-func Require(role string, h httpx.HandlerFunc) http.Handler {
+// Require wraps a handler so it only runs for users holding perm; any
+// signed-in user when perm is "".
+func Require(perm string, h httpx.HandlerFunc) http.Handler {
 	return httpx.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		u := FromContext(r.Context())
 		if u == nil {
 			return httpx.ErrUnauthorized
 		}
-		if !u.Can(role) {
+		if perm != "" && !u.Can(perm) {
 			return httpx.ErrForbidden
 		}
 		return h(w, r)

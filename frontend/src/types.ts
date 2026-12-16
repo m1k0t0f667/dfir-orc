@@ -1,12 +1,56 @@
-export type Role = "admin" | "analyst" | "viewer";
+/** Permissions fixed by the server (internal/auth/perms.go). */
+export type Perm =
+  | "case.read"
+  | "case.update"
+  | "case.delete"
+  | "case.audit"
+  | "collections.write"
+  | "collectors.write"
+  | "evidence.download"
+  | "secrets.read"
+  | "findings.triage"
+  | "iocs.write"
+  | "cases.create"
+  | "library.write"
+  | "library.tools"
+  | "global.write"
+  | "deletions.manage"
+  | "cases.purge"
+  | "sources.manage"
+  | "keys.manage"
+  | "settings.manage"
+  | "users.manage"
+  | "audit.read";
 
 export interface User {
   id: number;
   username: string;
-  role: Role;
+  /** Name of the role; role_label is what people read. */
+  role: string;
+  role_label: string;
   disabled: boolean;
   created_at: string;
   last_login_at: string | null;
+  /** Only for the signed-in user. */
+  permissions?: Perm[];
+}
+
+export interface PermissionDef {
+  id: Perm;
+  scope: "platform" | "case";
+  label: string;
+  text: string;
+}
+
+export interface RoleDef {
+  name: string;
+  label: string;
+  description: string;
+  builtin: boolean;
+  all_permissions: boolean;
+  permissions: Perm[];
+  users: number;
+  updated_at: string;
 }
 
 export type Severity = "critical" | "high" | "medium" | "low" | "informational";

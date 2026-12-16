@@ -8,7 +8,6 @@ import { Icon, IconName } from "./icons";
 import { Menu } from "./Menu";
 import { useLoad } from "./ui";
 
-const roleLabel = { admin: "Administrateur", analyst: "Analyste", viewer: "Lecteur" };
 
 /** "INC-2026-042 — poste comptabilité" reads better on two lines. */
 function splitName(name: string): [string, string] {
@@ -153,7 +152,7 @@ function Sidebar({ onPassword, onNavigate }: { onPassword: () => void; onNavigat
           Règles et sources
         </Item>
         <Item to="/jobs" icon="admin" active={under("/jobs", "/users")}>
-          {can("admin") ? "Administration" : "Tâches"}
+          {can("users.manage") ? "Administration" : "Tâches"}
         </Item>
         <Menu
           className="me"
@@ -165,7 +164,7 @@ function Sidebar({ onPassword, onNavigate }: { onPassword: () => void; onNavigat
           ]}
         >
           <span className="ellipsis">{user?.username}</span>
-          <span className="muted small">{user && roleLabel[user.role]}</span>
+          <span className="muted small">{user?.role_label}</span>
         </Menu>
       </div>
     </nav>

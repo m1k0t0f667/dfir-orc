@@ -101,7 +101,7 @@ export default function YaraPage() {
             collecteur DFIR-ORC.
           </p>
         </div>
-        {can("analyst") && (
+        {can("library.write") && (
           <button className="primary spacer" onClick={() => setEditing("new")}>
             Nouvelle règle
           </button>
@@ -164,7 +164,7 @@ export default function YaraPage() {
                       <input
                         type="checkbox"
                         aria-label="Active"
-                        disabled={!can("analyst")}
+                        disabled={!can("library.write")}
                         checked={r.enabled}
                         onChange={(e) =>
                           act.run(() => api.put(`/yara-rules/${r.id}`, { ...r, enabled: e.target.checked })).then(rules.reload)
@@ -176,7 +176,7 @@ export default function YaraPage() {
                       <div className="muted">{r.created_by}</div>
                     </td>
                     <td className="nowrap">
-                      {can("analyst") && (
+                      {can("library.write") && (
                         <>
                           <button className="small" onClick={() => setEditing(r)}>
                             Modifier

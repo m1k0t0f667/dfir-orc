@@ -269,7 +269,7 @@ export function FindingDetail({
           <Icon n="down" />
         </button>
         <span className="spacer" />
-        {can("analyst") && (
+        {can("findings.triage") && (
           <Menu label="Actions de la règle" items={[{ label: "Masquer cette règle…", onSelect: () => onMask(current?.host ?? "") }]}>
             <Icon n="more" />
           </Menu>
@@ -324,7 +324,7 @@ export function FindingDetail({
           </div>
         )}
       </div>
-      {can("analyst") && (
+      {can("findings.triage") && (
         <footer className="triage">
           <div className="segmented" role="group" aria-label="Portée du tri">
             <button className={view.wide ? "on" : ""} aria-pressed={view.wide} onClick={() => setView({ ...view, wide: true })}>
