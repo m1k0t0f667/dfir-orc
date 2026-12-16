@@ -76,6 +76,8 @@ var legacyRoutes = map[string]string{
 	"GET /api/collections/{id}/artifacts":                  "V",
 	"GET /api/collections/{id}/http/requests":              "V",
 	"GET /api/collections/{id}/http/stats":                 "V",
+	"GET /api/collections/{id}/processes":                  "V",
+	"GET /api/collections/{id}/processes/{proc}/tree":      "V",
 	"GET /api/collections/{id}/files":                      "V",
 	"GET /api/collections/{id}/files/download":             "R",
 	"GET /api/collector-profiles":                          "V",

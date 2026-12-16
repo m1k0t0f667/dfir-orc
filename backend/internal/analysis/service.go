@@ -39,11 +39,11 @@ const (
 	EngineMemory    = "memory"
 )
 
-var Engines = []string{EngineTimeline, EngineHayabusa, EngineChainsaw, EngineYara, EngineWebLogs, EngineLinuxLogs, EngineMemory, EngineIOC}
+var Engines = []string{EngineTimeline, EngineHayabusa, EngineChainsaw, EngineYara, EngineWebLogs, EngineLinuxLogs, EngineMemory, EngineProcesses, EngineIOC}
 
 // PrimaryEngines run on the collection itself. The IOC engine reads their
 // output and is chained after each of them (ADR 0011).
-var PrimaryEngines = []string{EngineTimeline, EngineHayabusa, EngineChainsaw, EngineYara, EngineWebLogs, EngineLinuxLogs, EngineMemory}
+var PrimaryEngines = []string{EngineTimeline, EngineHayabusa, EngineChainsaw, EngineYara, EngineWebLogs, EngineLinuxLogs, EngineMemory, EngineProcesses}
 
 // EngineRoles lists the sources an engine depends on: when one of them gets
 // a new version, results produced by that engine are outdated.
@@ -460,6 +460,18 @@ func (s *Service) Run(ctx context.Context, raw json.RawMessage) error {
 				_, _ = c.DB.Exec(ctx, `UPDATE collections SET hostname=$2 WHERE id=$1 AND hostname=''`, collID, h)
 			}
 		}
+	case EngineProcesses:
+		findings := newFindingWriter(ctx, c.DB, collID, p.RunID, engine)
+		var skip string
+		stats, skip, err = runProcesses(ctx, c.DB, collID, p.RunID, dir, host, findings, &log)
+		if ferr := findings.flush(); err == nil {
+			err = ferr
+		}
+		versions["parser"] = processesParser
+		if err == nil && skip != "" {
+			_, _ = c.DB.Exec(ctx, `DELETE FROM processes WHERE collection_id=$1`, collID)
+			return s.finishSkipped(ctx, c, p.RunID, versions, skip)
+		}
 	case EngineIOC:
 		var list []IOC
 		if list, err = ApplicableIOCs(ctx, c.DB); err != nil {
@@ -507,6 +519,7 @@ func (s *Service) finish(ctx context.Context, c *cases.Case, runID, collID int64
 		_, _ = c.DB.Exec(ctx, `DELETE FROM findings WHERE run_id=$1`, runID)
 		_, _ = c.DB.Exec(ctx, `DELETE FROM events WHERE run_id=$1`, runID)
 		_, _ = c.DB.Exec(ctx, `DELETE FROM http_requests WHERE run_id=$1`, runID)
+		_, _ = c.DB.Exec(ctx, `DELETE FROM processes WHERE run_id=$1`, runID)
 		_, err := c.DB.Exec(ctx, `UPDATE analysis_runs SET status='failed', error=$2, source_versions=$3, stats=$4, log=$5, finished_at=now() WHERE id=$1`,
 			runID, pgText(runErr.Error()), v, st, log)
 		if err != nil {
@@ -527,7 +540,16 @@ func (s *Service) finish(ctx context.Context, c *cases.Case, runID, collID int64
 	if engine == EngineWebLogs {
 		_, _ = c.DB.Exec(ctx, `DELETE FROM http_requests WHERE collection_id=$1 AND run_id<>$2`, collID, runID)
 	}
+	if engine == EngineProcesses {
+		_, _ = c.DB.Exec(ctx, `DELETE FROM processes WHERE collection_id=$1 AND run_id<>$2`, collID, runID)
+	}
 	s.Cases.Touch(c.ID)
+	// The process trees include the process lists found in memory.
+	if engine == EngineMemory {
+		if _, err := s.Start(ctx, c, collID, []string{EngineProcesses}, nil); err != nil {
+			slog.Error("chain processes engine", "collection", collID, "err", err)
+		}
+	}
 	// New events or findings: hunt the IOCs in them again.
 	if engine != EngineIOC {
 		s.ChainIOC(ctx, c, collID)
