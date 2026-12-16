@@ -108,6 +108,7 @@ const builtin: Record<string, Perm[]> = { viewer, analyst, lead, admin };
 export async function mockApi(page: Page, role: "admin" | "analyst" | "viewer" = "admin"): Promise<Mock> {
   const mock: Mock = { findings: seedFindings(), cases: [], collections: [], sent: [], delay: () => 0, fail: () => false };
   const suppressions: any[] = [];
+  const tokens: any[] = [];
   const members: Record<number, Member[]> = {};
   const cases: Case[] = [
     ["INC-2026-058 — Rançongiciel, Ateliers Morvan", "open", 5],
@@ -176,6 +177,19 @@ export async function mockApi(page: Page, role: "admin" | "analyst" | "viewer" =
   const answer = (method: string, path: string, q: URLSearchParams, body: any): unknown => {
     if (path === "/auth/me") return { id: 1, username: USERS[0], role, role_label: role, permissions: builtin[role], has_password: true, sso: false, role_from_groups: false };
     if (path === "/auth/config") return { oidc: null, local: "on" };
+    if (path === "/tokens") {
+      if (method === "POST") {
+        const t = { id: tokens.length + 1, user_id: 1, username: USERS[0], name: body.name, prefix: "dfl_AbCdEf", role: body.role ?? null,
+          role_label: body.role ?? null, created_at: "2026-12-16T10:00:00Z", expires_at: "2027-01-15T10:00:00Z", last_used_at: null, expired: false };
+        tokens.push(t);
+        return { token: "dfl_AbCdEf-secret-montre-une-fois", info: t };
+      }
+      return { tokens, max_days: 90, roles: [{ name: "viewer", label: "Lecteur" }, { name: "analyst", label: "Analyste" }] };
+    }
+    if (/^\/tokens\/\d+$/.test(path) && method === "DELETE") {
+      tokens.splice(tokens.findIndex((t) => t.id === Number(path.slice(8))), 1);
+      return {};
+    }
     if (path === "/cases") return cases;
     if (/^\/cases\/\d+$/.test(path)) return cases.find((c) => c.id === Number(path.slice(7)));
     if (path === "/collections") return q.get("case_id") && q.get("case_id") !== "1" ? [] : collections;

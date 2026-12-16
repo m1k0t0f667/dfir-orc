@@ -145,7 +145,7 @@ func session(t *testing.T, api *fakeAPI, dl string) *mcp.ClientSession {
 	t.Helper()
 	ts := httptest.NewServer(api.handler(t))
 	t.Cleanup(ts.Close)
-	c, err := NewClient(ts.URL, "analyste", "secret")
+	c, err := NewClient(ts.URL, "", "analyste", "secret")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +271,7 @@ func TestBadCredentialsReported(t *testing.T) {
 	api := &fakeAPI{}
 	ts := httptest.NewServer(api.handler(t))
 	defer ts.Close()
-	c, _ := NewClient(ts.URL, "analyste", "wrong")
+	c, _ := NewClient(ts.URL, "", "analyste", "wrong")
 	var out any
 	err := c.JSON(context.Background(), "GET", "/cases", nil, nil, &out)
 	if err == nil || !strings.Contains(err.Error(), "identifiants invalides") {
@@ -313,5 +313,43 @@ func TestBuildUACCollector(t *testing.T) {
 	r := call(t, cs, "build_collector", map[string]any{"uac_profile": "full", "case_id": 4})
 	if r["tool"] != "uac" || r["name"] != "uac-full" || r["case_id"] != float64(4) || r["options"] != nil {
 		t.Fatalf("collecteur UAC : %v", r)
+	}
+}
+
+// With an API token, no sign-in: the token goes with every request, and a
+// refused token is reported as such.
+func TestAPIToken(t *testing.T) {
+	var logins int
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/auth/login" {
+			logins++
+		}
+		if r.Header.Get("Authorization") != "Bearer dfl_bon" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`[{"id":1}]`))
+	}))
+	defer ts.Close()
+	if _, err := NewClient(ts.URL, "pas-un-jeton", "", ""); err == nil {
+		t.Error("token without its prefix accepted")
+	}
+	if _, err := NewClient(ts.URL, "", "", ""); err == nil {
+		t.Error("no credentials accepted")
+	}
+	c, err := NewClient(ts.URL, "dfl_bon", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []map[string]any
+	if err := c.JSON(context.Background(), "GET", "/cases", nil, nil, &out); err != nil || len(out) != 1 {
+		t.Fatalf("%v %v", out, err)
+	}
+	c, _ = NewClient(ts.URL, "dfl_revoque", "", "")
+	if err := c.JSON(context.Background(), "GET", "/cases", nil, nil, &out); err == nil || !strings.Contains(err.Error(), "jeton d'API refusé") {
+		t.Errorf("err=%v", err)
+	}
+	if logins != 0 {
+		t.Errorf("%d sign-ins with a token", logins)
 	}
 }

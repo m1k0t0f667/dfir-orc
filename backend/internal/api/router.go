@@ -73,6 +73,10 @@ func (s *Server) routes(h func(pattern, perm string, fn httpx.HandlerFunc)) {
 	const signedIn = ""
 	h("GET /api/auth/me", signedIn, s.me)
 	h("POST /api/auth/password", signedIn, s.changePassword)
+	h("GET /api/tokens", signedIn, s.listMyTokens)
+	h("POST /api/tokens", signedIn, s.createToken)
+	h("DELETE /api/tokens/{id}", signedIn, s.revokeToken)
+	h("GET /api/tokens/all", auth.PermUsersManage, s.listAllTokens)
 
 	h("GET /api/users", auth.PermUsersManage, s.listUsers)
 	h("POST /api/users", auth.PermUsersManage, s.createUser)

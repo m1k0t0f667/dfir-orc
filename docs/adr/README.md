@@ -49,3 +49,4 @@ d'implémentation n'en a pas besoin.
 | [0022](0022-dossier-espace-de-travail.md) | Le dossier comme espace de travail dans l'interface | Acceptée |
 | [0023](0023-roles-et-permissions.md) | Rôles personnalisables et permissions | Acceptée |
 | [0024](0024-connexion-entra-id.md) | Connexion par Microsoft Entra ID (OpenID Connect) | Acceptée |
+| [0025](0025-jetons-api.md) | Jetons d'API pour le client MCP et les scripts | Acceptée |

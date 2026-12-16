@@ -5,6 +5,7 @@ import { api } from "./api";
 import { Frame, Zone } from "./components/Shell";
 import { ErrorNote, Modal, useAction, useLoad } from "./components/ui";
 import { WorkspaceProvider } from "./workspace";
+import { TokensDialog } from "./components/Tokens";
 import { AuthConfig } from "./types";
 import Dashboard from "./pages/Dashboard";
 import Cases, { CaseDetail } from "./pages/Cases";
@@ -145,9 +146,10 @@ function PasswordDialog({ onClose }: { onClose: () => void }) {
 function Shell() {
   const { can } = useAuth();
   const [pw, setPw] = useState(false);
+  const [tokens, setTokens] = useState(false);
   return (
     <WorkspaceProvider>
-      <Frame onPassword={() => setPw(true)}>
+      <Frame onPassword={() => setPw(true)} onTokens={() => setTokens(true)}>
         <Routes>
           <Route path="/" element={<Dashboard />} />
           <Route path="/cases" element={<Cases />} />
@@ -204,6 +206,7 @@ function Shell() {
         </Routes>
       </Frame>
       {pw && <PasswordDialog onClose={() => setPw(false)} />}
+      {tokens && <TokensDialog onClose={() => setTokens(false)} />}
     </WorkspaceProvider>
   );
 }

@@ -3,8 +3,11 @@
 // Environment:
 //
 //	DFIRLAB_URL               e.g. http://hadriens-macbook-pro-1:8080
-//	DFIRLAB_USERNAME          DFIR Lab account (an analyst account is enough)
-//	DFIRLAB_PASSWORD          its password
+//	DFIRLAB_TOKEN             API token (dfl_…), made in DFIR Lab: account
+//	                          menu, API tokens. The only way for an account
+//	                          of the identity provider.
+//	DFIRLAB_USERNAME          or: DFIR Lab account (an analyst is enough)
+//	DFIRLAB_PASSWORD          and its password
 //	DFIRLAB_MCP_DOWNLOAD_DIR  where downloaded files and collectors are saved
 //	                          (default: ~/Downloads/dfirlab)
 package main
@@ -31,7 +34,7 @@ func main() {
 		fmt.Println("dfirlab-mcp", mcpserver.Version)
 		return
 	}
-	client, err := mcpserver.NewClient(os.Getenv("DFIRLAB_URL"), os.Getenv("DFIRLAB_USERNAME"), os.Getenv("DFIRLAB_PASSWORD"))
+	client, err := mcpserver.NewClient(os.Getenv("DFIRLAB_URL"), os.Getenv("DFIRLAB_TOKEN"), os.Getenv("DFIRLAB_USERNAME"), os.Getenv("DFIRLAB_PASSWORD"))
 	if err != nil {
 		log.Fatalf("dfirlab-mcp : %v", err)
 	}

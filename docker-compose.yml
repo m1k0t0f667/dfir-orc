@@ -77,6 +77,8 @@ services:
       # Who signs in with a password: on, admin (break-glass, the default with
       # OIDC) or off.
       LOCAL_LOGIN: ${LOCAL_LOGIN:-}
+      # Longest life of an API token, in days (ADR 0025).
+      API_TOKEN_MAX_DAYS: ${API_TOKEN_MAX_DAYS:-90}
     ports:
       - "${LISTEN:-127.0.0.1:8080}:8080"
     volumes:

@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
+	"net"
 	"mime/multipart"
 	"net/http"
 	"net/http/cookiejar"
@@ -26,7 +28,9 @@ type Client struct {
 	base     *url.URL
 	username string
 	password string
-	http     *http.Client
+	// token: an API token (dfl_…), used instead of username and password.
+	token string
+	http  *http.Client
 
 	mu       sync.Mutex
 	loggedIn bool
@@ -39,17 +43,36 @@ type APIError struct {
 
 func (e *APIError) Error() string { return fmt.Sprintf("API %d : %s", e.Status, e.Message) }
 
-func NewClient(baseURL, username, password string) (*Client, error) {
+// NewClient signs in with an API token when one is given (the only way
+// for an account of the identity provider), else with a password.
+func NewClient(baseURL, token, username, password string) (*Client, error) {
 	u, err := url.Parse(strings.TrimRight(baseURL, "/"))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return nil, fmt.Errorf("DFIRLAB_URL invalide : %q", baseURL)
 	}
+	if token != "" {
+		if !strings.HasPrefix(token, "dfl_") {
+			return nil, errors.New("DFIRLAB_TOKEN invalide : un jeton d'API commence par dfl_")
+		}
+		if u.Scheme != "https" && !local(u.Hostname()) {
+			log.Printf("dfirlab-mcp : attention, le jeton d'API circule en clair (%s) ; utilisez https", u.Scheme)
+		}
+		return &Client{base: u, token: token, http: &http.Client{}}, nil
+	}
 	if username == "" || password == "" {
-		return nil, errors.New("DFIRLAB_USERNAME et DFIRLAB_PASSWORD sont requis")
+		return nil, errors.New("DFIRLAB_TOKEN, ou DFIRLAB_USERNAME et DFIRLAB_PASSWORD, sont requis")
 	}
 	jar, _ := cookiejar.New(nil)
 	return &Client{base: u, username: username, password: password,
 		http: &http.Client{Jar: jar, Timeout: 0}}, nil
+}
+
+func local(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func (c *Client) url(path string, q url.Values) string {
@@ -96,7 +119,7 @@ func decodeError(resp *http.Response) error {
 func (c *Client) do(ctx context.Context, newReq func() (*http.Request, error)) (*http.Response, error) {
 	for attempt := 0; attempt < 2; attempt++ {
 		c.mu.Lock()
-		if !c.loggedIn {
+		if !c.loggedIn && c.token == "" {
 			if err := c.login(ctx); err != nil {
 				c.mu.Unlock()
 				return nil, err
@@ -108,9 +131,16 @@ func (c *Client) do(ctx context.Context, newReq func() (*http.Request, error)) (
 			return nil, err
 		}
 		req.Header.Set("X-Requested-With", "dfirlab-mcp")
+		if c.token != "" {
+			req.Header.Set("Authorization", "Bearer "+c.token)
+		}
 		resp, err := c.http.Do(req)
 		if err != nil {
 			return nil, err
+		}
+		if resp.StatusCode == http.StatusUnauthorized && c.token != "" {
+			resp.Body.Close()
+			return nil, errors.New("jeton d'API refusé : expiré, révoqué, ou compte désactivé")
 		}
 		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
 			resp.Body.Close()
