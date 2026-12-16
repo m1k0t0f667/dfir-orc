@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../api";
-import { useAuth } from "../auth";
+import { useCan } from "../workspace";
 import { Empty, ErrorNote, Modal, fmtDate, useAction, useLoad } from "../components/ui";
 import { CollectorProfile, CustomArtifact, SealingKey } from "../types";
 
@@ -16,7 +16,7 @@ type ImportReport = {
 };
 
 function Profiles() {
-  const { can } = useAuth();
+  const can = useCan();
   const { data, error, reload } = useLoad(() => api.get<CollectorProfile[]>("/collector-profiles"), []);
   const act = useAction();
   const [report, setReport] = useState<ImportReport | null>(null);
@@ -246,7 +246,7 @@ function PrivateKeyDialog({ k, onClose, onDone }: { k: SealingKey; onClose: () =
 }
 
 function Keys() {
-  const { can } = useAuth();
+  const can = useCan();
   const { data, error, reload } = useLoad(() => api.get<SealingKey[]>("/encryption-keys"), []);
   const [adding, setAdding] = useState(false);
   const [privFor, setPrivFor] = useState<SealingKey | null>(null);
@@ -387,7 +387,7 @@ function ArtifactDialog({ a, onClose, onDone }: { a?: CustomArtifact; onClose: (
 }
 
 function Artifacts() {
-  const { can } = useAuth();
+  const can = useCan();
   const { data, error, reload } = useLoad(() => api.get<CustomArtifact[]>("/custom-artifacts"), []);
   const [editing, setEditing] = useState<CustomArtifact | "new" | null>(null);
   const act = useAction();

@@ -834,6 +834,7 @@ export default function CollectorBuilder() {
             </select>
           </label>
           <CaseSelect
+            perm="collectors.write"
             ref={caseSelect}
             value={caseId}
             onChange={(v) => {

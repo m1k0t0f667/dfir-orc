@@ -140,7 +140,7 @@ func (s *Server) listCollectors(w http.ResponseWriter, r *http.Request) error {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID > out[j].ID })
 	s.markOutdated(r.Context(), out)
-	redactCollectors(r, out)
+	s.redactCollectors(r, out)
 	httpx.JSON(w, http.StatusOK, out)
 	return nil
 }
@@ -157,17 +157,18 @@ func (s *Server) getCollector(w http.ResponseWriter, r *http.Request) error {
 	_ = c.DB.QueryRow(r.Context(), `SELECT log FROM collectors WHERE id=$1`, id).Scan(&k.Log)
 	list := []collectorRow{k}
 	s.markOutdated(r.Context(), list)
-	redactCollectors(r, list)
+	s.redactCollectors(r, list)
 	httpx.JSON(w, http.StatusOK, list[0])
 	return nil
 }
 
-// redactCollectors hides the collection encryption password from viewers.
-func redactCollectors(r *http.Request, rows []collectorRow) {
-	if auth.FromContext(r.Context()).Can(auth.PermSecretsRead) {
-		return
-	}
+// redactCollectors hides the collection encryption password from those who
+// cannot download the collector, which holds it anyway.
+func (s *Server) redactCollectors(r *http.Request, rows []collectorRow) {
 	for i := range rows {
+		if s.Cases.Can(r.Context(), rows[i].CaseID, auth.PermCollectorsWrite) {
+			continue
+		}
 		if v := rows[i].Options.Velociraptor; v != nil && v.Password != "" {
 			v.Password = "********"
 		}

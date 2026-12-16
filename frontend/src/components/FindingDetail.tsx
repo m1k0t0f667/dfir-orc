@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
-import { useAuth } from "../auth";
+import { useCan } from "../workspace";
 import { Finding, RuleSummary, TriageStatus } from "../types";
 import { Icon } from "./icons";
 import { Menu } from "./Menu";
@@ -233,7 +233,7 @@ export function FindingDetail({
   onMask: (host: string) => void;
   onList?: () => void;
 }) {
-  const { can } = useAuth();
+  const can = useCan();
   const key = JSON.stringify([rule.engine, rule.severity, rule.rule, filters]);
   const settled = useSettled(key, 90);
   const [saved, setSaved] = useState(0);

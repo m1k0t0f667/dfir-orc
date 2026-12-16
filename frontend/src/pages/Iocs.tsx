@@ -2,17 +2,20 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
+import { useCan } from "../workspace";
 import { Empty, ErrorNote, Modal, SevBadge, fmtDate, iocTypeLabel, sevLabel, useAction, useLoad } from "../components/ui";
 import { IOC_TYPES, Ioc, SEVERITIES } from "../types";
 
 /** IOC library (ADR 0011): a case's IOCs plus the global ones, or all. */
 export function IocPanel({ caseId, onPivot }: { caseId?: number; onPivot?: (value: string, type: string) => void }) {
-  const { can, user } = useAuth();
+  const can = useCan();
+  const { user } = useAuth();
   const [adding, setAdding] = useState(false);
   const [filter, setFilter] = useState("");
   const { data, error, reload } = useLoad(() => api.get<Ioc[]>("/iocs", { case_id: caseId }), [caseId]);
   const act = useAction();
-  const canEdit = (i: Ioc) => can("iocs.write") && (i.case_id !== null || can("global.write"));
+  // An IOC of a case follows the role in that case; a global one, the platform.
+  const canEdit = (i: Ioc) => (i.case_id !== null ? can("iocs.write", i.case_id) : can("global.write"));
   const shown = (data ?? []).filter(
     (i) => !filter || i.value.toLowerCase().includes(filter.toLowerCase()) || i.description.toLowerCase().includes(filter.toLowerCase()),
   );
@@ -25,7 +28,7 @@ export function IocPanel({ caseId, onPivot }: { caseId?: number; onPivot?: (valu
           {data?.length ?? 0} IOC, {matched} trouvés
         </span>
         <div className="row spacer">
-          {can("iocs.write") && (
+          {(caseId ? can("iocs.write", caseId) : can("global.write") || can("iocs.write", "any")) && (
             <button
               className="small"
               disabled={act.busy}
@@ -37,7 +40,7 @@ export function IocPanel({ caseId, onPivot }: { caseId?: number; onPivot?: (valu
               Relancer la chasse
             </button>
           )}
-          {can("iocs.write") && (
+          {(caseId ? can("iocs.write", caseId) : can("global.write") || can("iocs.write", "any")) && (
             <button className="primary small" onClick={() => setAdding(true)}>
               Ajouter des IOC
             </button>
@@ -144,7 +147,7 @@ export function IocPanel({ caseId, onPivot }: { caseId?: number; onPivot?: (valu
 }
 
 function IocDialog({ caseId, onClose, onDone }: { caseId?: number; onClose: () => void; onDone: () => void }) {
-  const { can } = useAuth();
+  const can = useCan();
   const [mode, setMode] = useState<"one" | "bulk">("one");
   const [type, setType] = useState("auto");
   const [value, setValue] = useState("");

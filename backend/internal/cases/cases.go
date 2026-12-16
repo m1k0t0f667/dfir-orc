@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/hbriffaux/dfir-orc/backend/internal/auth"
 	"github.com/hbriffaux/dfir-orc/backend/internal/db"
 	"github.com/hbriffaux/dfir-orc/backend/internal/httpx"
 )
@@ -51,6 +52,10 @@ var (
 
 // Info describes a case, as registered in the control database.
 type Info struct {
+	// Member and Permissions: the session user in this case, when listed
+	// for one.
+	Member      bool
+	Permissions []string
 	ID          int64
 	UUID        string
 	Name        string
@@ -159,8 +164,7 @@ func scanInfo(row pgx.Row, more ...any) (Info, error) {
 
 const revCol = `, (SELECT rev FROM shared_state)`
 
-// Open gives access to a case. It is the place where the rights of the
-// account on the case will be checked (ADR 0021, step 3). A case being
+// Open gives access to a case, to its members only (access.go). A case being
 // deleted does not exist any more (pgx.ErrNoRows).
 func (m *Manager) Open(ctx context.Context, id int64) (*Case, error) {
 	var rev int64
@@ -173,7 +177,18 @@ func (m *Manager) Open(ctx context.Context, id int64) (*Case, error) {
 
 // Info describes a case without opening it, whatever its state.
 func (m *Manager) Info(ctx context.Context, id int64) (Info, error) {
-	return scanInfo(m.DB.QueryRow(ctx, `SELECT `+infoCols+infoFrom+` WHERE c.id=$1 AND c.deleting_at IS NULL AND c.state <> 'creating'`, id))
+	i, err := scanInfo(m.DB.QueryRow(ctx, `SELECT `+infoCols+infoFrom+` WHERE c.id=$1 AND c.deleting_at IS NULL AND c.state <> 'creating'`, id))
+	if err != nil {
+		return i, err
+	}
+	if err := m.check(ctx, id); err != nil {
+		return i, err
+	}
+	list, err := m.visible(ctx, []Info{i})
+	if err != nil || len(list) == 0 {
+		return i, err
+	}
+	return list[0], nil
 }
 
 // ForItem gives access to the case of a collection, a collector, an IOC or a
@@ -200,6 +215,9 @@ func (m *Manager) OpenAny(ctx context.Context, id int64) (*Case, error) {
 }
 
 func (m *Manager) open(ctx context.Context, i Info, rev int64) (*Case, error) {
+	if err := m.check(ctx, i.ID); err != nil {
+		return nil, err
+	}
 	switch i.State {
 	case StateReady:
 	case StateLegacy:
@@ -273,6 +291,10 @@ func (m *Manager) Create(ctx context.Context, name, description string, userID i
 		return nil, err
 	}
 	err := m.CreateStorage(ctx, uuid)
+	if err == nil && userID != 0 {
+		// The creator leads the case.
+		err = m.AddMember(ctx, id, userID, auth.RoleLead, &userID)
+	}
 	if err == nil {
 		_, err = m.DB.Exec(ctx, `UPDATE cases SET state='ready' WHERE id=$1`, id)
 	}
@@ -418,13 +440,37 @@ func (m *Manager) Deleting(ctx context.Context, kind string, id int64) (bool, er
 
 // --------------------------------------------------------------- all cases
 
-// List returns the registered cases, whatever their state.
+// List returns the registered cases, whatever their state, that the
+// session user may enter with the permission of the request.
 func (m *Manager) List(ctx context.Context) ([]Info, error) {
+	list, err := m.ListAll(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return m.visible(ctx, list)
+}
+
+// ListAll returns every registered case, for the holders of cases.admin.
+// Member and Permissions say where the session user belongs.
+func (m *Manager) ListAll(ctx context.Context) ([]Info, error) {
 	rows, err := m.DB.Query(ctx, `SELECT `+infoCols+infoFrom+` WHERE c.deleting_at IS NULL AND c.state <> 'creating' ORDER BY c.status, c.created_at DESC`)
 	if err != nil {
 		return nil, err
 	}
-	return collectInfos(rows)
+	list, err := collectInfos(rows)
+	if err != nil {
+		return nil, err
+	}
+	if u := sessionUser(ctx); u != nil {
+		mine, err := m.Memberships(ctx, u.ID)
+		if err != nil {
+			return nil, err
+		}
+		for k := range list {
+			list[k].Permissions, list[k].Member = mine[list[k].ID]
+		}
+	}
+	return list, nil
 }
 
 // Each runs fn on every available case, a few at a time. A case that cannot

@@ -40,7 +40,12 @@ func TestCanGrant(t *testing.T) {
 			t.Errorf("%d: got %v", i, got)
 		}
 	}
-	if manager.Can(PermKeysManage) || !manager.Can(PermCaseRead) || !admin.Can(PermKeysManage) {
+	if manager.Can(PermKeysManage) || !manager.Can(PermUsersManage) || !admin.Can(PermKeysManage) {
 		t.Error("Can")
+	}
+	// A permission of a case depends on the role in the case, never on the
+	// role on the platform.
+	if manager.Can(PermCaseRead) || admin.Can(PermCaseRead) {
+		t.Error("Can must not answer for a case")
 	}
 }

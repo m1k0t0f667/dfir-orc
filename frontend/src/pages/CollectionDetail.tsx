@@ -5,7 +5,6 @@ import FindingsPanel from "../components/Findings";
 import { Icon } from "../components/icons";
 import { Menu, MenuItem } from "../components/Menu";
 import { Pane, PaneHead } from "../components/Shell";
-import { useAuth } from "../auth";
 import { CaseSelect } from "../components/CaseSelect";
 import {
   Drawer,
@@ -28,7 +27,7 @@ import {
 } from "../components/ui";
 import { Collection, Run, SEVERITIES, TimelineEvent } from "../types";
 import { formatLabel } from "./Collections";
-import { useWorkspace } from "../workspace";
+import { useWorkspace, useCan } from "../workspace";
 
 type Tab = "summary" | "findings" | "timeline" | "files";
 
@@ -51,7 +50,7 @@ function RunLog({ cid, run, onClose }: { cid: number; run: Run; onClose: () => v
 
 /** Password-protected archives left aside at import (GetThis_Protected.7z), ADR 0014. */
 function ProtectedArchives({ c, reload }: { c: Collection; reload: () => void }) {
-  const { can } = useAuth();
+  const can = useCan();
   const act = useAction();
   const [password, setPassword] = useState("");
   const locked: string[] = c.meta?.protected_archives ?? [];
@@ -109,7 +108,7 @@ function ProtectedArchives({ c, reload }: { c: Collection; reload: () => void })
 }
 
 function Summary({ c, reload }: { c: Collection; reload: () => void }) {
-  const { can } = useAuth();
+  const can = useCan();
   const act = useAction();
   const [logRun, setLogRun] = useState<Run | null>(null);
   const outdated = Object.entries(c.outdated ?? {})
@@ -459,7 +458,7 @@ function Timeline({ c }: { c: Collection }) {
 }
 
 function Files({ c }: { c: Collection }) {
-  const { can } = useAuth();
+  const can = useCan();
   const [path, setPath] = useState("");
   const { data, error } = useLoad(
     () => api.get<{ name: string; path: string; dir: boolean; size: number; mod_time: string }[]>(`/collections/${c.id}/files`, { path }),
@@ -542,7 +541,7 @@ function MoveDialog({ c, onClose, onDone }: { c: Collection; onClose: () => void
           Les fichiers, la timeline, les détections et leur tri quittent « {c.case_name} » sans y laisser de copie. Les IOC du nouveau dossier
           sont ensuite cherchés dans la collecte, qui reste indisponible pendant le déplacement.
         </p>
-        <CaseSelect label="Nouveau dossier" value={to} onChange={setTo} except={c.case_id} />
+        <CaseSelect label="Nouveau dossier" value={to} onChange={setTo} except={c.case_id} perm="collections.write" />
         <ErrorNote error={act.error} />
       </div>
     </Modal>
@@ -551,7 +550,7 @@ function MoveDialog({ c, onClose, onDone }: { c: Collection; onClose: () => void
 
 export default function CollectionDetail() {
   const { id } = useParams();
-  const { can } = useAuth();
+  const can = useCan();
   const nav = useNavigate();
   const { enter, setInCollection, reload: reloadCases } = useWorkspace();
   const [choosing, setChoosing] = useState(false);

@@ -553,10 +553,11 @@ func (s *Service) startAll(ctx context.Context, c *cases.Case, engines []string)
 	return len(ids), nil
 }
 
-// startEverywhere queues engines on every ready collection of every case.
+// startEverywhere queues engines on every ready collection of every case,
+// whoever asked: the platform changed (rules, shared IOCs).
 func (s *Service) startEverywhere(ctx context.Context, engines []string) (int, error) {
 	var total atomic.Int64
-	err := s.Cases.Each(ctx, func(ctx context.Context, c *cases.Case) error {
+	err := s.Cases.Each(cases.System(ctx), func(ctx context.Context, c *cases.Case) error {
 		n, err := s.startAll(ctx, c, engines)
 		total.Add(int64(n))
 		return err

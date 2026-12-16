@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api } from "../api";
-import { useAuth } from "../auth";
+import { useCan } from "../workspace";
 import { ErrorNote, Modal, Seal, fmtAgo, fmtDate, fmtSize, shortVersion, useAction, useLoad } from "../components/ui";
 import { Settings, Source, SourceVersion } from "../types";
 
@@ -44,7 +44,7 @@ function originOf(s: Source): string {
 }
 
 function SettingsPanel() {
-  const { can } = useAuth();
+  const can = useCan();
   const { data, reload } = useLoad(() => api.get<Settings>("/settings"), []);
   const act = useAction();
   const [saved, setSaved] = useState(false);
@@ -100,7 +100,7 @@ function SettingsPanel() {
 }
 
 function VersionsDialog({ s, onClose, onChanged }: { s: Source; onClose: () => void; onChanged: () => void }) {
-  const { can } = useAuth();
+  const can = useCan();
   const { data } = useLoad(() => api.get<SourceVersion[]>(`/sources/${s.id}/versions`), [s.id]);
   const act = useAction();
   return (
@@ -275,7 +275,7 @@ function AddSourceDialog({ roles, onClose, onDone }: { roles: Record<string, str
 }
 
 function SourceRow({ s, reload }: { s: Source; reload: () => void }) {
-  const { can } = useAuth();
+  const can = useCan();
   const admin = can("sources.manage");
   const act = useAction();
   const [versions, setVersions] = useState(false);
@@ -367,7 +367,7 @@ function SourceRow({ s, reload }: { s: Source; reload: () => void }) {
 }
 
 export default function SourcesPage() {
-  const { can } = useAuth();
+  const can = useCan();
   const [adding, setAdding] = useState(false);
   const act = useAction();
   const { data, error, reload } = useLoad(() => api.get<{ sources: Source[]; roles: Record<string, string> }>("/sources"), [], {

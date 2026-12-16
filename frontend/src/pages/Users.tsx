@@ -46,7 +46,8 @@ function UserDialog({ user, roles, onClose, onDone }: { user?: User; roles: Role
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
         </label>
         <div className="stack-s">
-          <b>Rôle</b>
+          <b>Rôle sur la plateforme</b>
+          <span className="muted small">Les droits dans un dossier viennent du rôle de membre donné dans ce dossier.</span>
           {self && <span className="muted small">Vous ne pouvez pas changer votre propre rôle.</span>}
           {roles.map((r) => (
             <label key={r.name} className="check">
@@ -67,7 +68,7 @@ const scopes: { id: PermissionDef["scope"]; label: string; text: string }[] = [
   {
     id: "case",
     label: "Dans les dossiers",
-    text: "Pour l'instant, ces permissions valent pour tous les dossiers. Avec les membres de dossier, elles ne vaudront que dans les dossiers dont le compte est membre.",
+    text: "Elles valent dans un dossier pour les membres qui y ont ce rôle (menu « … » du dossier, Membres). Attribué à un compte, le rôle ne donne que ses permissions de plateforme.",
   },
   { id: "platform", label: "Sur la plateforme", text: "" },
 ];
@@ -175,6 +176,7 @@ function RolesPanel({ roles, reload }: { roles: RoleDef[]; reload: () => void })
                 <th>Rôle</th>
                 <th>Permissions</th>
                 <th>Comptes</th>
+                <th>Membres de dossier</th>
                 <th />
               </tr>
             </thead>
@@ -193,6 +195,7 @@ function RolesPanel({ roles, reload }: { roles: RoleDef[]; reload: () => void })
                         : r.permissions.map((p) => catalog?.find((c) => c.id === p)?.label ?? p).join(", ")}
                   </td>
                   <td>{r.users}</td>
+                  <td>{r.memberships}</td>
                   <td className="nowrap">
                     <button className="small" disabled={!catalog} onClick={() => setEditing({ copy: r })}>
                       Dupliquer
@@ -204,8 +207,8 @@ function RolesPanel({ roles, reload }: { roles: RoleDef[]; reload: () => void })
                         </button>{" "}
                         <button
                           className="small ghost danger"
-                          disabled={r.users > 0}
-                          title={r.users > 0 ? "Attribué à des comptes" : undefined}
+                          disabled={r.users + r.memberships > 0}
+                          title={r.users + r.memberships > 0 ? "Attribué à des comptes ou à des membres de dossier" : undefined}
                           onClick={() => window.confirm(`Supprimer le rôle ${r.label} ?`) && act.run(() => api.del(`/roles/${r.name}`)).then(reload)}
                         >
                           Supprimer

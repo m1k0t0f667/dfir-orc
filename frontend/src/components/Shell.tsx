@@ -3,7 +3,7 @@ import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
 import { Case } from "../types";
-import { useWorkspace } from "../workspace";
+import { useWorkspace, useCan } from "../workspace";
 import { Icon, IconName } from "./icons";
 import { Menu } from "./Menu";
 import { useLoad } from "./ui";
@@ -77,7 +77,8 @@ function CaseNav({ c }: { c: Case }) {
 }
 
 function Sidebar({ onPassword, onNavigate }: { onPassword: () => void; onNavigate: () => void }) {
-  const { user, logout, can } = useAuth();
+  const { user, logout } = useAuth();
+  const can = useCan();
   const { cases, current, inCollection } = useWorkspace();
   const { pathname } = useLocation();
   const dash = useLoad(() => api.get<{ sources: { updates_available: number } }>("/dashboard"), [], { pollMs: 60000 });

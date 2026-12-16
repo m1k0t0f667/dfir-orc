@@ -19,7 +19,11 @@ func (s *Server) requestDeletion(w http.ResponseWriter, r *http.Request, kind, c
 	}
 	u := auth.FromContext(r.Context())
 	var c *cases.Case
-	if kind != purge.KindCase {
+	if kind == purge.KindCase {
+		if _, err := s.Cases.Info(r.Context(), id); err != nil {
+			return err
+		}
+	} else {
 		if c, err = s.Cases.ForItem(r.Context(), kind, id); err != nil {
 			return err
 		}

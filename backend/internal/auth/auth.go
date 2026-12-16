@@ -41,9 +41,10 @@ type User struct {
 	all         bool
 }
 
-// Can reports whether the user holds the permission.
+// Can reports whether the user holds a permission of the platform. A
+// permission of a case depends on the role in that case: ask internal/cases.
 func (u *User) Can(perm string) bool {
-	return u != nil && (u.all || slices.Contains(u.Permissions, perm))
+	return u != nil && !CaseScoped(perm) && (u.all || slices.Contains(u.Permissions, perm))
 }
 
 // CanGrant reports whether the user may give a role with these permissions:
@@ -231,18 +232,28 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 	})
 }
 
+type permKey struct{}
+
+// RequiredPerm is the permission of the route being served: in a case, the
+// role of the user in that case must hold it (internal/cases).
+func RequiredPerm(ctx context.Context) string {
+	p, _ := ctx.Value(permKey{}).(string)
+	return p
+}
+
 // Require wraps a handler so it only runs for users holding perm; any
-// signed-in user when perm is "".
+// signed-in user when perm is "". A permission of a case is checked when the
+// handler opens the case, against the role of the user in it.
 func Require(perm string, h httpx.HandlerFunc) http.Handler {
 	return httpx.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		u := FromContext(r.Context())
 		if u == nil {
 			return httpx.ErrUnauthorized
 		}
-		if perm != "" && !u.Can(perm) {
+		if perm != "" && !CaseScoped(perm) && !u.Can(perm) {
 			return httpx.ErrForbidden
 		}
-		return h(w, r)
+		return h(w, r.WithContext(context.WithValue(r.Context(), permKey{}, perm)))
 	})
 }
 

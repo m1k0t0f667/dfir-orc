@@ -1,6 +1,6 @@
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
-import { useAuth } from "../auth";
+import { useCan } from "../workspace";
 import { Empty, ErrorNote, Seal, Status, fmtDate, fmtSize, osLabel, useAction, useLoad } from "../components/ui";
 import { Collector } from "../types";
 
@@ -70,7 +70,7 @@ export function CollectorsTable({ caseId }: { caseId?: number }) {
 }
 
 export default function Collectors() {
-  const { can } = useAuth();
+  const can = useCan();
   return (
     <div className="stack">
       <div className="page-head">
@@ -80,7 +80,7 @@ export default function Collectors() {
             À lancer sur les machines à investiguer. L'archive produite s'importe dans <Link to="/collections">Collectes</Link>.
           </p>
         </div>
-        {can("collectors.write") && (
+        {can("collectors.write", "any") && (
           <Link className="btn primary spacer" to="/collectors/new">
             Créer un collecteur
           </Link>
@@ -158,7 +158,7 @@ sudo sh ${dir}/collect.sh /mnt/usb`}</pre>
 
 export function CollectorDetail() {
   const { id } = useParams();
-  const { can } = useAuth();
+  const can = useCan();
   const nav = useNavigate();
   const act = useAction();
   const { data, error, reload } = useLoad(() => api.get<Collector>(`/collectors/${id}`), [id], {
@@ -188,12 +188,12 @@ export function CollectorDetail() {
           </p>
         </div>
         <div className="spacer row">
-          {c.status === "ready" && can("collectors.write") && (
+          {c.status === "ready" && can("collectors.write", c.case_id) && (
             <a className="btn primary" href={`/api/collectors/${c.id}/download`}>
               Télécharger
             </a>
           )}
-          {can("collectors.write") && c.tool === "velociraptor" && (
+          {can("collectors.write", c.case_id) && c.tool === "velociraptor" && (
             <a
               className="btn"
               href={`/api/collectors/${c.id}/velociraptor-export`}
@@ -203,12 +203,12 @@ export function CollectorDetail() {
               Export serveur Velociraptor
             </a>
           )}
-          {can("collectors.write") && !busy(c.status) && (
+          {can("collectors.write", c.case_id) && !busy(c.status) && (
             <button onClick={() => act.run(() => api.post(`/collectors/${c.id}/rebuild`)).then(reload)}>
               Regénérer avec les versions actuelles
             </button>
           )}
-          {can("collectors.write") && (
+          {can("collectors.write", c.case_id) && (
             <button
               className="danger"
               onClick={() =>

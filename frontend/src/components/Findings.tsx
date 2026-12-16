@@ -1,9 +1,8 @@
 import { ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api } from "../api";
-import { useAuth } from "../auth";
 import { Finding, RuleSummary, SEVERITIES, Severity, Suppression } from "../types";
-import { useWorkspace } from "../workspace";
+import { useWorkspace, useCan } from "../workspace";
 import { DirUser, FindingDetail, RuleRef, SETTABLE, plural } from "./FindingDetail";
 import { Icon } from "./icons";
 import { SuppressDialog, SuppressionList } from "./Suppressions";
@@ -74,7 +73,7 @@ function bySeverity<T extends { severity: Severity }>(items: T[]) {
 }
 
 export default function FindingsPanel({ scope, hosts, head }: { scope: FindingScope; hosts?: { id: number; label: string }[]; head: ReactNode }) {
-  const { can } = useAuth();
+  const can = useCan();
   const workspace = useWorkspace();
   const [params, setParams] = useSearchParams();
   const param = (k: string) => params.get(k) ?? "";

@@ -1,7 +1,7 @@
 import { Ref } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
-import { Case } from "../types";
+import { Case, Perm } from "../types";
 import { ErrorNote, useLoad } from "./ui";
 
 /** Choice of a case: evidence always belongs to one. */
@@ -10,6 +10,7 @@ export function CaseSelect({
   onChange,
   except,
   label = "Dossier",
+  perm,
   ref,
 }: {
   value: string;
@@ -17,10 +18,12 @@ export function CaseSelect({
   /** Case left out of the list. */
   except?: number;
   label?: string;
+  /** Only the cases where the role of the user gives this permission. */
+  perm: Perm;
   ref?: Ref<HTMLSelectElement>;
 }) {
   const { data, error } = useLoad(() => api.get<Case[]>("/cases"), []);
-  const cases = data?.filter((c) => c.state === "ready" && c.id !== except);
+  const cases = data?.filter((c) => c.state === "ready" && c.id !== except && c.member && c.permissions.includes(perm));
   return (
     <label className="field">
       {label}

@@ -180,7 +180,7 @@ Les artefacts dérivés sont reconstruits automatiquement : catalogue Velocirapt
 
 ### Utilisateurs
 
-Rôles intégrés **lecteur**, **analyste**, **administrateur**, et rôles personnalisés composés de permissions (Utilisateurs → Rôles, [ADR 0023](docs/adr/0023-roles-et-permissions.md)) ; sessions en base, cookie `HttpOnly`/`SameSite=Strict`, protection CSRF par en-tête, journal d'audit.
+Rôles intégrés **lecteur**, **analyste**, **responsable de dossier**, **administrateur**, et rôles personnalisés composés de permissions (Utilisateurs → Rôles, [ADR 0023](docs/adr/0023-roles-et-permissions.md)). Un dossier n'est visible que de ses **membres** (menu « … » du dossier → Membres) : les droits dans un dossier viennent du rôle qu'on y a, le créateur en est responsable, et un administrateur peut rejoindre un dossier, ce qui est inscrit dans son journal ; sessions en base, cookie `HttpOnly`/`SameSite=Strict`, protection CSRF par en-tête, journal d'audit.
 
 ## Architecture
 
@@ -215,7 +215,7 @@ Données persistantes : volume `/data` (sources installées ; collectes et colle
 
 ## Serveur MCP (agents IA)
 
-`dfirlab-mcp` expose la plateforme aux agents IA (Claude Code, Claude Desktop, tout client MCP) via stdio. Il utilise l'API REST avec un compte DFIR Lab : un compte **analyste** suffit et c'est recommandé.
+`dfirlab-mcp` expose la plateforme aux agents IA (Claude Code, Claude Desktop, tout client MCP) via stdio. Il utilise l'API REST avec un compte DFIR Lab : un compte **analyste** suffit et c'est recommandé. Il ne voit que les dossiers dont il est membre.
 
 ```sh
 make mcp            # binaires dans dist/mcp/ (macOS, Linux, Windows ; amd64 et arm64)

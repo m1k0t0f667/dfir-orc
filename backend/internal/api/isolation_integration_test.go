@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/hbriffaux/dfir-orc/backend/internal/auth"
+	"github.com/hbriffaux/dfir-orc/backend/internal/cases"
 	"github.com/hbriffaux/dfir-orc/backend/internal/casestest"
 )
 
@@ -25,6 +26,7 @@ func TestIntegrationIsolation(t *testing.T) {
 	hash, _ := auth.HashPassword("motdepasse-test")
 	casestest.User(t, m, "chef", hash, "admin")
 	casestest.User(t, m, "ana", hash, "analyst")
+	lectID := casestest.User(t, m, "lect", hash, "viewer")
 	srv := testServer(t, m)
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
@@ -59,7 +61,7 @@ func TestIntegrationIsolation(t *testing.T) {
 		}
 		return call
 	}
-	admin, analyst := login("chef"), login("ana")
+	admin, analyst, viewer := login("chef"), login("ana"), login("lect")
 	const js = "application/json"
 
 	var a, b caseRow
@@ -147,6 +149,26 @@ func TestIntegrationIsolation(t *testing.T) {
 	if st := admin("POST", "/api/iocs", js, map[string]any{"value": "partout.example.com"}, nil); st != 201 {
 		t.Fatalf("global IOC: %d", st)
 	}
+	// The admin does not belong to these cases: they do not exist for them
+	// until they join, which the log of the case records.
+	if st := admin("GET", fmt.Sprintf("/api/cases/%d", a.ID), js, nil, nil); st != 404 {
+		t.Fatalf("case of others: %d", st)
+	}
+	var listed []caseRow
+	if admin("GET", "/api/cases", js, nil, &listed); len(listed) != 2 || listed[0].Member || listed[0].Collections != 0 {
+		t.Fatalf("cases.admin listing: %+v", listed)
+	}
+	for _, c := range []caseRow{a, b} {
+		if st := admin("POST", fmt.Sprintf("/api/cases/%d/join", c.ID), js, map[string]any{}, nil); st != 200 {
+			t.Fatalf("join: %d", st)
+		}
+	}
+	if st := admin("POST", fmt.Sprintf("/api/cases/%d/join", a.ID), js, map[string]any{}, nil); st != 409 {
+		t.Fatalf("join twice: %d", st)
+	}
+	if n := casestest.Int(t, ca0(t, m, a.ID).DB, `SELECT count(*) FROM audit_log WHERE action='case.join'`); n != 1 {
+		t.Fatalf("join not in the log of the case: %d", n)
+	}
 	var iocs []iocRow
 	for q, want := range map[string]int{"": 2, "?case_id=global": 1, "?case_id=" + fmt.Sprint(a.ID): 2, "?case_id=" + fmt.Sprint(b.ID): 1} {
 		if admin("GET", "/api/iocs"+q, js, nil, &iocs); len(iocs) != want {
@@ -182,10 +204,20 @@ func TestIntegrationIsolation(t *testing.T) {
 		t.Fatalf("after the move: %+v", x)
 	}
 
-	// Details of the actions are in the case, for administrators.
+	// Details of the actions are in the case, for its lead (the analyst who
+	// created it) and not for a reader.
 	var log []auditRow
-	if st := analyst("GET", fmt.Sprintf("/api/cases/%d/audit", b.ID), js, nil, nil); st != 403 {
-		t.Fatalf("audit of a case read by an analyst: %d", st)
+	if st := viewer("GET", fmt.Sprintf("/api/cases/%d", b.ID), js, nil, nil); st != 404 {
+		t.Fatalf("case read by a non-member: %d", st)
+	}
+	if st := analyst("POST", fmt.Sprintf("/api/cases/%d/members", b.ID), js, map[string]any{"user_id": lectID, "role": "viewer"}, nil); st != 204 {
+		t.Fatalf("add a reader: %d", st)
+	}
+	if st := viewer("GET", fmt.Sprintf("/api/cases/%d/audit", b.ID), js, nil, nil); st != 403 {
+		t.Fatalf("audit of a case read by a reader: %d", st)
+	}
+	if st := analyst("GET", fmt.Sprintf("/api/cases/%d/audit", b.ID), js, nil, nil); st != 200 {
+		t.Fatalf("audit of a case read by its lead: %d", st)
 	}
 	admin("GET", fmt.Sprintf("/api/cases/%d/audit", b.ID), js, nil, &log)
 	if s := fmt.Sprint(log); !strings.Contains(s, "secret-bravo.zip") || !strings.Contains(s, "secret-alpha.zip") || log[0].Username == "" {
@@ -213,4 +245,13 @@ func TestIntegrationIsolation(t *testing.T) {
 			t.Fatalf("%s = %d", q, n)
 		}
 	}
+}
+
+func ca0(t *testing.T, m *cases.Manager, id int64) *cases.Case {
+	t.Helper()
+	c, err := m.Open(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
 }
