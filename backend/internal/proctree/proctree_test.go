@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -177,5 +178,32 @@ func TestReadEVTXSecurity(t *testing.T) {
 	tr := Build(recs)
 	if tr.Stats.Nodes < 11 || tr.Stats.Linked == 0 {
 		t.Errorf("arbre : %+v", tr.Stats)
+	}
+}
+
+// Sysmon GUIDs pointing at each other (forged or damaged logs) must not
+// make a cycle, and a very deep chain is linked in linear time.
+func TestBuildCycleAndDepth(t *testing.T) {
+	recs := []Record{
+		{Source: SourceSysmon, Host: "h", PID: 1, PPID: 2, GUID: "{a}", ParentGUID: "{b}", Image: `C:\a.exe`, Start: at(1), Key: "a"},
+		{Source: SourceSysmon, Host: "h", PID: 2, PPID: 1, GUID: "{b}", ParentGUID: "{a}", Image: `C:\b.exe`, Start: at(2), Key: "b"},
+	}
+	tr := Build(recs)
+	if tr.Stats.Linked != 1 {
+		t.Fatalf("cycle linked: %+v", tr.Stats)
+	}
+	const depth = 200_000
+	recs = recs[:0]
+	for i := 1; i <= depth; i++ {
+		recs = append(recs, Record{Source: SourceSysmon, Host: "h", PID: int64(i), PPID: int64(i - 1), GUID: "{" + strconv.Itoa(i) + "}",
+			ParentGUID: "{" + strconv.Itoa(i-1) + "}", Image: `C:\x.exe`, Start: at(i), Key: strconv.Itoa(i)})
+	}
+	start := time.Now()
+	tr = Build(recs)
+	if tr.Stats.Linked != depth-1 {
+		t.Fatalf("deep chain: %+v", tr.Stats)
+	}
+	if d := time.Since(start); d > 10*time.Second {
+		t.Fatalf("deep chain took %s", d)
 	}
 }

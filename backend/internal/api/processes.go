@@ -147,8 +147,12 @@ func (s *Server) listProcesses(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// maxTreeChildren bounds the children returned per process.
-const maxTreeChildren = 300
+// maxTreeChildren bounds the children returned per process, maxTreeNodes
+// the descendants returned in all (the rest are counted in More).
+const (
+	maxTreeChildren = 300
+	maxTreeNodes    = 2000
+)
 
 type treeNode struct {
 	processRow
@@ -204,7 +208,7 @@ func (s *Server) processTree(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	depth := httpx.QueryInt(r, "depth", 2, 6)
-	root := &treeNode{processRow: *node}
+	root := &treeNode{processRow: *node, Kids: []*treeNode{}}
 	if err := s.loadChildren(ctx, c.DB, run, []*treeNode{root}, depth); err != nil {
 		return err
 	}
@@ -214,7 +218,8 @@ func (s *Server) processTree(w http.ResponseWriter, r *http.Request) error {
 
 // loadChildren fills the children of the given nodes, level by level.
 func (s *Server) loadChildren(ctx context.Context, db *pgxpool.Pool, run int64, level []*treeNode, depth int) error {
-	for d := 0; d < depth && len(level) > 0; d++ {
+	budget := maxTreeNodes
+	for d := 0; d < depth && len(level) > 0 && budget > 0; d++ {
 		byNode := map[int]*treeNode{}
 		nodes := make([]int32, 0, len(level))
 		for _, n := range level {
@@ -230,7 +235,7 @@ func (s *Server) loadChildren(ctx context.Context, db *pgxpool.Pool, run int64, 
 		rows, err := db.Query(ctx, `SELECT `+processCols+` FROM (
 				SELECT p.*, row_number() OVER (PARTITION BY parent_node ORDER BY started_at NULLS FIRST, node) AS rn
 				FROM processes p WHERE run_id=$1 AND parent_node = ANY($2)) x
-			WHERE rn <= $3 ORDER BY started_at NULLS FIRST, node`, run, nodes, maxTreeChildren)
+			WHERE rn <= $3 ORDER BY rn, started_at NULLS FIRST, node LIMIT $4`, run, nodes, maxTreeChildren, budget)
 		if err != nil {
 			return err
 		}
@@ -238,6 +243,7 @@ func (s *Server) loadChildren(ctx context.Context, db *pgxpool.Pool, run int64, 
 		if err != nil {
 			return err
 		}
+		budget -= len(kids)
 		var next []*treeNode
 		for _, k := range kids {
 			parent := byNode[*k.ParentNode]

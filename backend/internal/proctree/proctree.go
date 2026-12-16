@@ -175,6 +175,7 @@ func Build(records []Record) *Tree {
 		}
 	}
 	count := len(t.Nodes)
+	trees := &forest{}
 	for i := 0; i < count; i++ {
 		n := t.Nodes[i]
 		pr := parentInfo[n.ID]
@@ -195,7 +196,9 @@ func Build(records []Record) *Tree {
 				t.Stats.Inferred++
 			}
 		}
-		if p != nil && p != n && !isAncestor(t, n, p) {
+		// n has no parent yet, so it is the root of its tree: linking it
+		// below p makes a cycle exactly when p is already in that tree.
+		if p != nil && trees.union(n.ID, p.ID) {
 			n.Parent = p.ID
 			t.Stats.Linked++
 		}
@@ -313,18 +316,32 @@ func parentByPID(cands []*Node, child *Node, parentImage string) *Node {
 // isRootPID: the System Idle process and "no parent" have no record.
 func isRootPID(pid int64) bool { return pid == 0 }
 
-// isAncestor reports whether n is an ancestor of p (linking p as the parent
-// of n would make a cycle, which PID reuse and clock skew can produce).
-func isAncestor(t *Tree, n, p *Node) bool {
-	for i, cur := 0, p; cur != nil && i < 10000; i++ {
-		if cur == n {
-			return true
-		}
-		if cur.Parent < 0 {
-			return false
-		}
-		cur = t.Nodes[cur.Parent]
+// forest tracks which nodes are in the same tree (union-find), so that a
+// link that would make a cycle (PID reuse, clock skew) is refused in
+// near-constant time, however deep the trees are.
+type forest struct{ up []int }
+
+func (f *forest) find(x int) int {
+	for len(f.up) <= x {
+		f.up = append(f.up, len(f.up))
 	}
+	root := x
+	for f.up[root] != root {
+		root = f.up[root]
+	}
+	for f.up[x] != root {
+		f.up[x], x = root, f.up[x]
+	}
+	return root
+}
+
+// union joins the trees of a and b; false when they already are one tree.
+func (f *forest) union(a, b int) bool {
+	ra, rb := f.find(a), f.find(b)
+	if ra == rb {
+		return false
+	}
+	f.up[ra] = rb
 	return true
 }
 
