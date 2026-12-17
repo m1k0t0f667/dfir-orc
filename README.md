@@ -96,7 +96,8 @@ Le moteur « Journaux Linux » place l'heure syslog (locale, sans année) avec l
 
 Les journaux GetThis nommés `*.evtx_{GUID}.data` sont présentés aux moteurs
 dans une vue temporaire en liens physiques, sans modifier l'arbre de preuves.
-Une archive ORC `GetThis_Protected.7z` reste conservée et signalée si son
+Une archive ORC imbriquée chiffrée (`GetThis_Protected.7z`, `GetSamples.7z`
+de la configuration par défaut…) reste conservée et signalée si son
 mot de passe séparé n'est pas fourni ; le reste de la collecte demeure
 analysable. La page de la collecte propose alors de saisir ce mot de passe :
 l'archive est extraite en tâche de fond, puis toutes les analyses sont

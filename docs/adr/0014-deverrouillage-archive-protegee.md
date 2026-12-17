@@ -69,3 +69,13 @@ unique. Aucun chemin ne peut sortir du dossier de la collecte.
   le même chemin que l'import.
 - **Réimport complet avec un second mot de passe** : refait toute
   l'extraction et toutes les analyses, pour une seule archive.
+
+## Révision du 2026-12-16
+
+La configuration par défaut de DFIR-ORC chiffre aussi `GetSamples.7z` (les
+exécutables prélevés). L'import échouait donc entièrement quand son mot de
+passe n'était pas fourni. Toute archive imbriquée dont 7-Zip refuse le mot
+de passe est désormais mise de côté et déverrouillable comme
+`GetThis_Protected.7z`. Seules les archives externes
+`ORC_<SystemType>_<Computer>_<Keyword>.7z`, qui portent toute la collecte,
+font toujours échouer l'import sur un mauvais mot de passe.

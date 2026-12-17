@@ -20,7 +20,7 @@ import (
 const UnlockPasswordFile = ".unlock-password"
 
 // UnlockPayload asks for the extraction of the password-protected archives
-// that ingestion had to leave aside (GetThis_Protected.7z).
+// that ingestion had to leave aside (GetThis_Protected.7z, GetSamples.7z...).
 type UnlockPayload struct {
 	CollectionID int64  `json:"collection_id"`
 	UserID       *int64 `json:"user_id,omitempty"`
