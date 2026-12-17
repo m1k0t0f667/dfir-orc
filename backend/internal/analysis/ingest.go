@@ -91,12 +91,15 @@ func extract(ctx context.Context, archivePath, dest, password string, st *extrac
 	return sanitizeTree(dest)
 }
 
-// protectedORCArchive reports whether a nested ORC archive is intentionally
-// password-protected and 7-Zip rejected the supplied password. GetThis uses
-// this container for sensitive artefacts; it must not make the rest of an ORC
-// collection unusable when its separate password was not supplied.
+// protectedORCArchive reports whether a nested ORC archive is
+// password-protected and 7-Zip rejected the supplied password. DFIR-ORC
+// encrypts some containers with their own password (GetThis_Protected.7z,
+// GetSamples.7z with the default configuration...): they are set aside so
+// the rest of the collection stays usable, and can be unlocked later. The
+// outer ORC_<SystemType>_<Computer>_<Keyword>.7z archives hold the whole
+// collection: a wrong password there stays an import error.
 func protectedORCArchive(name string, err error) bool {
-	if !strings.EqualFold(name, "GetThis_Protected.7z") || err == nil {
+	if err == nil || reORCArchive.MatchString(name) {
 		return false
 	}
 	msg := strings.ToLower(err.Error())

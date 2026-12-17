@@ -18,7 +18,9 @@ func TestProtectedORCArchive(t *testing.T) {
 		{"GetThis_Protected.7z", errors.New("Data Error in encrypted file. Wrong password?"), true},
 		{"getthis_protected.7Z", errors.New("Can not open encrypted archive. Wrong password?"), true},
 		{"GetThis_Protected.7z", errors.New("Unexpected end of archive"), false},
-		{"GetThis_Default.7z", errors.New("Wrong password?"), false},
+		{"GetSamples.7z", errors.New("Data Error in encrypted file. Wrong password?"), true},
+		{"GetThis_Default.7z", errors.New("Unexpected end of archive"), false},
+		{"ORC_Server_HOST01_General.7z", errors.New("Wrong password?"), false},
 		{"GetThis_Protected.7z", nil, false},
 	}
 	for _, tt := range tests {

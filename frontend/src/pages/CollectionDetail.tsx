@@ -48,7 +48,7 @@ function RunLog({ cid, run, onClose }: { cid: number; run: Run; onClose: () => v
   );
 }
 
-/** Password-protected archives left aside at import (GetThis_Protected.7z), ADR 0014. */
+/** Password-protected archives left aside at import (GetThis_Protected.7z, GetSamples.7z...), ADR 0014. */
 function ProtectedArchives({ c, reload }: { c: Collection; reload: () => void }) {
   const can = useCan();
   const act = useAction();

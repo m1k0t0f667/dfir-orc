@@ -555,7 +555,7 @@ func (s *Server) downloadFile(w http.ResponseWriter, r *http.Request) error {
 }
 
 // unlockCollection extracts the password-protected archives that ingestion
-// left aside (GetThis_Protected.7z), then reruns the analyses (ADR 0014).
+// left aside (GetThis_Protected.7z, GetSamples.7z...), then reruns the analyses (ADR 0014).
 // The password only transits through a 0600 file read and removed by the
 // job; it is never stored nor written to the audit log.
 func (s *Server) unlockCollection(w http.ResponseWriter, r *http.Request) error {
