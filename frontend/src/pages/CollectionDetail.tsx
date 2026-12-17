@@ -27,9 +27,10 @@ import {
 } from "../components/ui";
 import { Collection, Run, SEVERITIES, TimelineEvent } from "../types";
 import { formatLabel } from "./Collections";
+import HttpRequests from "./HttpRequests";
 import { useWorkspace, useCan } from "../workspace";
 
-type Tab = "summary" | "findings" | "timeline" | "files";
+type Tab = "summary" | "findings" | "timeline" | "http" | "files";
 
 type MemoryImage = { file: string; os: string; kernel?: string; hostname?: string; plugins?: Record<string, number>; errors?: Record<string, string> };
 const memoryOS: Record<string, string> = { windows: "Windows", linux: "Linux", mac: "macOS" };
@@ -237,7 +238,9 @@ function Summary({ c, reload }: { c: Collection; reload: () => void }) {
                         {r.stats?.error_log_time}
                         <br />
                         {(r.stats?.events ?? 0).toLocaleString("fr-FR")} lignes dans la timeline,{" "}
-                        {(r.stats?.routine_access ?? 0).toLocaleString("fr-FR")} requêtes GET/HEAD réussies analysées mais non copiées
+                        {r.stats?.requests !== undefined
+                          ? `${(r.stats.requests as number).toLocaleString("fr-FR")} requêtes dans la vue Requêtes HTTP${r.stats.requests_capped ? " (plafond atteint)" : ""}`
+                          : `${(r.stats?.routine_access ?? 0).toLocaleString("fr-FR")} requêtes GET/HEAD réussies analysées mais non copiées`}
                         {r.stats?.duplicates ? `, ${r.stats.duplicates} journaux en double ignorés` : ""}
                       </div>
                     )}
@@ -517,7 +520,7 @@ function Files({ c }: { c: Collection }) {
   );
 }
 
-const tabs: Record<Tab, string> = { summary: "Résumé", findings: "Détections", timeline: "Timeline", files: "Fichiers" };
+const tabs: Record<Tab, string> = { summary: "Résumé", findings: "Détections", timeline: "Timeline", http: "Requêtes HTTP", files: "Fichiers" };
 
 function MoveDialog({ c, onClose, onDone }: { c: Collection; onClose: () => void; onDone: () => void }) {
   const [to, setTo] = useState("");
@@ -659,6 +662,7 @@ export default function CollectionDetail() {
       {c.status !== "failed" && c.error && <div className="notice warn">{c.error}</div>}
       {tab === "summary" && <Summary c={c} reload={reload} />}
       {tab === "timeline" && <Timeline c={c} />}
+      {tab === "http" && <HttpRequests c={c} />}
       {tab === "files" && <Files c={c} />}
     </Pane>
   );

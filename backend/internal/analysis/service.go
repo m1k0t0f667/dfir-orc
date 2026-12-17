@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -370,9 +371,13 @@ func (s *Service) Run(ctx context.Context, raw json.RawMessage) error {
 	case EngineWebLogs, EngineLinuxLogs:
 		events := s.newEventWriter(ctx, c.DB, collID, p.RunID)
 		findings := newFindingWriter(ctx, c.DB, collID, p.RunID, engine)
-		run := runWebLogs
-		if engine == EngineLinuxLogs {
-			run = runLinuxLogs
+		var requests *requestWriter
+		run := runLinuxLogs
+		if engine == EngineWebLogs {
+			requests = s.newRequestWriter(ctx, c.DB, collID, p.RunID)
+			run = func(ctx context.Context, reg *sources.Registry, extra []sources.Installed, dir, host string, events eventSink, findings findingSink, log io.Writer) (map[string]any, string, error) {
+				return runWebLogsRequests(ctx, reg, extra, dir, host, events, findings, requests, log)
+			}
 		}
 		var skip string
 		extra, cv, cerr := writeCustomSigma(ctx, s.DB, work, engine)
@@ -388,6 +393,11 @@ func (s *Service) Run(ctx context.Context, raw json.RawMessage) error {
 		}
 		if ferr := findings.flush(); err == nil {
 			err = ferr
+		}
+		if requests != nil {
+			if ferr := requests.flush(); err == nil {
+				err = ferr
+			}
 		}
 		for k, v := range platformVersions(engine) {
 			versions[k] = v
@@ -496,6 +506,7 @@ func (s *Service) finish(ctx context.Context, c *cases.Case, runID, collID int64
 		// Drop partial output of the failed run; previous results stay.
 		_, _ = c.DB.Exec(ctx, `DELETE FROM findings WHERE run_id=$1`, runID)
 		_, _ = c.DB.Exec(ctx, `DELETE FROM events WHERE run_id=$1`, runID)
+		_, _ = c.DB.Exec(ctx, `DELETE FROM http_requests WHERE run_id=$1`, runID)
 		_, err := c.DB.Exec(ctx, `UPDATE analysis_runs SET status='failed', error=$2, source_versions=$3, stats=$4, log=$5, finished_at=now() WHERE id=$1`,
 			runID, pgText(runErr.Error()), v, st, log)
 		if err != nil {
@@ -513,6 +524,9 @@ func (s *Service) finish(ctx context.Context, c *cases.Case, runID, collID int64
 	// Several engines write timeline events: only drop this engine's older ones.
 	_, _ = c.DB.Exec(ctx, `DELETE FROM events WHERE collection_id=$1 AND run_id<>$2
 		AND run_id IN (SELECT id FROM analysis_runs WHERE collection_id=$1 AND engine=$3)`, collID, runID, engine)
+	if engine == EngineWebLogs {
+		_, _ = c.DB.Exec(ctx, `DELETE FROM http_requests WHERE collection_id=$1 AND run_id<>$2`, collID, runID)
+	}
 	s.Cases.Touch(c.ID)
 	// New events or findings: hunt the IOCs in them again.
 	if engine != EngineIOC {
