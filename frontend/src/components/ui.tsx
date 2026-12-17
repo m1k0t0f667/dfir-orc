@@ -153,6 +153,7 @@ export const engineLabel: Record<string, string> = {
   weblogs: "Logs web",
   linuxlogs: "Journaux Linux",
   memory: "Mémoire",
+  processes: "Processus",
   ioc: "IOC",
 };
 

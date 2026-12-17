@@ -28,9 +28,10 @@ import {
 import { Collection, Run, SEVERITIES, TimelineEvent } from "../types";
 import { formatLabel } from "./Collections";
 import HttpRequests from "./HttpRequests";
+import Processes, { processSourceLabel } from "./Processes";
 import { useWorkspace, useCan } from "../workspace";
 
-type Tab = "summary" | "findings" | "timeline" | "http" | "files";
+type Tab = "summary" | "findings" | "timeline" | "processes" | "http" | "files";
 
 type MemoryImage = { file: string; os: string; kernel?: string; hostname?: string; plugins?: Record<string, number>; errors?: Record<string, string> };
 const memoryOS: Record<string, string> = { windows: "Windows", linux: "Linux", mac: "macOS" };
@@ -281,6 +282,15 @@ function Summary({ c, reload }: { c: Collection; reload: () => void }) {
                         {r.stats?.timeline_full ? " — timeline pleine, lignes suivantes non copiées" : ""}
                       </div>
                     )}
+                    {r.status === "done" && r.engine === "processes" && (
+                      <div className="muted">
+                        {(r.stats?.processes ?? 0).toLocaleString("fr-FR")} processus ({(r.stats?.linked ?? 0).toLocaleString("fr-FR")} rattachés
+                        à leur parent, {(r.stats?.inferred ?? 0).toLocaleString("fr-FR")} parents déduits), {r.stats?.flagged ?? 0} signalés — sources :{" "}
+                        {Object.entries((r.stats?.records ?? {}) as Record<string, number>)
+                          .map(([k, v]) => `${processSourceLabel[k] ?? k} ${v.toLocaleString("fr-FR")}`)
+                          .join(", ")}
+                      </div>
+                    )}
                     {r.status === "done" && r.engine !== "timeline" && `${(r.stats?.detections ?? 0).toLocaleString("fr-FR")} détections`}
                     {r.status === "done" && r.engine === "ioc" && (
                       <div className="muted">
@@ -520,7 +530,7 @@ function Files({ c }: { c: Collection }) {
   );
 }
 
-const tabs: Record<Tab, string> = { summary: "Résumé", findings: "Détections", timeline: "Timeline", http: "Requêtes HTTP", files: "Fichiers" };
+const tabs: Record<Tab, string> = { summary: "Résumé", findings: "Détections", timeline: "Timeline", processes: "Processus", http: "Requêtes HTTP", files: "Fichiers" };
 
 function MoveDialog({ c, onClose, onDone }: { c: Collection; onClose: () => void; onDone: () => void }) {
   const [to, setTo] = useState("");
@@ -662,6 +672,7 @@ export default function CollectionDetail() {
       {c.status !== "failed" && c.error && <div className="notice warn">{c.error}</div>}
       {tab === "summary" && <Summary c={c} reload={reload} />}
       {tab === "timeline" && <Timeline c={c} />}
+      {tab === "processes" && <Processes key={params.get("node") ?? ""} c={c} node={params.get("node") ? Number(params.get("node")) : undefined} />}
       {tab === "http" && <HttpRequests c={c} />}
       {tab === "files" && <Files c={c} />}
     </Pane>

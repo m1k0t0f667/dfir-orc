@@ -51,4 +51,5 @@ d'implémentation n'en a pas besoin.
 | [0024](0024-connexion-entra-id.md) | Connexion par Microsoft Entra ID (OpenID Connect) | Acceptée |
 | [0025](0025-jetons-api.md) | Jetons d'API pour le client MCP et les scripts | Acceptée |
 | [0026](0026-collecte-guidee-par-la-configuration-iis.md) | Collecte guidée par la configuration IIS | Acceptée |
+| [0027](0027-arbre-des-processus.md) | Arbre des processus | Acceptée |
 | [0028](0028-vue-d-investigation-des-requetes-http.md) | Vue d'investigation des requêtes HTTP | Acceptée |

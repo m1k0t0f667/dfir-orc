@@ -1762,3 +1762,94 @@ button.chip {
   border: 1px solid var(--line-3);
   font-size: 12px;
 }
+
+/* ------------------------------------------------------------ process tree */
+
+.ptree-layout {
+  display: grid;
+  grid-template-columns: minmax(300px, 2fr) 3fr;
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 1000px) {
+  .ptree-layout {
+    grid-template-columns: 1fr;
+  }
+}
+.ptree-view {
+  position: sticky;
+  top: 0;
+  max-height: calc(100vh - 160px);
+  overflow: auto;
+  min-width: 0;
+}
+.ptree-list {
+  min-width: 0;
+}
+.ptree {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 18px;
+  border-left: 1px solid var(--line-3);
+}
+.ptree.root {
+  padding-left: 0;
+  border-left: 0;
+}
+.ptree > li {
+  position: relative;
+}
+.ptree:not(.root) > li::before {
+  content: "";
+  position: absolute;
+  left: -18px;
+  top: 16px;
+  width: 14px;
+  border-top: 1px solid var(--line-3);
+}
+.ptree-node {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 4px 6px;
+  margin: 2px 0;
+  border-radius: var(--radius-s);
+}
+.ptree-node:hover {
+  background: var(--hover);
+}
+.ptree-node.focus {
+  background: var(--acc-bg);
+  box-shadow: inset 2px 0 0 var(--acc);
+}
+.ptree-node.ancestor {
+  opacity: 0.85;
+}
+.ptree-node.flagged b {
+  color: var(--sev-high);
+}
+.ptree-toggle {
+  width: 22px;
+  min-width: 22px;
+  text-align: center;
+  padding: 0;
+}
+.ptree-cmd {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ink-2);
+  max-height: 4.5em;
+  overflow: hidden;
+}
+.ptree-flag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: var(--radius-xs);
+  font-size: 11px;
+  color: var(--sev-high);
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.ptree-more {
+  padding: 4px 6px;
+}

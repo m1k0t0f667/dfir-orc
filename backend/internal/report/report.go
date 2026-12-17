@@ -91,7 +91,7 @@ var severityLabels = map[string]string{
 
 var engineLabels = map[string]string{
 	"timeline": "Timeline", "hayabusa": "Hayabusa", "chainsaw": "Chainsaw", "yara": "YARA",
-	"weblogs": "Journaux web", "linuxlogs": "Journaux Linux", "ioc": "IOC",
+	"weblogs": "Journaux web", "linuxlogs": "Journaux Linux", "memory": "Mémoire", "processes": "Processus", "ioc": "IOC",
 }
 
 var statusLabels = map[string]string{"open": "Ouvert", "closed": "Clos"}

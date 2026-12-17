@@ -28,6 +28,7 @@ function fields(value: unknown, path = "", out: [string, string][] = []): [strin
 
 function Evidence({ f, q }: { f: Finding; q: string }) {
   const all = fields(f.data);
+  const proc = (f.data as { process?: { node?: number } } | null)?.process;
   return (
     <>
       <dl className="facts">
@@ -39,6 +40,14 @@ function Evidence({ f, q }: { f: Finding; q: string }) {
             {f.host || f.collection_host || f.collection_name}
           </Link>
         </dd>
+        {f.engine === "processes" && typeof proc?.node === "number" && (
+          <>
+            <dt>Processus</dt>
+            <dd>
+              <Link to={`/collections/${f.collection_id}?tab=processes&node=${proc.node}`}>Voir dans l'arbre des processus</Link>
+            </dd>
+          </>
+        )}
         <dt>Cible</dt>
         <dd className="mono">{f.target ? <Highlight text={f.target} q={q} /> : "—"}</dd>
         {f.rule_id && (
