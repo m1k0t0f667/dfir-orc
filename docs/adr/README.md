@@ -53,3 +53,4 @@ d'implémentation n'en a pas besoin.
 | [0026](0026-collecte-guidee-par-la-configuration-iis.md) | Collecte guidée par la configuration IIS | Acceptée |
 | [0027](0027-arbre-des-processus.md) | Arbre des processus | Acceptée |
 | [0028](0028-vue-d-investigation-des-requetes-http.md) | Vue d'investigation des requêtes HTTP | Acceptée |
+| [0029](0029-bilan-de-collecte.md) | Bilan de collecte | Acceptée |

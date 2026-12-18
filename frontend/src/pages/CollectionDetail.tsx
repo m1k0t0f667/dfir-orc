@@ -27,11 +27,12 @@ import {
 } from "../components/ui";
 import { Collection, Run, SEVERITIES, TimelineEvent } from "../types";
 import { formatLabel } from "./Collections";
+import CollectionReportView from "./CollectionReport";
 import HttpRequests from "./HttpRequests";
 import Processes, { processSourceLabel } from "./Processes";
 import { useWorkspace, useCan } from "../workspace";
 
-type Tab = "summary" | "findings" | "timeline" | "processes" | "http" | "files";
+type Tab = "summary" | "report" | "findings" | "timeline" | "processes" | "http" | "files";
 
 type MemoryImage = { file: string; os: string; kernel?: string; hostname?: string; plugins?: Record<string, number>; errors?: Record<string, string> };
 const memoryOS: Record<string, string> = { windows: "Windows", linux: "Linux", mac: "macOS" };
@@ -530,7 +531,7 @@ function Files({ c }: { c: Collection }) {
   );
 }
 
-const tabs: Record<Tab, string> = { summary: "Résumé", findings: "Détections", timeline: "Timeline", processes: "Processus", http: "Requêtes HTTP", files: "Fichiers" };
+const tabs: Record<Tab, string> = { summary: "Résumé", report: "Bilan", findings: "Détections", timeline: "Timeline", processes: "Processus", http: "Requêtes HTTP", files: "Fichiers" };
 
 function MoveDialog({ c, onClose, onDone }: { c: Collection; onClose: () => void; onDone: () => void }) {
   const [to, setTo] = useState("");
@@ -671,6 +672,7 @@ export default function CollectionDetail() {
       )}
       {c.status !== "failed" && c.error && <div className="notice warn">{c.error}</div>}
       {tab === "summary" && <Summary c={c} reload={reload} />}
+      {tab === "report" && (c.status === "ready" ? <CollectionReportView c={c} /> : <Empty title="Bilan disponible une fois la collecte extraite" />)}
       {tab === "timeline" && <Timeline c={c} />}
       {tab === "processes" && <Processes key={params.get("node") ?? ""} c={c} node={params.get("node") ? Number(params.get("node")) : undefined} />}
       {tab === "http" && <HttpRequests c={c} />}
