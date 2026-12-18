@@ -227,3 +227,35 @@ func TestOtherFormats(t *testing.T) {
 		t.Fatal(r, err)
 	}
 }
+
+// Names in the outcome come from the collected machine: they must not let
+// the report read files outside the collection.
+func TestORCOutcomeCannotLeaveCollection(t *testing.T) {
+	outside := t.TempDir()
+	write(t, outside, "secret.log", "x: Exceeds per sample size limit (1)\n[FAILED] secret\n")
+	root := t.TempDir()
+	rel, _ := filepath.Rel(filepath.Join(root, "ORC_W_H_General"), outside)
+	rel = filepath.ToSlash(rel)
+	write(t, root, "ORC_W_H_General/GetThis_Default/Statistics.json", orcStats)
+	write(t, root, "ORC_W_H_1_Outcome.json", `{"dfir-orc":{"outcome":{"command_set":[{"name":"S","archive":{"name":"ORC_W_H_General.7z"},
+	 "commands":[{"name":"`+rel+`/secret","tool":"GetThis","exit_code":0,"output":[{"name":"GetThis_Default.7z"},{"name":"`+rel+`/secret.log"}]}]}]}}}`)
+	if err := os.Symlink(filepath.Join(outside, "secret.log"), filepath.Join(root, "ORC_W_H_General", "GetThis_Default.dev.log")); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Build(root, "orc", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range r.Groups {
+		for _, it := range g.Items {
+			for _, m := range it.Messages {
+				if strings.Contains(m, "secret") || strings.Contains(m, "Exceeds") {
+					t.Fatalf("read outside the collection: %q", m)
+				}
+			}
+		}
+	}
+	if _, err := readTextIn(root, "ORC_W_H_General/GetThis_Default.dev.log", 1<<20); err == nil {
+		t.Fatal("symbolic link followed outside the root")
+	}
+}

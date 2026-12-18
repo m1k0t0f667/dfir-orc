@@ -102,7 +102,14 @@ func walkORC(dir string) orcTree {
 	return t
 }
 
-func (t orcTree) abs(rel string) string { return filepath.Join(t.root, filepath.FromSlash(rel)) }
+// read reads a file of the collection, confined to it (see readTextIn).
+func (t orcTree) read(rel string, limit int64) (string, error) { return readTextIn(t.root, rel, limit) }
+
+// plainName reports whether a name read from the outcome is a bare file
+// name, without directory nor "..".
+func plainName(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, `/\:`)
+}
 
 func buildORC(dir string, protected []string) (*Report, error) {
 	t := walkORC(dir)
@@ -115,7 +122,7 @@ func buildORC(dir string, protected []string) (*Report, error) {
 
 	var oc *orcOutcome
 	for _, rel := range t.outcomes {
-		s, err := readText(t.abs(rel), 64<<20)
+		s, err := t.read(rel, 64<<20)
 		if err != nil {
 			continue
 		}
@@ -143,7 +150,7 @@ func buildORC(dir string, protected []string) (*Report, error) {
 			g := Group{Name: cs.Name, Start: cs.Start, End: cs.End}
 			archive := cs.Archive.Name
 			archiveDir, extracted := "", false
-			if archive != "" {
+			if archive != "" && plainName(archive) {
 				stem := strings.TrimSuffix(archive, filepath.Ext(archive))
 				archiveDir, extracted = t.dirs[strings.ToLower(stem)]
 				g.Name = cs.Name + " (" + archive + ")"
@@ -267,6 +274,9 @@ func orcGetThis(t orcTree, archiveDir string, c orcCommand, it *Item, locked, us
 		out = []string{c.Name + ".7z"}
 	}
 	for _, o := range out {
+		if !plainName(o) {
+			continue
+		}
 		stem := strings.TrimSuffix(o, filepath.Ext(o))
 		stats := archiveDir + "/" + stem + "/Statistics.json"
 		found := ""
@@ -290,7 +300,7 @@ func orcGetThis(t orcTree, archiveDir string, c orcCommand, it *Item, locked, us
 	if it.Tool == "GetThis" || len(it.Children) > 0 {
 		orcLimits(t, archiveDir, c.Name, it)
 		for _, o := range c.Output {
-			if strings.EqualFold(filepath.Ext(o.Name), ".log") && !strings.EqualFold(o.Name, c.Name+".log") {
+			if plainName(o.Name) && strings.EqualFold(filepath.Ext(o.Name), ".log") && !strings.EqualFold(o.Name, c.Name+".log") {
 				orcLogFailures(t, archiveDir+"/"+o.Name, it)
 			}
 		}
@@ -299,7 +309,7 @@ func orcGetThis(t orcTree, archiveDir string, c orcCommand, it *Item, locked, us
 
 // orcRules adds one child per ntfs_find rule of a Statistics.json.
 func orcRules(t orcTree, rel string, it *Item) {
-	s, err := readText(t.abs(rel), 16<<20)
+	s, err := t.read(rel, 16<<20)
 	if err != nil {
 		return
 	}
@@ -338,8 +348,11 @@ var reLimit = regexp.MustCompile(`(?i): (Exceeds (global )?per sample size limit
 // orcLimits reads the console output of a GetThis command for the samples
 // it found but did not collect because of a limit.
 func orcLimits(t orcTree, archiveDir, command string, it *Item) {
+	if !plainName(command) {
+		return
+	}
 	rel := archiveDir + "/" + command + ".log"
-	s, err := readText(t.abs(rel), 64<<20)
+	s, err := t.read(rel, 64<<20)
 	if err != nil {
 		return
 	}
@@ -360,7 +373,7 @@ func orcLimits(t orcTree, archiveDir, command string, it *Item) {
 
 // orcLogFailures reads a GetThis file log for samples that could not be written.
 func orcLogFailures(t orcTree, rel string, it *Item) {
-	s, err := readText(t.abs(rel), 64<<20)
+	s, err := t.read(rel, 64<<20)
 	if err != nil {
 		return
 	}

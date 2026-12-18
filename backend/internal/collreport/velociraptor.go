@@ -3,7 +3,6 @@ package collreport
 import (
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -35,7 +34,7 @@ type veloContext struct {
 }
 
 func buildVelociraptor(dir string) (*Report, error) {
-	s, err := readText(filepath.Join(dir, "collection_context.json"), 64<<20)
+	s, err := readTextIn(dir, "collection_context.json", 64<<20)
 	if err != nil {
 		return nil, nil
 	}

@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -140,6 +141,30 @@ func readText(path string, limit int64) (string, error) {
 		return "", err
 	}
 	defer f.Close()
+	return decodeText(f, limit)
+}
+
+// readTextIn reads rel under root without ever leaving it: names taken
+// from the collection itself (the DFIR-ORC outcome) cannot reach other
+// files of the server through "..", absolute paths or symbolic links.
+func readTextIn(root, rel string, limit int64) (string, error) {
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return "", err
+	}
+	defer r.Close()
+	f, err := r.Open(filepath.FromSlash(rel))
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
+		return "", os.ErrNotExist
+	}
+	return decodeText(f, limit)
+}
+
+func decodeText(f *os.File, limit int64) (string, error) {
 	head := make([]byte, 2)
 	n, _ := io.ReadFull(f, head)
 	if _, err := f.Seek(0, io.SeekStart); err != nil {

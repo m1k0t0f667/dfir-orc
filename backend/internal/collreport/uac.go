@@ -2,7 +2,6 @@ package collreport
 
 import (
 	"fmt"
-	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -17,7 +16,7 @@ var reUACLine = regexp.MustCompile(`^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [+-]\d{
 var reUACMissing = regexp.MustCompile(`(?i)no such file or directory|not found|cannot access|does not exist|no such process|introuvable|aucun fichier`)
 
 func buildUAC(dir string) (*Report, error) {
-	s, err := readText(filepath.Join(dir, "uac.log"), 256<<20)
+	s, err := readTextIn(dir, "uac.log", 256<<20)
 	if err != nil {
 		return nil, nil
 	}
