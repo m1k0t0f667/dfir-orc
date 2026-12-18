@@ -276,6 +276,12 @@ func (t *tools) register(s *mcp.Server) {
 			}
 		})
 
+	add(s, "collection_report", "Bilan de collecte : pour chaque commande ou artefact du collecteur (DFIR-ORC, UAC, Velociraptor), collecté, introuvable, en échec ou interrompu, avec code de sortie et règles de recherche GetThis sans correspondance. À consulter avant de conclure à l'absence d'une trace.",
+		ro("Bilan de collecte"), func(ctx context.Context, in idInput) (any, error) {
+			var out any
+			return out, t.c.JSON(ctx, "GET", fmt.Sprintf("/collections/%d/report", in.ID), nil, nil, &out)
+		})
+
 	add(s, "findings_summary", "Détections d'une collecte regroupées par règle (sévérité, moteur, nombre, première et dernière occurrence). Point de départ recommandé.",
 		ro("Synthèse des détections"), func(ctx context.Context, in idInput) (any, error) {
 			return t.list(ctx, fmt.Sprintf("/collections/%d/findings/summary", in.ID), nil, "rules", nil)

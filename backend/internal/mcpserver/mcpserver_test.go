@@ -196,7 +196,7 @@ func TestToolsListed(t *testing.T) {
 		}
 	}
 	for _, n := range []string{"list_cases", "create_case", "upload_collection", "wait_for_collection", "analyze_collection",
-		"findings_summary", "list_findings", "search_timeline", "list_files", "download_file", "build_collector",
+		"collection_report", "findings_summary", "list_findings", "search_timeline", "list_files", "download_file", "build_collector",
 		"download_collector", "list_sources", "dashboard", "case_report", "stack_values", "export_iocs"} {
 		if !names[n] {
 			t.Errorf("missing tool %s", n)

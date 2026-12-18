@@ -1853,3 +1853,12 @@ button.chip {
 .ptree-more {
   padding: 4px 6px;
 }
+
+/* ------------------------------------------------------------ collection report */
+
+tr.group-row td {
+  background: var(--active);
+}
+.stat b.err {
+  color: var(--err);
+}

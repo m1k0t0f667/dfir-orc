@@ -539,3 +539,30 @@ export interface ApiToken {
   last_used_at: string | null;
   expired: boolean;
 }
+
+/** Collection report (ADR 0029): what the collector ran and what came of it. */
+export type ReportStatus = "collected" | "partial" | "not_found" | "failed" | "interrupted" | "skipped" | "unknown";
+
+export interface ReportItem {
+  name: string;
+  tool?: string;
+  status: ReportStatus;
+  detail?: string;
+  exit_code?: string;
+  seconds?: number;
+  files?: number;
+  rows?: number;
+  messages?: string[];
+  children?: ReportItem[];
+}
+
+export interface CollectionReport {
+  format: string;
+  tool?: string;
+  start?: string;
+  end?: string;
+  totals: { label: string; counts: Partial<Record<ReportStatus, number>> }[];
+  groups: { name: string; status: ReportStatus; start?: string; end?: string; items: ReportItem[] }[];
+  notes: string[];
+  sources: string[];
+}
