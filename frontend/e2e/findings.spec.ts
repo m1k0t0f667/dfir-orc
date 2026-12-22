@@ -100,45 +100,166 @@ test("/ cherche, et ce qu'on cherche est surligné", async ({ page }) => {
   await expect(rows(page)).toHaveCount(16);
 });
 
-test("trier toute la règle annonce le nombre réel, puis passe à la suivante", async ({ page }) => {
+test("trier une règle ne touche que ce que la liste montre, et Z rend l'état précédent", async ({ page }) => {
   // Two of the four were triaged one by one: the list only shows the other two.
   const psexec = api.findings.filter((f) => f.rule_title.startsWith("PsExec"));
   psexec[0].triage_status = psexec[1].triage_status = "true_positive";
+  const statuses = () => psexec.map((f) => f.triage_status);
   await page.goto(FINDINGS);
   await rows(page).filter({ hasText: "PsExec" }).click();
   await expect(current(page)).toContainText("2");
-  const apply = detail(page).getByRole("button", { name: /^Appliquer/ });
-  await expect(apply).toBeDisabled();
   await detail(page).getByRole("button", { name: "Faux positif" }).click();
-  await expect(detail(page)).toContainText("2 sont déjà triées ou masquées : leur tri sera remplacé.");
-  await expect(apply).toHaveText("Appliquer à 4 détections");
-  expect(api.sent).toEqual([]);
-  await apply.click();
   await expect(current(page)).toContainText("Security Eventlog Cleared");
-  await expect(page.getByRole("status")).toHaveText("4 détections de « PsExec Service Installation » : Faux positif.");
+  await expect(page.getByRole("status")).toHaveText("2 détections de « PsExec Service Installation » : Faux positif.");
   expect(api.sent).toEqual([
     {
       method: "POST",
       path: "/findings/triage",
-      body: { rule: { engine: "hayabusa", rule_title: "PsExec Service Installation", collection_id: 0, case_id: 1 }, status: "false_positive" },
+      body: {
+        rule: { engine: "hayabusa", rule_title: "PsExec Service Installation", severity: "high", collection_id: 0, case_id: 1, filter: { status: ["new"] } },
+        status: "false_positive",
+      },
     },
   ]);
-  await page.getByRole("button", { name: "Closes" }).click();
-  await expect(rows(page)).toHaveCount(1);
+  expect(statuses()).toEqual(["true_positive", "true_positive", "false_positive", "false_positive"]);
+  await page.keyboard.press("z");
+  await expect(page.getByRole("status")).toHaveText("Annulé : 2 détections ont retrouvé leur tri.");
+  await expect(current(page)).toContainText("PsExec");
+  expect(statuses()).toEqual(["true_positive", "true_positive", "new", "new"]);
+  expect(api.sent[1]).toEqual({ method: "POST", path: "/findings/triage/undo", body: { undo_id: 1, collection_id: 0, case_id: 1 } });
+  // Nothing left to undo.
+  await page.keyboard.press("z");
+  expect(api.sent).toHaveLength(2);
 });
 
 test("trier une seule occurrence ne touche pas les autres", async ({ page }) => {
   await page.goto(FINDINGS);
   await detail(page).locator(".occurrences button").nth(1).click();
   await detail(page).getByRole("button", { name: "Cette détection" }).click();
-  await detail(page).getByRole("button", { name: "Vrai positif" }).click();
   await detail(page).getByLabel("Commentaire").fill("Fichier déposé par l'attaquant");
-  // Typing j and k in a comment must not move the list.
+  // Typing j, k or v in a comment must neither move the list nor triage.
   await detail(page).getByLabel("Commentaire").press("j");
+  await detail(page).getByLabel("Commentaire").press("v");
   await expect(current(page)).toContainText("Web shell");
-  await detail(page).getByRole("button", { name: "Appliquer à 1 détection" }).click();
+  expect(api.sent).toEqual([]);
+  await detail(page).getByRole("button", { name: "Enregistrer" }).click();
+  await expect(page.getByRole("status")).toHaveText("1 détection de « Web shell ASPX créé sous inetpub » : commentaire enregistré.");
+  expect(api.sent[0].body).toEqual({ finding_ids: [2], collection_id: 0, case_id: 1, note: "Fichier déposé par l'attaquantjv" });
+  // A comment leaves the finding where it is: the same one is still open.
+  await expect(detail(page).locator(".occurrences button")).toHaveCount(2);
+  await expect(detail(page).getByLabel("Commentaire")).toHaveValue("Fichier déposé par l'attaquantjv");
+  await detail(page).getByRole("button", { name: "Vrai positif" }).click();
   await expect(detail(page).locator(".occurrences button")).toHaveCount(1);
-  expect(api.sent[0].body).toEqual({ finding_ids: [2], collection_id: 0, case_id: 1, status: "true_positive", note: "Fichier déposé par l'attaquantj" });
+  expect(api.sent[1].body).toEqual({ finding_ids: [2], collection_id: 0, case_id: 1, status: "true_positive" });
+  expect(api.findings[0].triage_status).toBe("new");
+});
+
+test("V, F, B et E trient la ligne courante et passent à la suivante", async ({ page }) => {
+  await page.goto(FINDINGS);
+  await expect(current(page)).toContainText("Web shell");
+  await page.keyboard.press("v");
+  await expect(current(page)).toContainText("Shadow Copies");
+  await expect(rows(page)).toHaveCount(15);
+  await page.keyboard.press("F");
+  await expect(current(page)).toContainText("LSASS");
+  await expect(page.getByRole("status")).toHaveText("3 détections de « Shadow Copies Deletion Using Operating Systems Utilities » : Faux positif.");
+  // Where the row stays, the cursor moves on by itself.
+  await page.getByRole("button", { name: /^Toutes/ }).click();
+  await expect(rows(page)).toHaveCount(17);
+  await page.keyboard.press("b");
+  await expect(current(page)).toContainText("Shadow Copies");
+  await page.keyboard.press("e");
+  await expect(current(page)).toContainText("LSASS");
+  expect(api.sent.map((x) => [x.body.rule.rule_title.split(" ")[0], x.body.status, x.body.rule.filter.status[0]])).toEqual([
+    ["Web", "true_positive", "new"],
+    ["Shadow", "false_positive", "new"],
+    ["Web", "benign", "all"],
+    ["Shadow", "in_progress", "all"],
+  ]);
+  // Each Z takes one step back, the last change first.
+  await page.keyboard.press("z");
+  await expect(page.getByRole("status")).toHaveText("Annulé : 3 détections ont retrouvé leur tri.");
+  expect(api.findings.find((f) => f.rule_title.startsWith("Shadow"))!.triage_status).toBe("false_positive");
+  await page.keyboard.press("z");
+  await expect(page.getByRole("status")).toHaveText("Annulé : 2 détections ont retrouvé leur tri.");
+  expect(api.findings[0].triage_status).toBe("true_positive");
+});
+
+test("J puis V sans attendre : la règle à une seule occurrence est triée avant que sa preuve soit chargée", async ({ page }) => {
+  api.delay = (u) => (u.searchParams.get("rule")?.startsWith("LSASS") ? 800 : 0);
+  await page.goto(FINDINGS);
+  await expect(current(page)).toContainText("Web shell");
+  await page.keyboard.press("j");
+  await page.keyboard.press("j");
+  await page.keyboard.press("v");
+  await expect(page.getByRole("status")).toHaveText("1 détection de « LSASS Process Memory Access via Comsvcs » : Vrai positif.");
+  expect(api.findings.find((f) => f.rule_title.startsWith("LSASS"))!.triage_status).toBe("true_positive");
+  await page.keyboard.press("z");
+  await expect(page.getByRole("status")).toHaveText("Annulé : 1 détection a retrouvé son tri.");
+  await expect(current(page)).toContainText("LSASS");
+});
+
+test("X sélectionne des règles : le tri s'applique à toutes, et s'annule d'un coup", async ({ page }) => {
+  await page.goto(FINDINGS);
+  await expect(rows(page)).toHaveCount(16);
+  await page.keyboard.press("x");
+  await page.keyboard.press("j");
+  await page.keyboard.press("x");
+  await expect(rows(page).and(page.locator("[aria-selected=true]"))).toHaveCount(2);
+  await expect(page.getByRole("group", { name: "Trier la sélection" })).toContainText("2 règles sélectionnées, 5 détections");
+  await expect(detail(page)).toContainText("S'applique à la sélection");
+  await page.keyboard.press("b");
+  await expect(rows(page)).toHaveCount(14);
+  await expect(page.getByRole("status")).toHaveText("5 détections de 2 règles : Bénin.");
+  expect(api.sent.map((x) => x.body.rule.rule_title.split(" ")[0])).toEqual(["Web", "Shadow"]);
+  await page.getByRole("button", { name: "Annuler" }).click();
+  await expect(rows(page)).toHaveCount(16);
+  await expect(page.getByRole("status")).toHaveText("Annulé : 5 détections ont retrouvé leur tri.");
+  expect(api.sent.slice(2).map((x) => [x.path, x.body.undo_id])).toEqual([
+    ["/findings/triage/undo", 2],
+    ["/findings/triage/undo", 1],
+  ]);
+});
+
+test("Z marche aussi quand le tri a vidé la liste", async ({ page }) => {
+  await page.goto(`${FINDINGS}&q=psexe`);
+  await expect(rows(page)).toHaveCount(1);
+  await page.keyboard.press("v");
+  await expect(page.getByRole("heading", { name: "Rien pour ces filtres" })).toBeVisible();
+  await page.keyboard.press("z");
+  await expect(rows(page)).toHaveCount(1);
+  // The text searched went with the triage: only what the list showed was changed.
+  expect(api.sent[0].body.rule.filter).toEqual({ status: ["new"], q: "psexe" });
+});
+
+test("A attribue, M masque", async ({ page }) => {
+  await page.goto(FINDINGS);
+  await expect(current(page)).toContainText("Web shell");
+  await page.keyboard.press("a");
+  const menu = page.getByRole("menu", { name: "Attribuer à un analyste" });
+  await expect(menu).toBeVisible();
+  // J and K belong to the menu while it is open.
+  await page.keyboard.press("j");
+  await expect(current(page)).toContainText("Web shell");
+  await menu.getByRole("menuitem", { name: "l.nguyen" }).click();
+  await expect(page.getByRole("status")).toHaveText("2 détections de « Web shell ASPX créé sous inetpub » : attribuée à l.nguyen.");
+  expect(api.sent[0].body.assignee_id).toBe(2);
+  await expect(current(page)).toContainText("Web shell");
+  await page.keyboard.press("m");
+  await expect(page.getByRole("dialog", { name: "Masquer une règle bruyante" })).toBeVisible();
+});
+
+test("un lecteur ne trie pas, ni au clavier ni à la souris", async ({ page }) => {
+  api = await mockApi(page, "viewer");
+  await page.goto(FINDINGS);
+  await expect(rows(page)).toHaveCount(16);
+  for (const k of ["v", "f", "x", "a", "m", "z"]) await page.keyboard.press(k);
+  await page.keyboard.press("j");
+  await expect(current(page)).toContainText("Shadow Copies");
+  expect(api.sent).toEqual([]);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(detail(page).getByRole("button", { name: "Vrai positif" })).toHaveCount(0);
+  await expect(list(page).getByRole("checkbox")).toHaveCount(0);
 });
 
 test("une par une : sélection au clavier et tri groupé", async ({ page }) => {
@@ -151,8 +272,10 @@ test("une par une : sélection au clavier et tri groupé", async ({ page }) => {
   await page.getByRole("group", { name: "Trier la sélection" }).getByRole("button", { name: "Bénin" }).click();
   await expect(rows(page)).toHaveCount(2);
   expect(api.sent[0].body.finding_ids).toHaveLength(2);
+  await page.keyboard.press("z");
+  await expect(rows(page)).toHaveCount(4);
   await page.getByRole("button", { name: "Retirer le filtre de règle" }).click();
-  await expect(page.getByRole("navigation", { name: "Pagination" })).toContainText("sur 579");
+  await expect(page.getByRole("navigation", { name: "Pagination" })).toContainText("sur 581");
 });
 
 test("un lien vers une règle l'ouvre, quel que soit son statut", async ({ page }) => {
@@ -179,6 +302,11 @@ test("masquer une règle passe par un dialogue et ne supprime rien", async ({ pa
   await expect(rows(page)).toHaveCount(15);
   await expect(page.getByRole("button", { name: "Règles masquées (1)" })).toBeVisible();
   expect(api.sent.map((s) => `${s.method} ${s.path}`)).toEqual(["POST /suppressions"]);
+  // Masking is undone like a triage.
+  await page.keyboard.press("z");
+  await expect(rows(page)).toHaveCount(16);
+  await expect(page.getByRole("status")).toHaveText("Annulé : la règle « Web shell ASPX créé sous inetpub » n'est plus masquée.");
+  await expect(page.getByRole("button", { name: "Règles masquées (0)" })).toBeVisible();
 });
 
 test("états vide et erreur", async ({ page }) => {
@@ -198,9 +326,8 @@ test("une collecte montre ses détections avec la même vue", async ({ page }) =
   await expect(current(page)).toContainText("PsExec Service Installation");
   await detail(page).getByRole("button", { name: "Toute la règle" }).click();
   await detail(page).getByRole("button", { name: "Bénin" }).click();
-  await detail(page).getByRole("button", { name: "Appliquer à 1 détection" }).click();
   await expect(page.getByRole("status")).toContainText("Bénin");
-  expect(api.sent[0].body.rule).toEqual({ engine: "hayabusa", rule_title: "PsExec Service Installation", collection_id: 13, case_id: 0 });
+  expect(api.sent[0].body.rule).toMatchObject({ engine: "hayabusa", rule_title: "PsExec Service Installation", severity: "high", collection_id: 13, case_id: 0 });
   // The sidebar followed into the case of the collection.
   await expect(page.getByRole("link", { name: "Machines et collectes", exact: true })).toHaveAttribute("aria-current", "page");
 });

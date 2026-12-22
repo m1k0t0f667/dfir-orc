@@ -28,12 +28,15 @@ export function Menu({
   label,
   className = "ghost icon-btn",
   align = "end",
+  id,
 }: {
   items: MenuItem[];
   children: ReactNode;
   label: string;
   className?: string;
   align?: "start" | "end";
+  /** Of the button, for a shortcut that opens the menu. */
+  id?: string;
 }) {
   const nav = useNavigate();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -91,6 +94,7 @@ export function Menu({
     <>
       <button
         ref={trigger}
+        id={id}
         type="button"
         className={className}
         aria-haspopup="menu"

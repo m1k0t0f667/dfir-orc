@@ -16,7 +16,8 @@ export function SuppressDialog({
   caseId: number | null;
   host: string;
   onClose: () => void;
-  onDone: () => void;
+  /** With the number of the new rule, to undo it. */
+  onDone: (id: number) => void;
 }) {
   const can = useCan();
   const [global, setGlobal] = useState(!caseId);
@@ -35,7 +36,7 @@ export function SuppressDialog({
           onClick={() =>
             act
               .run(() =>
-                api.post("/suppressions", {
+                api.post<{ id: number }>("/suppressions", {
                   case_id: global ? null : caseId,
                   engine: r.engine,
                   rule_title: r.rule,
@@ -44,7 +45,7 @@ export function SuppressDialog({
                   reason,
                 }),
               )
-              .then((x) => x !== undefined && onDone())
+              .then((x) => x && onDone(x.id))
           }
         >
           Masquer la règle
