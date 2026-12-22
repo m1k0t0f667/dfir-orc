@@ -46,7 +46,10 @@ lignes suivent leur collecte (`ON DELETE CASCADE`) et les deux tables sont réé
 les autres après une suppression (ADR 0021). Le déplacement d'une collecte ne les emporte
 pas.
 
-Chaque annulation est inscrite au journal du dossier (`finding.triage.undo`).
+Chaque annulation est inscrite au journal du dossier (`finding.triage.undo`). L'entrée
+d'un tri filtré note les statuts, l'analyste et les numéros de collectes du filtre, et
+seulement le fait qu'un texte était cherché : ce texte peut citer une preuve, et une
+entrée de tri à l'échelle du dossier n'est pas nettoyée quand une collecte est supprimée.
 
 Dans l'interface, `Z` annule le dernier changement fait dans la liste ouverte, tri ou
 masquage d'une règle (celui-ci en supprimant la règle de masquage créée). La pile est en

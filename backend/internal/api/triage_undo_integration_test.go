@@ -181,6 +181,13 @@ func TestIntegrationTriageUndo(t *testing.T) {
 	if f.Updated != 1 || state(b2).Status != "true_positive" || state(a2).Status != "new" {
 		t.Fatalf("machine and text filter: %+v", f)
 	}
+	// The journal says a text was searched, not which one: it may quote evidence.
+	if n := casestest.Int(t, ca.DB, `SELECT count(*) FROM audit_log WHERE action='finding.triage' AND details->'filter'->>'text'='true'`); n != 1 {
+		t.Fatalf("audit entries of a triage with a text filter: %d", n)
+	}
+	if n := casestest.Int(t, ca.DB, `SELECT count(*) FROM audit_log WHERE details::text LIKE '%b.asp%'`); n != 0 {
+		t.Fatalf("the text searched is in the journal: %d entries", n)
+	}
 	bob(tri, map[string]any{"rule": webshell(map[string]any{"filter": map[string]any{"assignee": "me", "status": []string{"all"}}}), "status": "false_positive"}, &f)
 	if f.Updated != 1 || state(a1).Status != "false_positive" {
 		t.Fatalf("analyst filter: %+v %+v", f, state(a1))

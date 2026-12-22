@@ -379,8 +379,10 @@ func (s *Server) triageFindings(w http.ResponseWriter, r *http.Request) error {
 	}
 	if in.Rule != nil && len(in.FindingIDs) == 0 {
 		details["rule"] = in.Rule.RuleTitle
-		if in.Rule.Filter != nil {
-			details["filter"] = in.Rule.Filter
+		if lf := in.Rule.Filter; lf != nil {
+			// Not the text searched: it may quote evidence, and this entry is not
+			// tied to one collection that would take it away when deleted.
+			details["filter"] = map[string]any{"status": lf.Status, "assignee": lf.Assignee, "collection_ids": lf.CollectionIDs, "text": strings.TrimSpace(lf.Q) != ""}
 		}
 	} else {
 		details["finding_ids"] = in.FindingIDs
