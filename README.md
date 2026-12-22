@@ -116,7 +116,8 @@ Un dossier regroupe les collectes de plusieurs machines. C'est l'espace de trava
 Chaque vue travaille sur toutes les machines à la fois :
 
 - **Détections** de toutes les machines, regroupées par règle avec le nombre de machines touchées.
-- **Timeline du dossier** : les timelines fusionnées, chaque événement marqué de sa machine.
+- **Timeline du dossier** : les timelines fusionnées, chaque événement marqué de sa machine, un titre par jour et les silences de plus de 30 minutes signalés. La recherche surligne sans retirer ce qui entoure (`N` passe d'une occurrence à l'autre) ou filtre ; depuis une détection, `T` ouvre la timeline de sa machine autour de son heure.
+- **Valeurs** : toute valeur d'une preuve ou d'un événement ouvre un menu pour pivoter dessus, la surligner dans la timeline, l'ajouter aux IOC du dossier ou la copier.
 - **Pivot** : pour une IP, un domaine, un hash ou un compte, où et quand il apparaît, machine par machine (en respectant les frontières : `10.1.2.3` ne trouve pas `10.1.2.30`).
 - **Valeurs rares** (*stacking*) : pour un artefact (services, tâches planifiées, exécutables, commandes…) et un champ suggéré automatiquement, les valeurs présentes sur une seule machine (ou sur N au plus), les plus rares d'abord. L'option « normaliser » regroupe les chemins de profils (`C:\Users\alice\…`, `/home/bob/…`), les GUID et les identifiants hexadécimaux. Chaque valeur se pivote en un clic.
 - **IOC** : indicateurs saisis ou importés (liste, CSV, valeurs « défanguées », événement MISP, bundle STIX 2.x), cherchés dans toutes les collectes existantes puis dans chaque nouvelle collecte, automatiquement. Les correspondances sont des détections du moteur « IOC ».

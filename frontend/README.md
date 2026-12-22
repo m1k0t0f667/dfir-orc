@@ -27,6 +27,8 @@ npm run e2e -- --ui               # les mêmes, pas à pas
 | `src/components/Findings.tsx` | Détections : filtres, liste, sélection, clavier, tri et annulation |
 | `src/components/FindingDetail.tsx` | Preuve, et formulaire de tri : statut et analyste s'appliquent au clic |
 | `src/components/Suppressions.tsx` | Règles masquées |
+| `src/components/Timeline.tsx` | Timeline d'un dossier ou d'une collecte : lignes, jours, silences, recherche qui surligne ou filtre, détail |
+| `src/components/Values.tsx` | Champs d'une preuve, et menu d'une valeur : pivoter, surligner, ajouter aux IOC, copier |
 | `src/components/Deletions.tsx` | Suppression définitive d'un dossier, suivi et procès-verbal ([ADR 0021](../docs/adr/0021-cloisonnement-par-dossier-et-suppression.md)) |
 | `src/pages/` | Un fichier par écran |
 | `src/styles.css` | Tokens en tête de fichier, puis cadre, détections, éléments communs |
@@ -44,7 +46,7 @@ npm run e2e -- --ui               # les mêmes, pas à pas
 | `--mark` | Surligneur : ce que l'analyste cherche, rien d'autre |
 | `--btn` | Action principale, une seule par panneau |
 
-**Écrans.** Un écran se pose dans un `Pane`. Le panneau défile, la page jamais. Dans une liste, une ligne fait 32 px et ne revient pas à la ligne. Une chaîne qui vient d'une preuve (heure, chemin, machine, hash) est en chasse fixe, une heure est en UTC.
+**Écrans.** Un écran se pose dans un `Pane`. Le panneau défile, la page jamais. Dans une liste, une ligne fait 32 px (25 px dans la timeline) et ne revient pas à la ligne. Une chaîne qui vient d'une preuve (heure, chemin, machine, hash) est en chasse fixe, une heure est en UTC.
 
 **Chargement.** `useLoad` garde l'ancien résultat à l'écran pendant une requête et ignore les réponses en retard. Un état vide dit pourquoi il est vide et propose la suite.
 
@@ -73,6 +75,30 @@ Un tri s'applique à la sélection s'il y en a une, sinon à ce que le détail a
 
 `Z` défait jusqu'aux 20 derniers changements de l'analyste dans cette liste. Une détection qu'un autre a triée entre-temps garde son tri, et le message le dit. Recharger la page vide cette pile.
 
+`T` ouvre la timeline du dossier sur la machine de la détection, une demi-heure avant et après elle, le curseur sur le premier événement de cet instant. `P` pivote sur sa cible. La règle courante est écrite dans l'adresse avant de partir : « Précédent » y revient.
+
+Dans la timeline :
+
+| Touche | Action |
+|---|---|
+| `J` `K` ou `↓` `↑` | Événement suivant, précédent |
+| `/` | Rechercher dans les messages |
+| `N` `Maj+N` | Occurrence suivante, précédente du texte cherché |
+| `I` | Montrer ou replier le détail (le choix est gardé) |
+| `Entrée` `Échap` | Ouvrir, fermer le détail sur un petit écran |
+
+## Timeline
+
+Le même composant sert au dossier (machines fusionnées, colonne « Machine ») et à une collecte. Tout ce qui choisit les événements est dans l'adresse : `q`, `mode=filter`, `host`, `art`, `from`, `to` (UTC, sans fuseau), `undated=1`, `order=desc`, et `at` pour l'événement à atteindre.
+
+**Surligner ou filtrer.** La recherche porte sur le message des événements, comme celle de l'API (`message ILIKE`, index trigramme) : une valeur présente seulement dans un champ n'est pas trouvée. Par défaut elle surligne : la liste garde tous les événements, ceux qui contiennent le texte sont marqués, et leur nombre s'affiche dans le champ. `N` va à l'occurrence suivante, sur la page ou plus loin : la page qui la contient est celle du nombre d'événements qui la précèdent, compté par l'API. « Filtrer » ne garde que les occurrences ; revenir à « Surligner » rouvre la liste complète sur l'événement où l'on était. Changer le texte surligné ne recharge pas la liste et ne déplace pas le curseur s'il est déjà sur une occurrence.
+
+**Profondeur.** La timeline fusionnée d'un dossier ne se parcourt que sur ses 10 000 premiers événements ([ADR 0009](../docs/adr/README.md)). Une occurrence plus lointaine est atteinte en resserrant la période autour d'elle (30 minutes, puis 1 minute), et le pied du panneau le dit.
+
+**Jours et silences.** Un titre par jour, en UTC. Entre deux événements séparés de plus de 30 minutes, une ligne dit la durée du silence, « pour ces filtres » quand un texte ou un artefact restreint la liste. Les deux se calculent sur les lignes de la page ; la requête ramène l'événement qui précède la page pour ne pas manquer un silence entre deux pages.
+
+**Valeurs.** Chaque valeur d'une preuve (champs d'un événement, d'une détection, cible) est un bouton qui ouvre un menu : pivoter dans le dossier, surligner dans la timeline, ajouter aux IOC du dossier (droit `iocs.write` ; relance la recherche des IOC sur les collectes), copier. `ValueActions` dit au menu dans quel dossier il se trouve et où écrire ce qu'il a fait.
+
 ## Tests de bout en bout
 
 `npm run e2e` compile l'application, la sert et déroule les parcours dans Chromium. `e2e/mock.ts` simule l'API : mêmes types que le front, données fictives, tri et filtres réels, requêtes d'écriture enregistrées dans `sent`.
@@ -80,6 +106,7 @@ Un tri s'applique à la sélection s'il y en a une, sinon à ce que le détail a
 | Fichier | Couvre |
 |---|---|
 | `findings.spec.ts` | Densité, clavier, filtres, surlignage, tri d'une règle, d'une détection ou d'une sélection, touches de tri, annulation, masquage, états vide et erreur, réponse en retard |
+| `timeline.spec.ts` | Densité, jours et silences, surligner et filtrer, `N` d'une page à l'autre et au-delà de la profondeur, filtres dans l'adresse, menu des valeurs, `T` et `P` depuis une détection, collecte, rôle lecteur, erreur, écran étroit |
 | `deletion.spec.ts` | Nom exact exigé, suppression incomplète et relance, procès-verbal, orphelins, droits |
 | `shell.spec.ts` | Dossier courant, menus et dialogues au clavier, rôle lecteur, téléphone |
 

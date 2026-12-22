@@ -135,6 +135,13 @@ export default function FindingsPanel({ scope, hosts, head }: { scope: FindingSc
   const [selected, setSelected] = useState<Set<string | number>>(new Set());
   const [version, setVersion] = useState(0);
   const [message, setMessage] = useState("");
+  // What an action on a value answered: it passes, where the result of a triage stays with its undo.
+  const [note, setNote] = useState("");
+  useEffect(() => {
+    if (!note) return;
+    const t = window.setTimeout(() => setNote(""), 4000);
+    return () => window.clearTimeout(t);
+  }, [note]);
   const lastIndex = useRef(0);
   const [prevFilters, setPrevFilters] = useState(filterKey);
   if (prevFilters !== filterKey) {
@@ -172,6 +179,12 @@ export default function FindingsPanel({ scope, hosts, head }: { scope: FindingSc
     const t = window.setTimeout(() => latestPatch.current({ rule: toWrite }), 300);
     return () => window.clearTimeout(t);
   }, [toWrite]);
+
+  /** Leaves for another view of the case: the rule is written first, so that going back returns to it. */
+  const leave = (go: () => void) => {
+    if (toWrite && toWrite !== rule) patch({ rule: toWrite });
+    go();
+  };
 
   // ---- actions
   const act = useAction();
@@ -305,6 +318,8 @@ export default function FindingsPanel({ scope, hosts, head }: { scope: FindingSc
       " ": inList && mayTriage && curKey !== undefined && (() => toggle(curKey)),
       a: mayTriage && (() => detail.current?.assign()),
       m: mayTriage && !selected.size && (() => detail.current?.mask()),
+      t: () => leave(() => detail.current?.timeline()),
+      p: () => leave(() => detail.current?.pivot()),
       // Also on an empty list: the last triage may have emptied it.
       z: can("findings.triage") && undos.length > 0 && undo,
       Escape: open ? () => setOpen(false) : selected.size > 0 && (() => setSelected(new Set())),
@@ -621,19 +636,20 @@ export default function FindingsPanel({ scope, hosts, head }: { scope: FindingSc
           <Pager total={found.data.total} offset={offset} limit={limit} onChange={pager.go} onLimit={pager.setLimit} loading={found.loading} />
         )}
         <footer className="pane-foot">
-          <span role="status" className="ellipsis" title={message || undefined}>
-            {message ||
+          <span role="status" className="ellipsis" title={note || message || undefined}>
+            {note ||
+              message ||
               (missing && `Règle « ${rule} » introuvable avec ces filtres.`) ||
               (ruleRows.length >= MAX_RULES && `${MAX_RULES} premières règles affichées : affinez les filtres pour voir les autres.`)}
           </span>
-          {message && undos.length > 0 && can("findings.triage") && (
+          {message && !note && undos.length > 0 && can("findings.triage") && (
             <button className="ghost small" disabled={act.busy} aria-keyshortcuts="Z" onClick={undo}>
               Annuler <kbd aria-hidden="true">Z</kbd>
             </button>
           )}
-          {!message && !missing && (
+          {!message && !note && !missing && (
             <span className="keys" aria-hidden="true">
-              <kbd>J</kbd> <kbd>K</kbd> parcourir
+              <kbd>J</kbd> <kbd>K</kbd> parcourir <kbd>T</kbd> timeline
               {can("findings.triage") && (
                 <>
                   <kbd>X</kbd> sélectionner <kbd>V</kbd> <kbd>F</kbd> <kbd>B</kbd> <kbd>E</kbd> trier
@@ -662,6 +678,8 @@ export default function FindingsPanel({ scope, hosts, head }: { scope: FindingSc
           finding={curFinding}
           ref={detail}
           path={path}
+          caseId={caseId}
+          onSay={setNote}
           filters={common}
           q={q}
           users={users.data ?? []}

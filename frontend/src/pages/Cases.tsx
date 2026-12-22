@@ -4,11 +4,12 @@ import { api } from "../api";
 import { AuditTable } from "../components/AuditTable";
 import { DeleteCaseDialog, DeletionsPanel } from "../components/Deletions";
 import FindingsPanel from "../components/Findings";
+import TimelinePanel from "../components/Timeline";
 import { Icon } from "../components/icons";
 import { Menu, MenuItem } from "../components/Menu";
 import { CaseView, Pane, PaneHead, caseViews } from "../components/Shell";
-import { Drawer, Empty, ErrorNote, JsonView, Modal, Pager, SevCount, fmtDate, iocTypeLabel, useAction, useLoad, usePager } from "../components/ui";
-import { Case, CaseEvent, Collection, IOC_TYPES, PivotHost } from "../types";
+import { Empty, ErrorNote, Modal, SevCount, fmtDate, iocTypeLabel, useAction, useLoad } from "../components/ui";
+import { Case, Collection, IOC_TYPES, PivotHost } from "../types";
 import { CollectionsTable } from "./Collections";
 import { CollectorsTable } from "./Collectors";
 import { CaseStack } from "./CaseStack";
@@ -328,6 +329,18 @@ export function CaseDetail() {
             </>
           }
         />
+      ) : tab === "timeline" ? (
+        <TimelinePanel
+          key={id}
+          scope={{ caseId: Number(id) }}
+          hosts={hosts}
+          head={
+            <>
+              {head}
+              <ErrorNote error={act.error} />
+            </>
+          }
+        />
       ) : tab === "overview" ? (
         <Pane head={head}>
           <div className="stack">
@@ -350,7 +363,6 @@ export function CaseDetail() {
       ) : (
         <Pane head={head} flush>
           <ErrorNote error={act.error} />
-          {tab === "timeline" && <CaseTimeline caseId={Number(id)} hosts={hosts} initialQuery={params.get("q") ?? ""} />}
           {tab === "pivot" && (
             <CasePivot
               caseId={Number(id)}
@@ -391,166 +403,6 @@ export function CaseDetail() {
         />
       )}
     </>
-  );
-}
-
-/** Merged timeline of every machine of the case (ADR 0009). */
-function CaseTimeline({ caseId, hosts, initialQuery }: { caseId: number; hosts: { id: number; label: string }[]; initialQuery: string }) {
-  const [q, setQ] = useState(initialQuery);
-  const [query, setQuery] = useState(initialQuery);
-  const [host, setHost] = useState("");
-  const [artifact, setArtifact] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [dated, setDated] = useState(true);
-  const [order, setOrder] = useState<"asc" | "desc">("asc");
-  const [open, setOpen] = useState<CaseEvent | null>(null);
-  const pager = usePager("case-timeline", 200, [caseId, query, host, artifact, from, to, dated, order]);
-  const { offset, limit } = pager;
-  const arts = useLoad(() => api.get<{ artifact: string; count: number; hosts: number }[]>(`/cases/${caseId}/artifacts`), [caseId]);
-  const list = useLoad(
-    () =>
-      api.get<{ total: number; total_capped: boolean; max_depth: number; items: CaseEvent[] }>(`/cases/${caseId}/timeline`, {
-        q: query,
-        collection_id: host || undefined,
-        artifact: artifact ? [artifact] : undefined,
-        from,
-        to,
-        dated: dated ? "1" : "",
-        order,
-        limit,
-        offset,
-      }),
-    [caseId, query, host, artifact, from, to, dated, order, offset, limit],
-  );
-  const hostIndex = new Map(hosts.map((h, i) => [h.id, i]));
-  const maxDepth = list.data?.max_depth ?? 10000;
-  return (
-    <section className="panel">
-      <div className="toolbar">
-        <select value={host} onChange={(e) => setHost(e.target.value)} aria-label="Machine">
-          <option value="">Toutes les machines ({hosts.length})</option>
-          {hosts.map((h) => (
-            <option key={h.id} value={h.id}>
-              {h.label}
-            </option>
-          ))}
-        </select>
-        <select value={artifact} onChange={(e) => setArtifact(e.target.value)} style={{ maxWidth: 300 }} aria-label="Artefact">
-          <option value="">Tous les artefacts ({arts.data?.length ?? "…"})</option>
-          {arts.data?.map((a) => (
-            <option key={a.artifact} value={a.artifact}>
-              {a.artifact} ({a.count.toLocaleString("fr-FR")}, {a.hosts} machine{a.hosts > 1 ? "s" : ""})
-            </option>
-          ))}
-        </select>
-        <label className="field small" style={{ flexDirection: "row", alignItems: "center", fontWeight: 400 }}>
-          Du
-          <input type="datetime-local" value={from} onChange={(e) => setFrom(e.target.value)} />
-        </label>
-        <label className="field small" style={{ flexDirection: "row", alignItems: "center", fontWeight: 400 }}>
-          au
-          <input type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} />
-        </label>
-        <label className="check small">
-          <input type="checkbox" checked={dated} onChange={(e) => setDated(e.target.checked)} />
-          Datés uniquement
-        </label>
-        <button className="small" onClick={() => setOrder(order === "asc" ? "desc" : "asc")}>
-          {order === "asc" ? "Plus anciens d'abord" : "Plus récents d'abord"}
-        </button>
-        <form
-          className="row grow"
-          onSubmit={(e) => {
-            e.preventDefault();
-            setQuery(q);
-          }}
-        >
-          <input className="grow" placeholder="Rechercher sur toutes les machines (IP, URL, compte…)" value={q} onChange={(e) => setQ(e.target.value)} />
-          <button>Rechercher</button>
-        </form>
-      </div>
-      <ErrorNote error={list.error} />
-      {list.data && list.data.items.length > 0 && (
-        <Pager
-          compact
-          total={Math.min(list.data.total, maxDepth)}
-          capped={list.data.total_capped || list.data.total > maxDepth}
-          offset={offset}
-          limit={limit}
-          onChange={pager.go}
-          loading={list.loading}
-        />
-      )}
-      {list.data && list.data.items.length === 0 ? (
-        <Empty title="Aucun événement pour ces filtres">
-          {hosts.length === 0 ? "Aucune collecte n'est rattachée à ce dossier." : "Élargissez la période ou retirez des filtres."}
-        </Empty>
-      ) : (
-        <div ref={pager.anchor} className={`table-wrap${list.loading ? " is-loading" : ""}`}>
-          <table>
-            <thead>
-              <tr>
-                <th>Horodatage (UTC)</th>
-                <th>Machine</th>
-                <th>Artefact</th>
-                <th>Événement</th>
-              </tr>
-            </thead>
-            <tbody>
-              {list.data?.items.map((e) => (
-                <tr key={`${e.collection_id}-${e.id}`} className={`clickable${open?.id === e.id ? " selected" : ""}`} onClick={() => setOpen(e)}>
-                  <td className="nowrap small mono">{e.ts ? e.ts.replace("T", " ").replace("Z", "") : "—"}</td>
-                  <td className="nowrap">
-                    <span className={`hostchip h${(hostIndex.get(e.collection_id) ?? 0) % 6}`}>{e.hostname || e.collection_name}</span>
-                  </td>
-                  <td className="small" style={{ maxWidth: 240, overflowWrap: "anywhere" }}>
-                    {e.artifact}
-                  </td>
-                  <td className="small" style={{ overflowWrap: "anywhere" }}>
-                    {e.message}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {list.data && (
-        <Pager
-          total={Math.min(list.data.total, maxDepth)}
-          capped={list.data.total_capped || list.data.total > maxDepth}
-          offset={offset}
-          limit={limit}
-          onChange={pager.go}
-          onLimit={pager.setLimit}
-          loading={list.loading}
-        />
-      )}
-      {list.data && list.data.total > maxDepth && (
-        <p className="muted small panel-body">
-          La timeline fusionnée se parcourt sur {maxDepth.toLocaleString("fr-FR")} événements au plus : resserrez la période ou la recherche pour aller plus loin.
-        </p>
-      )}
-      {open && (
-        <Drawer title={<h2 style={{ overflowWrap: "anywhere" }}>{open.artifact}</h2>} onClose={() => setOpen(null)}>
-          <div className="stack">
-            <dl className="facts">
-              <dt>Horodatage</dt>
-              <dd>{fmtDate(open.ts)}</dd>
-              <dt>Machine</dt>
-              <dd>
-                <Link to={`/collections/${open.collection_id}?tab=timeline`}>{open.hostname || open.collection_name}</Link>
-              </dd>
-            </dl>
-            <div className="codebox">
-              <pre style={{ whiteSpace: "pre-wrap" }}>{open.message}</pre>
-            </div>
-            <JsonView value={open.data} />
-          </div>
-        </Drawer>
-      )}
-    </section>
   );
 }
 

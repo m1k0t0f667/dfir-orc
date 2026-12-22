@@ -1,11 +1,13 @@
 import { Ref, useId, useImperativeHandle, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { useCan } from "../workspace";
 import { Finding, RuleSummary, TriageStatus } from "../types";
 import { Icon } from "./icons";
 import { Menu } from "./Menu";
+import { timelineLink } from "./Timeline";
 import { ErrorNote, Highlight, JsonView, Pager, SevSign, engineLabel, fmtIso, sevLabel, triageLabel, useLoad, useSettled } from "./ui";
+import { Fields, ValueActions, ValueMenu } from "./Values";
 
 export type DirUser = { id: number; username: string };
 /** What identifies a rule in a list; the figures are only known when listing by rule. */
@@ -13,21 +15,14 @@ export type RuleRef = Pick<RuleSummary, "rule" | "engine" | "severity"> & { summ
 
 export const SETTABLE: TriageStatus[] = ["new", "in_progress", "true_positive", "false_positive", "benign"];
 const OCCURRENCES = 50;
-const MAX_FIELDS = 80;
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("fr-FR")} ${n > 1 ? many : one}`;
 
-/** Flattens an evidence object into "a.b.c" / value lines. */
-function fields(value: unknown, path = "", out: [string, string][] = []): [string, string][] {
-  if (value === null || value === undefined || value === "") return out;
-  if (Array.isArray(value) && value.every((v) => typeof v !== "object")) out.push([path, value.join(", ")]);
-  else if (typeof value === "object") for (const [k, v] of Object.entries(value)) fields(v, path ? `${path}.${k}` : k, out);
-  else out.push([path || "valeur", String(value)]);
-  return out;
-}
+/** Where the target of a finding is looked for across the case. */
+const pivotLink = (caseId: number | null, f: Finding) => (caseId && f.target ? `/cases/${caseId}?tab=pivot&q=${encodeURIComponent(f.target)}` : null);
 
-function Evidence({ f, q }: { f: Finding; q: string }) {
-  const all = fields(f.data);
+function Evidence({ f, q, caseId }: { f: Finding; q: string; caseId: number | null }) {
+  const pivot = pivotLink(caseId, f);
   const proc = (f.data as { process?: { node?: number } } | null)?.process;
   return (
     <>
@@ -49,7 +44,7 @@ function Evidence({ f, q }: { f: Finding; q: string }) {
           </>
         )}
         <dt>Cible</dt>
-        <dd className="mono">{f.target ? <Highlight text={f.target} q={q} /> : "—"}</dd>
+        <dd className="mono">{f.target ? <ValueMenu value={f.target} q={q} /> : "—"}</dd>
         {f.rule_id && (
           <>
             <dt>Identifiant</dt>
@@ -77,23 +72,19 @@ function Evidence({ f, q }: { f: Finding; q: string }) {
           </>
         )}
       </dl>
-      {all.length > 0 && (
-        <dl className="evidence">
-          {all.slice(0, MAX_FIELDS).map(([k, v], i) => (
-            <div key={i}>
-              <dt>{k}</dt>
-              <dd>
-                <Highlight text={v} q={q} />
-              </dd>
-            </div>
-          ))}
-        </dl>
-      )}
+      <div className="row">
+        <Link className="btn small" to={timelineLink(caseId, f)} aria-keyshortcuts="T">
+          {f.ts ? "Timeline autour" : "Timeline de la machine"} <kbd aria-hidden="true">T</kbd>
+        </Link>
+        {pivot && (
+          <Link className="btn small" to={pivot} aria-keyshortcuts="P">
+            Pivoter sur la cible <kbd aria-hidden="true">P</kbd>
+          </Link>
+        )}
+      </div>
+      <Fields data={f.data} q={q} />
       <details>
-        <summary>
-          JSON brut
-          {all.length > MAX_FIELDS && ` (${all.length - MAX_FIELDS} champs de plus)`}
-        </summary>
+        <summary>JSON brut</summary>
         <JsonView value={f.data} />
       </details>
     </>
@@ -103,7 +94,7 @@ function Evidence({ f, q }: { f: Finding; q: string }) {
 /** What a triage changes: any of the three. */
 export type TriageChange = { status?: TriageStatus; assignee_id?: number; note?: string };
 /** What the keyboard asks of the open detail. */
-export type DetailHandle = { status: (s: TriageStatus) => void; assign: () => void; mask: () => void };
+export type DetailHandle = { status: (s: TriageStatus) => void; assign: () => void; mask: () => void; timeline: () => void; pivot: () => void };
 export const TRIAGE_KEYS: Partial<Record<TriageStatus, string>> = { true_positive: "V", false_positive: "F", benign: "B", in_progress: "E" };
 
 /**
@@ -189,6 +180,7 @@ export function FindingDetail({
   rule,
   finding,
   path,
+  caseId,
   filters,
   q,
   users,
@@ -204,12 +196,15 @@ export function FindingDetail({
   busy,
   onMask,
   onList,
+  onSay,
   ref,
 }: {
   rule: RuleRef;
   /** Set when the list shows findings; otherwise the occurrences of the rule are loaded. */
   finding?: Finding;
   path: string;
+  /** The case the findings belong to: where a value is pivoted on, and whose timeline opens. */
+  caseId: number | null;
   filters: Record<string, string | string[] | undefined>;
   q: string;
   users: DirUser[];
@@ -230,9 +225,12 @@ export function FindingDetail({
   busy: boolean;
   onMask: (host: string) => void;
   onList?: () => void;
+  /** Says in the list's status line what an action on a value did. */
+  onSay: (message: string) => void;
   ref?: Ref<DetailHandle>;
 }) {
   const can = useCan();
+  const nav = useNavigate();
   const assignId = useId();
   const key = JSON.stringify([rule.engine, rule.severity, rule.rule, filters]);
   const settled = useSettled(key, 90);
@@ -270,103 +268,111 @@ export function FindingDetail({
     status: (st) => void apply({ status: st }),
     assign: () => document.getElementById(assignId)?.click(),
     mask: () => onMask(current?.host ?? ""),
+    timeline: () => current && nav(timelineLink(caseId, current)),
+    pivot: () => {
+      const to = current && pivotLink(caseId, current);
+      if (to) nav(to);
+      else if (current) onSay(caseId ? "Cette détection n'a pas de cible sur laquelle pivoter." : "Le pivot se fait dans un dossier : cette collecte n'en a pas.");
+    },
   }));
 
   return (
-    <section className="pane detail" data-open={open || undefined} aria-label="Détail de la détection">
-      <header className="pane-head">
-        <span className="muted num" aria-hidden="true">
-          {position}
-        </span>
-        <button className="ghost icon-btn" disabled={!onPrev} onClick={onPrev} aria-label="Précédente" title="Précédente (K)">
-          <Icon n="up" />
-        </button>
-        <button className="ghost icon-btn" disabled={!onNext} onClick={onNext} aria-label="Suivante" title="Suivante (J)">
-          <Icon n="down" />
-        </button>
-        <span className="spacer" />
-        {can("findings.triage") && (
-          <Menu label="Actions de la règle" items={[{ label: "Masquer cette règle…", onSelect: () => onMask(current?.host ?? "") }]}>
-            <Icon n="more" />
-          </Menu>
-        )}
-        <button className="ghost icon-btn detail-close" onClick={onClose} aria-label="Revenir à la liste">
-          <Icon n="close" />
-        </button>
-      </header>
-      <div className="scroll">
-        <div className="detail-title">
-          <SevSign s={rule.severity} />
-          <h2>
-            <Highlight text={rule.rule} q={q} />
-          </h2>
-        </div>
-        <p className="muted">
-          Sévérité {sevLabel[rule.severity].toLowerCase()}, {engineLabel[rule.engine] ?? rule.engine}
-          {s && s.hosts > 0 && `, ${plural(s.hosts, "machine")}`}
-        </p>
-        {!finding && (
-          <>
-            <div className="detail-sec">
-              <h3>Occurrences</h3>
-              <span className="count">{(loaded?.total ?? s?.count ?? 0).toLocaleString("fr-FR")}</span>
-              {onList && (
-                <button className="ghost small spacer" onClick={onList}>
-                  Voir en liste
-                </button>
-              )}
-            </div>
-            <ErrorNote error={occ.error} />
-            {!loaded && !occ.error && <div className="skeleton" style={{ height: Math.min(s?.count ?? 1, 7) * 25 }} aria-hidden="true" />}
-            {loaded && (
-              <div className="occurrences" tabIndex={-1}>
-                {loaded.items.map((f, i) => (
-                  <button key={f.id} className={f.id === current?.id ? "on" : ""} aria-pressed={f.id === current?.id} onClick={() => setView({ ...view, at: i })}>
-                    <span className="mono">{fmtIso(f.ts)}</span>
-                    <span className="ellipsis">{f.collection_host || f.host || f.collection_name}</span>
-                    {f.triage_status !== "new" && <span className="muted small spacer">{triageLabel[f.triage_status]}</span>}
+    <ValueActions value={{ caseId, say: onSay }}>
+      <section className="pane detail" data-open={open || undefined} aria-label="Détail de la détection">
+        <header className="pane-head">
+          <span className="muted num" aria-hidden="true">
+            {position}
+          </span>
+          <button className="ghost icon-btn" disabled={!onPrev} onClick={onPrev} aria-label="Précédente" title="Précédente (K)">
+            <Icon n="up" />
+          </button>
+          <button className="ghost icon-btn" disabled={!onNext} onClick={onNext} aria-label="Suivante" title="Suivante (J)">
+            <Icon n="down" />
+          </button>
+          <span className="spacer" />
+          {can("findings.triage") && (
+            <Menu label="Actions de la règle" items={[{ label: "Masquer cette règle…", onSelect: () => onMask(current?.host ?? "") }]}>
+              <Icon n="more" />
+            </Menu>
+          )}
+          <button className="ghost icon-btn detail-close" onClick={onClose} aria-label="Revenir à la liste">
+            <Icon n="close" />
+          </button>
+        </header>
+        <div className="scroll">
+          <div className="detail-title">
+            <SevSign s={rule.severity} />
+            <h2>
+              <Highlight text={rule.rule} q={q} />
+            </h2>
+          </div>
+          <p className="muted">
+            Sévérité {sevLabel[rule.severity].toLowerCase()}, {engineLabel[rule.engine] ?? rule.engine}
+            {s && s.hosts > 0 && `, ${plural(s.hosts, "machine")}`}
+          </p>
+          {!finding && (
+            <>
+              <div className="detail-sec">
+                <h3>Occurrences</h3>
+                <span className="count">{(loaded?.total ?? s?.count ?? 0).toLocaleString("fr-FR")}</span>
+                {onList && (
+                  <button className="ghost small spacer" onClick={onList}>
+                    Voir en liste
                   </button>
-                ))}
+                )}
+              </div>
+              <ErrorNote error={occ.error} />
+              {!loaded && !occ.error && <div className="skeleton" style={{ height: Math.min(s?.count ?? 1, 7) * 25 }} aria-hidden="true" />}
+              {loaded && (
+                <div className="occurrences" tabIndex={-1}>
+                  {loaded.items.map((f, i) => (
+                    <button key={f.id} className={f.id === current?.id ? "on" : ""} aria-pressed={f.id === current?.id} onClick={() => setView({ ...view, at: i })}>
+                      <span className="mono">{fmtIso(f.ts)}</span>
+                      <span className="ellipsis">{f.collection_host || f.host || f.collection_name}</span>
+                      {f.triage_status !== "new" && <span className="muted small spacer">{triageLabel[f.triage_status]}</span>}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {loaded && loaded.total > OCCURRENCES && (
+                <Pager compact total={loaded.total} offset={view.offset} limit={OCCURRENCES} onChange={(offset) => setView({ ...view, offset, at: 0 })} />
+              )}
+            </>
+          )}
+          {current && (
+            <div className="detail-sec stack">
+              <Evidence key={current.id} f={current} q={q} caseId={caseId} />
+            </div>
+          )}
+        </div>
+        {can("findings.triage") && (
+          <footer className="triage">
+            {selection ? (
+              <p className="triage-scope">S'applique à la sélection : {selection}.</p>
+            ) : (
+              <div className="segmented" role="group" aria-label="Portée du tri">
+                <button className={view.wide ? "on" : ""} aria-pressed={view.wide} onClick={() => setView({ ...view, wide: true })}>
+                  Toute la règle
+                </button>
+                <button className={view.wide ? "" : "on"} aria-pressed={!view.wide} onClick={() => setView({ ...view, wide: false })}>
+                  Cette détection
+                </button>
               </div>
             )}
-            {loaded && loaded.total > OCCURRENCES && (
-              <Pager compact total={loaded.total} offset={view.offset} limit={OCCURRENCES} onChange={(offset) => setView({ ...view, offset, at: 0 })} />
+            {ready && (
+              <Triage
+                key={one ? `${one.id} ${one.triage_updated_at}` : `${key} ${version}`}
+                finding={one}
+                wide={!one}
+                users={users}
+                busy={busy}
+                assignId={assignId}
+                apply={apply}
+              />
             )}
-          </>
+          </footer>
         )}
-        {current && (
-          <div className="detail-sec stack">
-            <Evidence key={current.id} f={current} q={q} />
-          </div>
-        )}
-      </div>
-      {can("findings.triage") && (
-        <footer className="triage">
-          {selection ? (
-            <p className="triage-scope">S'applique à la sélection : {selection}.</p>
-          ) : (
-            <div className="segmented" role="group" aria-label="Portée du tri">
-              <button className={view.wide ? "on" : ""} aria-pressed={view.wide} onClick={() => setView({ ...view, wide: true })}>
-                Toute la règle
-              </button>
-              <button className={view.wide ? "" : "on"} aria-pressed={!view.wide} onClick={() => setView({ ...view, wide: false })}>
-                Cette détection
-              </button>
-            </div>
-          )}
-          {ready && (
-            <Triage
-              key={one ? `${one.id} ${one.triage_updated_at}` : `${key} ${version}`}
-              finding={one}
-              wide={!one}
-              users={users}
-              busy={busy}
-              assignId={assignId}
-              apply={apply}
-            />
-          )}
-        </footer>
-      )}
-    </section>
+      </section>
+    </ValueActions>
   );
 }

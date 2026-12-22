@@ -100,8 +100,8 @@ Les trois encres ont au moins 4,6:1 sur tous les fonds, dans les deux thèmes.
 | `V` `F` `B` `E` | Vrai positif, faux positif, bénin, en cours ; passe à la suivante | 4, fait |
 | `Z` | Annuler le dernier tri | 4, fait |
 | `A` `M` | Attribuer, masquer | 4, fait |
-| `T` `P` | Voir dans la timeline, pivoter | 5 |
-| `N` `I` | Occurrence surlignée suivante, détail | 5 |
+| `T` `P` | Voir dans la timeline, pivoter | 5, fait |
+| `N` `I` | Occurrence surlignée suivante (`Maj+N` : précédente), détail | 5, fait |
 | `⌘K` `?` | Palette, raccourcis | 7 |
 | `G` puis `D` `T` `O` | Détections, timeline, dossiers | 7 |
 
@@ -148,7 +148,7 @@ Une pull request par étape.
 | 2 | Cadre, barre latérale par dossier, actions du dossier rangées dans un menu | Non |
 | 3 | Détections en deux panneaux, filtres dans l'URL, parcours au clavier, premiers tests de bout en bout du front | Non |
 | 4 | Raccourcis de tri, sélection multiple, annulation. Fait | Petite |
-| 5 | Timeline : lignes denses, surligner ou filtrer, silences, détail à côté, menu des valeurs | Non |
+| 5 | Timeline : lignes denses, surligner ou filtrer, silences, détail à côté, menu des valeurs. Fait | Non |
 | 6 | Pistes de densité et choix de la période au glisser | Oui |
 | 7 | Palette ⌘K et reconnaissance des indicateurs | Non |
 | 8 | Liste des dossiers et Activité | Petite |
@@ -158,3 +158,5 @@ Une pull request par étape.
 Les étapes 1 à 3 suffisent pour juger la direction en conditions réelles. Aucune n'ajoute de dépendance à l'application. L'étape 3 ajoute `@playwright/test`, pour les tests seulement.
 
 Depuis l'étape 4, un statut ou un analyste s'applique au clic ou à la touche, sans bouton « Appliquer » : trier une règle ne touche que les détections que la liste compte pour elle, et `Z` rend l'état précédent. Le message de tri reste dans le pied du panneau, avec « Annuler » ; la notification qui glisse du bas viendra avec Activité (étape 8).
+
+Depuis l'étape 5, la timeline du dossier et celle d'une collecte sont le même écran. La machine est écrite en chasse fixe, sans pastille de couleur : les pistes par machine viennent à l'étape 6. Une occurrence plus lointaine que ce que l'API laisse parcourir (10 000 événements fusionnés) s'atteint en resserrant la période autour d'elle. Écart avec la maquette : la recherche porte sur le message des événements, seul texte indexé, et non sur leurs champs. Une valeur qui n'apparaît que dans un champ n'est donc ni surlignée ni comptée, et l'écran le dit (« dans son message »).

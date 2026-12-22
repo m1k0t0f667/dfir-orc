@@ -729,9 +729,11 @@ kbd {
 }
 .pane-foot .keys {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 5px;
   color: var(--ink-3);
+  white-space: nowrap;
 }
 .pane-foot [role="status"]:empty {
   display: none;
@@ -942,6 +944,145 @@ details[open] > summary {
   }
   .detail-close {
     display: inline-flex;
+  }
+}
+
+/* --------------------------------------------------------- timeline */
+
+.timeline {
+  container-type: inline-size;
+}
+.tl-cols,
+.tl-row {
+  display: grid;
+  grid-template-columns: 60px 104px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+}
+.tl-cols.one-host,
+.one-host .tl-row {
+  grid-template-columns: 60px minmax(0, 1fr);
+}
+.tl-row .c-wide {
+  display: none;
+}
+@container (min-width: 700px) {
+  .tl-cols,
+  .tl-row {
+    grid-template-columns: 60px 124px 190px minmax(0, 1fr);
+  }
+  .tl-cols.one-host,
+  .one-host .tl-row {
+    grid-template-columns: 60px 210px minmax(0, 1fr);
+  }
+  .tl-row .c-wide {
+    display: block;
+  }
+}
+.tl-list:focus-visible {
+  outline-offset: -2px;
+}
+.tl-list.is-loading {
+  opacity: 0.55;
+  transition: opacity 120ms ease 150ms;
+}
+.tl-list .f-group:first-child {
+  border-top: none;
+}
+.tl-row {
+  position: relative;
+  height: 25px;
+  scroll-margin-top: 28px;
+  font-size: 12.5px;
+  cursor: default;
+}
+@media (hover: hover) and (pointer: fine) {
+  .tl-row:hover {
+    background: var(--hover);
+  }
+}
+/* A row that holds the text searched, when the search only highlights. */
+.tl-row.hit {
+  background: color-mix(in srgb, var(--mark) 22%, transparent);
+}
+.tl-row.current {
+  background: var(--acc-bg);
+}
+.tl-row.current::before {
+  content: "";
+  position: absolute;
+  inset: 3px auto 3px 0;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--acc);
+}
+.tl-row.current .muted {
+  color: var(--ink-2);
+}
+/* A silence between two events: as telling as the events themselves. */
+.tl-gap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 22px;
+  padding: 0 14px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.tl-gap::before,
+.tl-gap::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line-2);
+}
+.tl-gap::before {
+  flex: 0 0 60px;
+}
+.tl-period {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.tl-period input {
+  width: 186px;
+  padding-inline: 6px;
+}
+.tl-message {
+  margin: 4px 0 12px;
+  font-size: 12.5px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.tl-only {
+  margin-left: 8px;
+}
+/* A value read in evidence: a button that opens what can be done with it. */
+button.value {
+  display: inline;
+  margin: 0 -3px;
+  padding: 0 3px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+button.value:active:not(:disabled) {
+  transform: none;
+}
+button.value[aria-expanded="true"] {
+  background: var(--active);
+}
+@media (hover: hover) and (pointer: fine) {
+  button.value:hover {
+    background: var(--active);
   }
 }
 
