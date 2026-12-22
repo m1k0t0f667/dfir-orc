@@ -146,6 +146,7 @@ var newRoutes = map[string]string{
 	"DELETE /api/tokens/{id}":                 "",
 	"GET /api/tokens/all":                     auth.PermUsersManage,
 	"POST /api/cases/{case}/join":             auth.PermCasesAdmin,
+	"POST /api/findings/triage/undo":          auth.PermFindingsTriage,
 }
 
 func builtinUser(name string) *auth.User {

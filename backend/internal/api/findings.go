@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -128,10 +129,17 @@ func (s *Server) findingFilters(r *http.Request) (*cases.Case, *filterBuilder, e
 	if t, ok := parseTimeParam(q.Get("to")); ok {
 		f.add("ts <= ?", t)
 	}
-	switch v := q.Get("assignee"); v {
+	addAssigneeFilter(f, q.Get("assignee"), auth.FromContext(r.Context()).ID)
+	addStatusFilter(r, f)
+	return c, f, nil
+}
+
+// addAssigneeFilter keeps the findings of an analyst: "me", "none", or a number.
+func addAssigneeFilter(f *filterBuilder, v string, me int64) {
+	switch v {
 	case "":
 	case "me":
-		f.add("assignee_id=?", auth.FromContext(r.Context()).ID)
+		f.add("assignee_id=?", me)
 	case "none":
 		f.add("assignee_id IS NULL")
 	default:
@@ -139,8 +147,6 @@ func (s *Server) findingFilters(r *http.Request) (*cases.Case, *filterBuilder, e
 			f.add("assignee_id=?", n)
 		}
 	}
-	addStatusFilter(r, f)
-	return c, f, nil
 }
 
 // listFindings serves /collections/{id}/findings and /cases/{case}/findings.
@@ -214,20 +220,35 @@ func (s *Server) findingsSummary(w http.ResponseWriter, r *http.Request) error {
 	return rows.Err()
 }
 
+// undoKept is how many of their own changes an analyst can take back in a case.
+const undoKept = 20
+
+// triageFilter narrows a rule-wide change to the findings a list shows. The
+// fields mean what they mean in the query of the lists.
+type triageFilter struct {
+	Status        []string `json:"status"` // none or "all": every status
+	Assignee      string   `json:"assignee"`
+	CollectionIDs []int64  `json:"collection_ids"`
+	Q             string   `json:"q"`
+}
+
 // triageFindings sets status, note and/or assignee on a selection of
-// findings, or on every finding of a rule in a collection or a case. Finding
-// numbers are only unique within a case: a selection names its case, or one
-// of its collections.
+// findings, or on the findings of a rule in a collection or a case: all of
+// them, or those a filter keeps. Finding numbers are only unique within a
+// case: a selection names its case, or one of its collections. What the triage
+// was before is kept, and the answer carries the number to undo the change.
 func (s *Server) triageFindings(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
 		FindingIDs   []int64 `json:"finding_ids"`
 		CollectionID int64   `json:"collection_id"`
 		CaseID       int64   `json:"case_id"`
 		Rule         *struct {
-			Engine       string `json:"engine"`
-			RuleTitle    string `json:"rule_title"`
-			CollectionID int64  `json:"collection_id"`
-			CaseID       int64  `json:"case_id"`
+			Engine       string        `json:"engine"`
+			RuleTitle    string        `json:"rule_title"`
+			Severity     string        `json:"severity"`
+			CollectionID int64         `json:"collection_id"`
+			CaseID       int64         `json:"case_id"`
+			Filter       *triageFilter `json:"filter"`
 		} `json:"rule"`
 		Status     *string `json:"status"`
 		Note       *string `json:"note"`
@@ -245,11 +266,12 @@ func (s *Server) triageFindings(w http.ResponseWriter, r *http.Request) error {
 	if in.Note != nil && len(*in.Note) > 20000 {
 		return httpx.Errorf(http.StatusBadRequest, "commentaire trop long")
 	}
+	ctx, uid := r.Context(), auth.FromContext(r.Context()).ID
 	var assignee any
 	setAssignee := in.AssigneeID != nil
 	if setAssignee && *in.AssigneeID > 0 {
 		var ok bool
-		if err := s.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND NOT disabled)`, *in.AssigneeID).Scan(&ok); err != nil {
+		if err := s.DB.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND NOT disabled)`, *in.AssigneeID).Scan(&ok); err != nil {
 			return err
 		}
 		if !ok {
@@ -263,44 +285,86 @@ func (s *Server) triageFindings(w http.ResponseWriter, r *http.Request) error {
 	if in.Rule != nil && len(in.FindingIDs) == 0 {
 		collID, caseID = in.Rule.CollectionID, in.Rule.CaseID
 	}
-	var c *cases.Case
-	var err error
-	switch {
-	case collID > 0:
-		c, err = s.Cases.ForItem(r.Context(), cases.Collection, collID)
-	case caseID > 0:
-		c, err = s.Cases.Open(r.Context(), caseID)
-	default:
-		return httpx.Errorf(http.StatusBadRequest, "précisez le dossier ou la collecte")
-	}
+	c, err := s.triageCase(ctx, collID, caseID)
 	if err != nil {
 		return err
 	}
-	sel := `SELECT DISTINCT f.collection_id, f.fingerprint FROM findings f JOIN collections x ON x.id=f.collection_id
-		WHERE x.deleting_at IS NULL AND ($1::bigint = 0 OR f.collection_id = $1) AND `
-	args := []any{collID}
+	f := &filterBuilder{}
+	if collID > 0 {
+		f.add("collection_id=?", collID)
+	}
 	switch {
 	case len(in.FindingIDs) > 0:
 		if len(in.FindingIDs) > 10000 {
 			return httpx.Errorf(http.StatusBadRequest, "sélection trop grande")
 		}
-		sel, args = sel+`f.id = ANY($2)`, append(args, in.FindingIDs)
+		f.add("id = ANY(?)", in.FindingIDs)
 	case in.Rule != nil && in.Rule.RuleTitle != "" && in.Rule.Engine != "":
-		sel, args = sel+`f.engine=$2 AND f.rule_title=$3`, append(args, in.Rule.Engine, in.Rule.RuleTitle)
+		f.add("engine=?", in.Rule.Engine)
+		f.add("rule_title=?", in.Rule.RuleTitle)
+		if in.Rule.Severity != "" {
+			f.add("severity=?", in.Rule.Severity)
+		}
+		if lf := in.Rule.Filter; lf != nil {
+			if len(lf.Status) > 0 && !(len(lf.Status) == 1 && lf.Status[0] == "all") {
+				f.add("triage_status = ANY(?)", lf.Status)
+			}
+			if len(lf.CollectionIDs) > 0 {
+				f.add("collection_id = ANY(?)", lf.CollectionIDs)
+			}
+			if v := strings.TrimSpace(lf.Q); v != "" {
+				f.add("(rule_title ILIKE ? OR target ILIKE ? OR host ILIKE ? OR data::text ILIKE ?)", like(v), like(v), like(v), like(v))
+			}
+			addAssigneeFilter(f, lf.Assignee, uid)
+		}
 	default:
 		return httpx.Errorf(http.StatusBadRequest, "sélection vide")
 	}
-	n := len(args)
-	args = append(args, in.Status, in.Note, setAssignee, assignee, auth.FromContext(r.Context()).ID)
-	tag, err := c.DB.Exec(r.Context(), fmt.Sprintf(`INSERT INTO finding_triage (collection_id, fingerprint, status, note, assignee_id, updated_by)
-		SELECT sel.collection_id, sel.fingerprint, $%[1]d::text, COALESCE($%[2]d::text, ''), CASE WHEN $%[3]d THEN $%[4]d::bigint END, $%[5]d
-		FROM (%[6]s) sel
+
+	tx, err := c.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	// now() is the time of the transaction: the same in triage_undo and in
+	// finding_triage, which is how undoing recognises the rows it may restore.
+	var undoID int64
+	if err := tx.QueryRow(ctx, `INSERT INTO triage_undo (user_id) VALUES ($1) RETURNING id`, uid).Scan(&undoID); err != nil {
+		return err
+	}
+	n := len(f.args)
+	args := append(f.args, in.Status, in.Note, setAssignee, assignee, uid, undoID)
+	// One statement: the state kept and the rows changed come from one reading.
+	tag, err := tx.Exec(ctx, fmt.Sprintf(`WITH sel AS MATERIALIZED (SELECT DISTINCT collection_id, fingerprint FROM findings_triaged%[7]s),
+		kept AS (
+			INSERT INTO triage_undo_rows (undo_id, collection_id, fingerprint, had_row, status, note, assignee_id, updated_by, updated_at)
+			SELECT $%[6]d, sel.collection_id, sel.fingerprint, t.collection_id IS NOT NULL, t.status, COALESCE(t.note, ''), t.assignee_id, t.updated_by, t.updated_at
+			FROM sel LEFT JOIN finding_triage t ON t.collection_id=sel.collection_id AND t.fingerprint=sel.fingerprint)
+		INSERT INTO finding_triage (collection_id, fingerprint, status, note, assignee_id, updated_by, updated_at)
+		SELECT sel.collection_id, sel.fingerprint, $%[1]d::text, COALESCE($%[2]d::text, ''), CASE WHEN $%[3]d THEN $%[4]d::bigint END, $%[5]d, now()
+		FROM sel
 		ON CONFLICT (collection_id, fingerprint) DO UPDATE SET
 			status = CASE WHEN $%[1]d::text IS NULL THEN finding_triage.status ELSE EXCLUDED.status END,
 			note = CASE WHEN $%[2]d::text IS NULL THEN finding_triage.note ELSE EXCLUDED.note END,
 			assignee_id = CASE WHEN $%[3]d THEN EXCLUDED.assignee_id ELSE finding_triage.assignee_id END,
-			updated_by = EXCLUDED.updated_by, updated_at = now()`, n+1, n+2, n+3, n+4, n+5, sel), args...)
+			updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at`, n+1, n+2, n+3, n+4, n+5, n+6, f.where()), args...)
 	if err != nil {
+		return err
+	}
+	out := map[string]any{"updated": tag.RowsAffected()}
+	if tag.RowsAffected() == 0 {
+		// Nothing changed, nothing to take back.
+		if _, err := tx.Exec(ctx, `DELETE FROM triage_undo WHERE id=$1`, undoID); err != nil {
+			return err
+		}
+	} else {
+		out["undo_id"] = undoID
+		if _, err := tx.Exec(ctx, `DELETE FROM triage_undo WHERE user_id=$1 AND id <= (
+			SELECT id FROM triage_undo WHERE user_id=$1 ORDER BY id DESC OFFSET $2 LIMIT 1)`, uid, undoKept); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
 	details := map[string]any{"count": tag.RowsAffected()}
@@ -313,8 +377,11 @@ func (s *Server) triageFindings(w http.ResponseWriter, r *http.Request) error {
 	if in.Note != nil {
 		details["note"] = true
 	}
-	if in.Rule != nil {
+	if in.Rule != nil && len(in.FindingIDs) == 0 {
 		details["rule"] = in.Rule.RuleTitle
+		if in.Rule.Filter != nil {
+			details["filter"] = in.Rule.Filter
+		}
 	} else {
 		details["finding_ids"] = in.FindingIDs
 	}
@@ -322,8 +389,74 @@ func (s *Server) triageFindings(w http.ResponseWriter, r *http.Request) error {
 		details["collection_id"] = collID
 	}
 	s.Cases.Touch(c.ID)
-	s.Cases.Audit(r.Context(), c, "finding.triage", "", details)
-	httpx.JSON(w, http.StatusOK, map[string]any{"updated": tag.RowsAffected()})
+	s.Cases.Audit(ctx, c, "finding.triage", "", details)
+	httpx.JSON(w, http.StatusOK, out)
+	return nil
+}
+
+// triageCase opens the case a triage request names, by itself or by one of
+// its collections.
+func (s *Server) triageCase(ctx context.Context, collID, caseID int64) (*cases.Case, error) {
+	switch {
+	case collID > 0:
+		return s.Cases.ForItem(ctx, cases.Collection, collID)
+	case caseID > 0:
+		return s.Cases.Open(ctx, caseID)
+	}
+	return nil, httpx.Errorf(http.StatusBadRequest, "précisez le dossier ou la collecte")
+}
+
+// undoTriage gives back to the findings of one change the triage they had
+// before it. Only its author can, once, and a finding triaged again since
+// keeps its newer triage.
+func (s *Server) undoTriage(w http.ResponseWriter, r *http.Request) error {
+	var in struct {
+		UndoID       int64 `json:"undo_id"`
+		CollectionID int64 `json:"collection_id"`
+		CaseID       int64 `json:"case_id"`
+	}
+	if err := httpx.Decode(r, &in); err != nil {
+		return err
+	}
+	ctx, uid := r.Context(), auth.FromContext(r.Context()).ID
+	c, err := s.triageCase(ctx, in.CollectionID, in.CaseID)
+	if err != nil {
+		return err
+	}
+	tx, err := c.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	var at time.Time
+	err = tx.QueryRow(ctx, `SELECT created_at FROM triage_undo WHERE id=$1 AND user_id=$2 FOR UPDATE`, in.UndoID, uid).Scan(&at)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return httpx.Errorf(http.StatusNotFound, "ce tri ne peut plus être annulé")
+	} else if err != nil {
+		return err
+	}
+	// A collection being deleted or moved refuses any change: its rows stay.
+	const mine = `t.collection_id=k.collection_id AND t.fingerprint=k.fingerprint AND k.undo_id=$1 AND t.updated_at=$2 AND t.updated_by=$3
+		AND EXISTS (SELECT 1 FROM collections x WHERE x.id=t.collection_id AND x.deleting_at IS NULL AND x.status <> 'moving')`
+	var restored, total int64
+	if err := tx.QueryRow(ctx, `WITH gone AS (
+			DELETE FROM finding_triage t USING triage_undo_rows k WHERE NOT k.had_row AND `+mine+` RETURNING 1),
+		back AS (
+			UPDATE finding_triage t SET status=k.status, note=k.note, assignee_id=k.assignee_id, updated_by=k.updated_by, updated_at=k.updated_at
+			FROM triage_undo_rows k WHERE k.had_row AND `+mine+` RETURNING 1)
+		SELECT (SELECT count(*) FROM gone) + (SELECT count(*) FROM back), (SELECT count(*) FROM triage_undo_rows WHERE undo_id=$1)`,
+		in.UndoID, at, uid).Scan(&restored, &total); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM triage_undo WHERE id=$1`, in.UndoID); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	s.Cases.Touch(c.ID)
+	s.Cases.Audit(ctx, c, "finding.triage.undo", "", map[string]any{"count": restored, "skipped": total - restored})
+	httpx.JSON(w, http.StatusOK, map[string]any{"restored": restored, "skipped": total - restored})
 	return nil
 }
 

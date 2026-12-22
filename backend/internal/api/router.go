@@ -123,6 +123,7 @@ func (s *Server) routes(h func(pattern, perm string, fn httpx.HandlerFunc)) {
 	h("POST /api/deletions-actions/erase-orphans", auth.PermCasesPurge, s.eraseOrphans)
 
 	h("POST /api/findings/triage", auth.PermFindingsTriage, s.triageFindings)
+	h("POST /api/findings/triage/undo", auth.PermFindingsTriage, s.undoTriage)
 	h("GET /api/suppressions", auth.PermCaseRead, s.listSuppressions)
 	h("POST /api/suppressions", auth.PermFindingsTriage, s.createSuppression)
 	h("DELETE /api/suppressions/{id}", auth.PermFindingsTriage, s.deleteSuppression)
