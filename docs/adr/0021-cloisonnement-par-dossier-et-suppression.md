@@ -127,7 +127,17 @@ Au démarrage, un contrôle signale les bases et répertoires sans dossier.
 - Chaque dossier ouvert a ses connexions (8 au plus, fermées après 30 s d'inactivité) :
   `max_connections=200`.
 - Les vues sur tous les dossiers coûtent une requête par dossier.
-- Coût de `wal_recycle=off` sur les gros imports : à mesurer.
+- Coût de `wal_recycle=off` et `min_wal_size=32MB` sur un gros import : **environ 6 %**
+  de temps en plus. Mesure du 2026-12-23 (PostgreSQL 18.7, ext4 sur NVMe, 12 cœurs,
+  `max_wal_size` à 1 Go) : 3 millions d'événements écrits par le moteur de timeline
+  dans un dossier neuf, trois fois par réglage en alternance. Réglages par défaut de
+  PostgreSQL : 295 s en moyenne (284 à 303) ; réglages de la plateforme : 312 s (309 à
+  315). Même volume de WAL (14 Gio) et même nombre de points de contrôle (26 ou 27)
+  dans les deux cas : l'écart vient des segments créés puis supprimés au lieu d'être
+  renommés. Sur un système de fichiers en copie sur écriture (ZFS, Btrfs), où
+  PostgreSQL recommande déjà ce réglage, il devrait être plus faible : non mesuré.
+  La mesure se relance avec `DFIRLAB_WAL_BENCH`
+  (`backend/internal/analysis/wal_bench_integration_test.go`).
 - WAL et processus PostgreSQL restent communs : un administrateur du serveur voit tout.
 
 ## Mise en œuvre
