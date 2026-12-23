@@ -6,8 +6,8 @@ import { Case } from "../types";
 import { useWorkspace, useCan } from "../workspace";
 import { Icon, IconName } from "./icons";
 import { Menu } from "./Menu";
+import { MOD } from "./Palette";
 import { useLoad } from "./ui";
-
 
 /** "INC-2026-042 — poste comptabilité" reads better on two lines. */
 function splitName(name: string): [string, string] {
@@ -76,7 +76,7 @@ function CaseNav({ c }: { c: Case }) {
   );
 }
 
-function Sidebar({ onPassword, onTokens, onNavigate }: { onPassword: () => void; onTokens: () => void; onNavigate: () => void }) {
+function Sidebar({ onPassword, onTokens, onPalette, onNavigate }: { onPassword: () => void; onTokens: () => void; onPalette: () => void; onNavigate: () => void }) {
   const { user, logout } = useAuth();
   const can = useCan();
   const { cases, current, inCollection } = useWorkspace();
@@ -95,10 +95,24 @@ function Sidebar({ onPassword, onTokens, onNavigate }: { onPassword: () => void;
       // Views of one case share a path: the click is the only sign of a move.
       onClick={(e) => (e.target as Element).closest("a") && onNavigate()}
     >
-      <Link className="brand" to="/" aria-current={pathname === "/" ? "page" : undefined} title="Tableau de bord">
-        <img src="/icon.svg" alt="" />
-        DFIR Lab
-      </Link>
+      <div className="side-top">
+        <Link className="brand" to="/" aria-current={pathname === "/" ? "page" : undefined} title="Tableau de bord">
+          <img src="/icon.svg" alt="" />
+          DFIR Lab
+        </Link>
+        <button
+          className="ghost icon-btn"
+          aria-label="Rechercher ou lancer une commande"
+          aria-keyshortcuts={`${MOD === "⌘" ? "Meta" : "Control"}+K`}
+          title={`Commande, dossier, IP, hash… (${MOD} K)`}
+          onClick={() => {
+            onNavigate();
+            onPalette();
+          }}
+        >
+          <Icon n="search" />
+        </button>
+      </div>
       {current && (
         <>
           <Menu
@@ -174,7 +188,7 @@ function Sidebar({ onPassword, onTokens, onNavigate }: { onPassword: () => void;
 }
 
 /** The frame: sidebar on the left, panels on the right. Each panel scrolls on its own. */
-export function Frame({ onPassword, onTokens, children }: { onPassword: () => void; onTokens: () => void; children: ReactNode }) {
+export function Frame({ onPassword, onTokens, onPalette, children }: { onPassword: () => void; onTokens: () => void; onPalette: () => void; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const { current } = useWorkspace();
   const { pathname } = useLocation();
@@ -194,7 +208,7 @@ export function Frame({ onPassword, onTokens, children }: { onPassword: () => vo
         </button>
         <span className="ellipsis">{current?.name ?? "DFIR Lab"}</span>
       </div>
-      <Sidebar onPassword={onPassword} onTokens={onTokens} onNavigate={() => setOpen(false)} />
+      <Sidebar onPassword={onPassword} onTokens={onTokens} onPalette={onPalette} onNavigate={() => setOpen(false)} />
       <div className="side-veil" onClick={() => setOpen(false)} />
       <main className="panes">{children}</main>
     </div>

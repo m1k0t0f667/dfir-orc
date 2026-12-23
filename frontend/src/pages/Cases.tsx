@@ -365,6 +365,8 @@ export function CaseDetail() {
           <ErrorNote error={act.error} />
           {tab === "pivot" && (
             <CasePivot
+              // The palette pivots on another value from this very tab.
+              key={`${params.get("q")}|${params.get("type")}`}
               caseId={Number(id)}
               initial={params.get("q") ?? ""}
               initialType={params.get("type") ?? "auto"}

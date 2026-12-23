@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { CaseEvent } from "../types";
 import { Density, Lanes } from "./Density";
+import { useCommands } from "./Palette";
 import { Icon } from "./icons";
 import { Menu } from "./Menu";
 import { Fields, ValueActions } from "./Values";
@@ -350,6 +351,19 @@ export default function TimelinePanel({ scope, hosts, head }: { scope: TimelineS
   }, []);
 
   const clear = () => patch({ q: "", mode: "", host: "", art: "", from: "", to: "", undated: "" });
+  // What the keys and the "…" menu do, by its name.
+  useCommands(() => ({
+    title: "Timeline",
+    items: [
+      !!needle && !filtering && { label: `Occurrence suivante de « ${text} »`, keys: ["N"], run: () => void seek(1) },
+      !!needle && !filtering && { label: `Occurrence précédente de « ${text} »`, keys: ["Maj", "N"], run: () => void seek(-1) },
+      { label: showDetail ? "Replier le détail de l'événement" : "Afficher le détail de l'événement", keys: ["I"], run: toggleDetail },
+      { label: showLanes ? "Replier l'activité par machine" : "Afficher l'activité par machine", run: toggleLanes },
+      { label: desc ? "Plus anciens d'abord" : "Plus récents d'abord", run: () => patch({ order: desc ? "" : "desc" }) },
+      !!(from || to) && { label: "Toute l'étendue des événements", run: () => patch({ from: "", to: "" }) },
+      filtered && { label: "Effacer les filtres de la timeline", run: clear },
+    ],
+  }));
   const narrowed = (filtering && !!text) || !!art;
   const found_hits = hits.data ? `${hits.data.total_capped ? "plus de " : ""}${nf(Math.min(hits.data.total, 100000))}` : "";
   const counted =
