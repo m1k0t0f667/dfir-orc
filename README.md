@@ -142,9 +142,9 @@ Un dossier n'est visible que de ses membres, et les tâches d'un dossier (extrac
 
 ### Suppression définitive
 
-Supprimer un dossier (administrateur, en saisissant son nom) efface tout son contenu, sans corbeille : collectes et fichiers extraits, résultats, tri, IOC du dossier et collecteurs. Les envois, extractions et analyses en cours sont arrêtés. Les collectes et les collecteurs se suppriment aussi un par un.
+Supprimer un dossier (responsable du dossier ou administrateur) efface tout son contenu, sans corbeille : collectes et fichiers extraits, résultats, tri, IOC du dossier et collecteurs. Une page montre d'abord ce qui sera effacé, avec les quantités, puis demande le nom du dossier. Les envois, extractions et analyses en cours sont arrêtés. Les collectes et les collecteurs se suppriment aussi un par un.
 
-Pour un dossier, la plateforme détruit sa base et son répertoire. Pour une collecte ou un collecteur, elle efface fichiers et lignes, puis réécrit les tables du dossier. Elle fait ensuite disparaître les anciens journaux WAL de PostgreSQL et vérifie qu'il ne reste rien. La page Dossiers montre l'avancement et propose un **procès-verbal** (identifiants, empreintes SHA-256, contrôles, limites). Une suppression qui échoue est marquée « incomplète », avec sa cause, et peut être relancée. Les autres dossiers restent utilisables pendant ce temps.
+Pour un dossier, la plateforme détruit sa base et son répertoire. Pour une collecte ou un collecteur, elle efface fichiers et lignes, puis réécrit les tables du dossier. Elle fait ensuite disparaître les anciens journaux WAL de PostgreSQL et vérifie qu'il ne reste rien. La page de la suppression, et la page Dossiers, montrent l'avancement étape par étape et proposent un **procès-verbal** (identifiants, empreintes SHA-256, contrôles, limites). Une suppression qui échoue est marquée « incomplète », avec sa cause, et peut être relancée. Les autres dossiers restent utilisables pendant ce temps.
 
 PostgreSQL doit tourner avec `wal_recycle=off`, comme dans `docker-compose.yml`, et le compte de la base doit être superutilisateur (c'est le cas par défaut). Les sauvegardes du serveur et les fichiers déjà téléchargés ne sont pas couverts. Voir l'[ADR 0021](docs/adr/0021-cloisonnement-par-dossier-et-suppression.md).
 

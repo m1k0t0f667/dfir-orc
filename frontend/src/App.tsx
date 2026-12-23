@@ -10,6 +10,7 @@ import { Palette, ShortcutsDialog, useGlobalKeys } from "./components/Palette";
 import { AuthConfig } from "./types";
 import Dashboard from "./pages/Dashboard";
 import { CaseDetail } from "./pages/Cases";
+import CaseDelete from "./pages/CaseDelete";
 import CaseList from "./pages/CaseList";
 import Collectors, { CollectorDetail } from "./pages/Collectors";
 import CollectorBuilder from "./pages/CollectorBuilder";
@@ -165,6 +166,7 @@ function Shell() {
           <Route path="/" element={<Dashboard />} />
           <Route path="/cases" element={<CaseList />} />
           <Route path="/cases/:id" element={<CaseDetail />} />
+          <Route path="/cases/:id/delete" element={<CaseDelete />} />
           <Route path="/collections/:id" element={<CollectionDetail />} />
           <Route
             element={

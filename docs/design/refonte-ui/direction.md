@@ -146,7 +146,7 @@ Sans animation, volontairement : palette, déplacement au clavier, sortie d'une 
 | Ce qui attend, ce qui tourne, ce qui vient de finir | Activité | Fait à l'étape 8 (même ADR) : `GET /api/activity`, limité aux dossiers dont le compte est membre. Pas d'avancement en pourcentage |
 | Membres et accès d'un dossier | Liste, « Accès et conservation » | [ADR 0021](../../adr/0021-cloisonnement-par-dossier-et-suppression.md), étape 3 |
 
-La suppression définitive a déjà son API (ADR 0021) : nom exact, avancement, relance et procès-verbal sont branchés dans le nouveau cadre. L'écran de la maquette est indicatif.
+La suppression définitive a son API (ADR 0021) : nom exact, avancement, relance et procès-verbal. Depuis l'étape 10, elle a sa page : `GET /api/cases/{id}/inventory` compte ce qui sera effacé, et `GET /api/deletions/{id}` rend l'avancement à qui l'a demandée.
 
 ## Étapes
 
@@ -163,7 +163,7 @@ Une pull request par étape.
 | 7 | Palette ⌘K et reconnaissance des indicateurs. Fait | Non |
 | 8 | Liste des dossiers et Activité. Fait | Petite |
 | 9 | Autres écrans (collecteurs, sources, règles, utilisateurs) et remplacement des `window.confirm` restants. Fait | Non |
-| 10 | Membres et accès par dossier (ADR 0021, étape 3), page dédiée pour l'inventaire avant suppression | Oui |
+| 10 | Membres et accès par dossier (ADR 0021, étape 3), page dédiée pour l'inventaire avant suppression. Fait | Oui |
 
 Les étapes 1 à 3 suffisent pour juger la direction en conditions réelles. Aucune n'ajoute de dépendance à l'application. L'étape 3 ajoute `@playwright/test`, pour les tests seulement.
 
@@ -184,5 +184,14 @@ Depuis l'étape 8, la liste des dossiers montre pour chacun ses règles critique
 Depuis l'étape 9, aucune confirmation ne passe par `window.confirm` (il en restait 19). Une question s'ouvre dans un dialogue de l'application : son titre nomme ce qu'on touche, son texte dit ce qui disparaît, son bouton porte un verbe, et le focus part sur « Annuler » quand l'action retire quelque chose. Dans les écrans de la plateforme (collecteurs, bibliothèque, sources, règles, IOC, comptes, rôles), une ligne ne montre plus qu'un bouton ; le reste est dans son menu « … », « Supprimer » en dernier. La liste des sources, dont les boutons sortaient du panneau à 1440 px, tient à 1100 px.
 
 Ces écrans gardent leurs tableaux : ils servent à régler la plateforme, pas à trier sous pression, et la maquette ne les dessinait pas. Ni parcours au clavier ligne à ligne, ni filtres dans l'adresse.
+
+Depuis l'étape 10, supprimer un dossier ouvre une page, `/cases/{id}/delete`, et non plus un dialogue. Elle montre ce qui sera effacé (collectes et taille sur le disque, événements, détections et tris, règles masquées, IOC, collecteurs, base, accès des membres), prévient des traitements qui seront arrêtés, dit ce qui reste, puis demande le nom du dossier. La même page suit ensuite les étapes du serveur et finit sur les contrôles du procès-verbal, ou sur l'étape où la suppression s'est arrêtée, avec sa cause et « Relancer ». L'adresse garde le numéro de la suppression : on peut quitter la page et y revenir, depuis Activité.
+
+Écarts avec la maquette, à l'étape 10 :
+
+- Pas de ligne « copies de travail et caches d'analyse » : la taille du répertoire du dossier les compte déjà, avec les archives et les fichiers extraits.
+- Pas de barre d'avancement : le serveur donne l'étape en cours, pas un pourcentage. Les étapes sont listées, faites, en cours ou en attente.
+- Pas d'empreinte de la preuve à l'écran : le procès-verbal se télécharge, et porte les empreintes des collectes.
+- La page s'appelle « Supprimer le dossier », pas « Accès et conservation » : les membres ont leur dialogue depuis l'étape 3 de l'ADR 0021, et il n'y a pas de durée de conservation à régler.
 
 Écart avec la maquette : la recherche porte sur le message des événements, seul texte indexé, et non sur leurs champs. Une valeur qui n'apparaît que dans un champ n'est donc ni surlignée ni comptée, et l'écran le dit (« dans son message »).

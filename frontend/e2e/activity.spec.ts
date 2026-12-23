@@ -67,3 +67,18 @@ test("une erreur de lecture est dite dans le panneau", async ({ page }) => {
   await page.getByRole("button", { name: /^Activité/ }).click();
   await expect(panel(page)).toContainText("L'activité n'a pas pu être lue : base de données indisponible");
 });
+
+test("une suppression se suit dans Activité, et celle qui s'est arrêtée attend", async ({ page }) => {
+  const api = await mockApi(page);
+  api.activity.waiting.push({ kind: "deletion.collection", status: "failed", deletion_id: 9, target_id: 42, error: "disque plein", created_at: new Date(Date.now() - 600000).toISOString() });
+  api.activity.running.push({ kind: "deletion.case", status: "running", deletion_id: 7, target_id: 4, created_at: new Date(Date.now() - 60000).toISOString() });
+  await page.goto("/cases");
+  await page.getByRole("button", { name: /^Activité/ }).click();
+  const panel = page.getByRole("dialog", { name: "Activité" });
+  const stopped = panel.getByRole("region", { name: "Vous attend" }).getByRole("link", { name: /Suppression d'une collecte/ });
+  await expect(stopped).toContainText("Incomplète");
+  await expect(stopped).toContainText("n° 42");
+  await expect(stopped).toContainText("disque plein");
+  await panel.getByRole("region", { name: "En cours" }).getByRole("link", { name: /Suppression d'un dossier/ }).click();
+  await expect(page).toHaveURL(/\/cases\/4\/delete\?deletion=7$/);
+});

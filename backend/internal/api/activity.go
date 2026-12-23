@@ -25,11 +25,15 @@ const (
 )
 
 type activityItem struct {
-	// Kind of the job, or collection.protected for archives waiting for their password.
+	// Kind of the job; collection.protected for archives waiting for their
+	// password; deletion.case, deletion.collection or deletion.collector.
 	Kind string `json:"kind"`
 	// waiting, queued, running, done or failed.
-	Status       string     `json:"status"`
-	JobID        int64      `json:"job_id,omitempty"`
+	Status string `json:"status"`
+	JobID  int64  `json:"job_id,omitempty"`
+	// Of a deletion, with the number of what it erases: its name is gone with it.
+	DeletionID   int64      `json:"deletion_id,omitempty"`
+	TargetID     int64      `json:"target_id,omitempty"`
 	CaseID       int64      `json:"case_id,omitempty"`
 	CaseName     string     `json:"case_name,omitempty"`
 	CollectionID int64      `json:"collection_id,omitempty"`
@@ -145,6 +149,43 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) error {
 	})
 	if err := s.nameActivity(ctx, running, done); err != nil {
 		return err
+	}
+	// Deletions: those the user asked for, all of them for who may follow them.
+	// One that failed waits for somebody to retry it.
+	u := auth.FromContext(ctx)
+	dels, err := s.DB.Query(ctx, `SELECT id, kind, target_id, status, error, requested_at, finished_at FROM deletions
+		WHERE (status <> 'done' OR finished_at > now() - $1::interval) AND (requested_by = $2 OR $3) ORDER BY id DESC LIMIT 50`,
+		activityWindow.String(), u.ID, u.Can(auth.PermDeletionsManage))
+	if err != nil {
+		return err
+	}
+	for dels.Next() {
+		a := activityItem{}
+		var long string
+		if err := dels.Scan(&a.DeletionID, &a.Kind, &a.TargetID, &a.Status, &long, &a.CreatedAt, &a.FinishedAt); err != nil {
+			dels.Close()
+			return err
+		}
+		a.Kind = "deletion." + a.Kind
+		a.Error, _, _ = strings.Cut(long, "\n")
+		switch a.Status {
+		case "failed":
+			waiting = append(waiting, a)
+		case "done":
+			done = append(done, a)
+		default:
+			running = append(running, a)
+		}
+	}
+	dels.Close()
+	if err := dels.Err(); err != nil {
+		return err
+	}
+	sort.SliceStable(done, func(a, b int) bool {
+		return done[a].FinishedAt != nil && (done[b].FinishedAt == nil || done[a].FinishedAt.After(*done[b].FinishedAt))
+	})
+	if len(done) > activityDone {
+		done = done[:activityDone]
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{"waiting": waiting, "running": running, "done": done})
 	return nil

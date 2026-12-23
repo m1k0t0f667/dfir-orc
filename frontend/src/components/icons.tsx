@@ -63,6 +63,7 @@ const paths = {
   back: <path d="M10 3.5 5.5 8l4.5 4.5" />,
   close: <path d="m4.5 4.5 7 7M11.5 4.5l-7 7" />,
   check: <path d="m3.5 8.5 3 3 6-7" />,
+  trash: <path d="M3 4.5h10M6.5 4.5v-2h3v2M4.5 4.5l.6 8.5h5.8l.6-8.5M6.8 7v3.5M9.2 7v3.5" />,
   more: <path d="M4 8h.01M8 8h.01M12 8h.01" strokeWidth="2" />,
   menu: <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" />,
   activity: <path d="M1.5 8.5h3l2-5 3 9 2-4h3" />,

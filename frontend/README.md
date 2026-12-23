@@ -30,6 +30,7 @@ npm run e2e -- --ui               # les mêmes, pas à pas
 | `src/components/Timeline.tsx` | Timeline d'un dossier ou d'une collecte : lignes, jours, silences, recherche qui surligne ou filtre, détail |
 | `src/components/Density.tsx` | Pistes d'activité par machine au-dessus de la timeline : barres, détections graves, choix de la période au glisser |
 | `src/components/Activity.tsx` | Activité : ce qui attend l'analyste, ce qui tourne, ce qui vient de finir, dans ses dossiers |
+| `src/pages/CaseDelete.tsx` | Suppression d'un dossier : inventaire, nom à saisir, étapes, contrôles ou cause de l'arrêt |
 | `src/pages/CaseList.tsx` | Liste des dossiers : règles ouvertes, machines, membres, dernière activité ; rejoindre un dossier |
 | `src/components/Palette.tsx` | Palette de commandes, reconnaissance d'un indicateur collé, touches de tout écran, aide des raccourcis |
 | `src/components/Values.tsx` | Champs d'une preuve, et menu d'une valeur : pivoter, surligner, ajouter aux IOC, copier |
@@ -69,7 +70,7 @@ confirm({ title: `Supprimer la source ${s.name} ?`, text: "Ses fichiers et toute
 );
 ```
 
-Le titre est la question, avec le nom de ce qu'on touche. Le texte dit ce qui disparaît et ce qui reste, et rien qu'on n'ait vérifié dans le serveur. Le bouton porte un verbe, jamais « OK ». Avec `danger`, le focus part sur « Annuler » : `Entrée` ne supprime rien. Sans `danger` (relancer, réactiver), il part sur l'action. La suppression d'un dossier garde son propre dialogue, où l'on saisit le nom.
+Le titre est la question, avec le nom de ce qu'on touche. Le texte dit ce qui disparaît et ce qui reste, et rien qu'on n'ait vérifié dans le serveur. Le bouton porte un verbe, jamais « OK ». Avec `danger`, le focus part sur « Annuler » : `Entrée` ne supprime rien. Sans `danger` (relancer, réactiver), il part sur l'action. La suppression d'un dossier a sa page (`CaseDelete.tsx`), où l'on saisit le nom après avoir lu ce qui sera effacé.
 
 **Mouvement.** Seulement `transform` et `opacity`, 200 ms au plus, rien sur une action au clavier. `prefers-reduced-motion` garde les fondus et retire les déplacements.
 
@@ -167,7 +168,7 @@ Dans la liste des dossiers :
 | `activity.spec.ts` | Ce qui attend, ce qui tourne, ce qui a échoué, liens, bouton qui suit sans recharger la page, erreur |
 | `cases.spec.ts`, `members.spec.ts` | Import et collecteur dans un dossier, déplacement, conversion, journal ; membres, rejoindre un dossier dont on n'est pas membre |
 | `platform.spec.ts` | Menu d'une ligne, question avant de supprimer (focus, `Échap`, retour du focus), action grisée et sa raison, source, compte, rôle, règle Sigma, collecteur, relance d'une collecte, rôle lecteur, largeur de la liste des sources |
-| `deletion.spec.ts` | Nom exact exigé, suppression incomplète et relance, procès-verbal, orphelins, droits |
+| `deletion.spec.ts` | Page de suppression : inventaire, nom exact, étapes, rechargement, contrôles, arrêt et relance, droit manquant, taille partielle ; liste des suppressions, procès-verbal, orphelins |
 | `shell.spec.ts` | Dossier courant, menus et dialogues au clavier, rôle lecteur, téléphone |
 
 N'y mettez que des données inventées : IP de documentation (`203.0.113.0/24`), domaines en `.example`. Aucune capture ni extrait d'un vrai dossier.
