@@ -1,4 +1,4 @@
-import { ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ReactNode, createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { SEVERITIES, Severity } from "../types";
 
 // ------------------------------------------------------------------ hooks
@@ -319,7 +319,7 @@ export function Modal({
   useLayoutEffect(() => {
     const d = ref.current!;
     const before = document.activeElement as HTMLElement | null;
-    const wanted = d.contains(before) ? before : d.querySelector<HTMLElement>(".panel-body :is(input, select, textarea):not(:disabled)");
+    const wanted = d.contains(before) ? before : d.querySelector<HTMLElement>("[data-autofocus], .panel-body :is(input, select, textarea):not(:disabled)");
     d.showModal();
     (wanted ?? d).focus();
     return () => {
@@ -596,6 +596,59 @@ export function JsonView({ value }: { value: unknown }) {
   );
 }
 
-export function confirmAction(msg: string): boolean {
-  return window.confirm(msg);
+/** A question asked before an action that removes or restarts something. */
+export interface Question {
+  /** The question itself: "Supprimer la source SigmaHQ ?" */
+  title: string;
+  /** What the action does and what it leaves in place. */
+  text: ReactNode;
+  /** Label of the button that goes on: a verb, never "OK". */
+  action: string;
+  /** The action removes something: the focus starts on "Annuler". */
+  danger?: boolean;
 }
+
+const ConfirmContext = createContext<(q: Question, run: () => unknown) => void>(() => undefined);
+
+/** Shows the dialog of useConfirm, one question at a time. */
+export function ConfirmProvider({ children }: { children: ReactNode }) {
+  const [asked, setAsked] = useState<(Question & { run: () => unknown }) | null>(null);
+  const ask = useCallback((q: Question, run: () => unknown) => setAsked({ ...q, run }), []);
+  const close = () => setAsked(null);
+  return (
+    <ConfirmContext.Provider value={ask}>
+      {children}
+      {asked && (
+        <Modal
+          title={asked.title}
+          onClose={close}
+          footer={
+            <>
+              <button data-autofocus={asked.danger ? "" : undefined} onClick={close}>
+                Annuler
+              </button>
+              <button
+                className={asked.danger ? "danger" : "primary"}
+                data-autofocus={asked.danger ? undefined : ""}
+                onClick={() => {
+                  close();
+                  asked.run();
+                }}
+              >
+                {asked.action}
+              </button>
+            </>
+          }
+        >
+          <div className="confirm-text">{asked.text}</div>
+        </Modal>
+      )}
+    </ConfirmContext.Provider>
+  );
+}
+
+/**
+ * Asks before an action, in a dialog of the application:
+ * `confirm({ title, text, action, danger }, () => act.run(...))`.
+ */
+export const useConfirm = () => useContext(ConfirmContext);

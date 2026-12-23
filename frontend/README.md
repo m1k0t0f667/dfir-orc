@@ -22,8 +22,8 @@ npm run e2e -- --ui               # les mêmes, pas à pas
 | `src/App.tsx` | Routes, et pages réunies sous une même entrée de la barre latérale |
 | `src/workspace.tsx` | Dossier courant et liste des dossiers |
 | `src/components/Shell.tsx` | Cadre : barre latérale, `Pane` (panneau), `PaneHead` (son en-tête), `Zone` (pages en onglets) |
-| `src/components/Menu.tsx`, `icons.tsx` | Menu déroulant au clavier, icônes |
-| `src/components/ui.tsx` | Chargement (`useLoad`), actions (`useAction`), formats de date, signe de sévérité, dialogue, pagination |
+| `src/components/Menu.tsx`, `icons.tsx` | Menu déroulant au clavier, menu « … » d'une ligne (`RowMenu`), icônes |
+| `src/components/ui.tsx` | Chargement (`useLoad`), actions (`useAction`), question avant une action (`useConfirm`), formats de date, signe de sévérité, dialogue, pagination |
 | `src/components/Findings.tsx` | Détections : filtres, liste, sélection, clavier, tri et annulation |
 | `src/components/FindingDetail.tsx` | Preuve, et formulaire de tri : statut et analyste s'appliquent au clic |
 | `src/components/Suppressions.tsx` | Règles masquées |
@@ -57,6 +57,19 @@ npm run e2e -- --ui               # les mêmes, pas à pas
 **Adresse.** Les filtres d'un écran vivent dans l'URL. Pour les modifier, partir de `window.location.search` et non du dernier rendu : sinon deux changements rapprochés s'annulent.
 
 **Mots.** On *masque* une règle, on *supprime* des données. Une suppression définitive demande de saisir le nom.
+
+**Lignes d'un tableau.** Une ligne montre au plus un bouton, l'action la plus courante (« Modifier », « Mettre à jour », « Générer »). Le reste va dans son menu « … » (`RowMenu`), ce qui retire en dernier, après un séparateur, en rouge. Une action impossible reste dans le menu, grisée, avec sa raison (`disabled: "Attribué à des comptes"`). Une ligne sans menu garde un `<span className="no-menu" />` pour que les boutons restent alignés.
+
+**Questions.** Jamais `window.confirm`. `useConfirm()` ouvre un dialogue de l'application :
+
+```tsx
+const confirm = useConfirm();
+confirm({ title: `Supprimer la source ${s.name} ?`, text: "Ses fichiers et toutes ses versions installées sont effacés.", action: "Supprimer la source", danger: true }, () =>
+  act.run(() => api.del(`/sources/${s.id}`)).then(reload),
+);
+```
+
+Le titre est la question, avec le nom de ce qu'on touche. Le texte dit ce qui disparaît et ce qui reste, et rien qu'on n'ait vérifié dans le serveur. Le bouton porte un verbe, jamais « OK ». Avec `danger`, le focus part sur « Annuler » : `Entrée` ne supprime rien. Sans `danger` (relancer, réactiver), il part sur l'action. La suppression d'un dossier garde son propre dialogue, où l'on saisit le nom.
 
 **Mouvement.** Seulement `transform` et `opacity`, 200 ms au plus, rien sur une action au clavier. `prefers-reduced-motion` garde les fondus et retire les déplacements.
 
@@ -142,7 +155,7 @@ Dans la liste des dossiers :
 
 ## Tests de bout en bout
 
-`npm run e2e` compile l'application, la sert et déroule les parcours dans Chromium. `e2e/mock.ts` simule l'API : mêmes types que le front, données fictives, tri et filtres réels, requêtes d'écriture enregistrées dans `sent`.
+`npm run e2e` compile l'application, la sert et déroule les parcours dans Chromium. `e2e/mock.ts` simule l'API : mêmes types que le front, données fictives, tri et filtres réels, requêtes d'écriture enregistrées dans `sent`. `e2e/platform.ts` porte ce qui est hors des dossiers : collecteurs, bibliothèque, sources, règles, comptes et rôles.
 
 | Fichier | Couvre |
 |---|---|
@@ -153,6 +166,7 @@ Dans la liste des dossiers :
 | `caselist.spec.ts` | Compteurs par dossier, groupes ouverts et clos, recherche dans l'adresse, clavier, création et rôle lecteur, aucun dossier, écran étroit |
 | `activity.spec.ts` | Ce qui attend, ce qui tourne, ce qui a échoué, liens, bouton qui suit sans recharger la page, erreur |
 | `cases.spec.ts`, `members.spec.ts` | Import et collecteur dans un dossier, déplacement, conversion, journal ; membres, rejoindre un dossier dont on n'est pas membre |
+| `platform.spec.ts` | Menu d'une ligne, question avant de supprimer (focus, `Échap`, retour du focus), action grisée et sa raison, source, compte, rôle, règle Sigma, collecteur, relance d'une collecte, rôle lecteur, largeur de la liste des sources |
 | `deletion.spec.ts` | Nom exact exigé, suppression incomplète et relance, procès-verbal, orphelins, droits |
 | `shell.spec.ts` | Dossier courant, menus et dialogues au clavier, rôle lecteur, téléphone |
 

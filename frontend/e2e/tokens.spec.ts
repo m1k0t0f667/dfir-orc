@@ -14,8 +14,11 @@ test("un analyste crée un jeton d'API limité, le voit une fois, puis le révoq
   await expect(dialog.getByLabel("Nouveau jeton")).toHaveValue("dfl_AbCdEf-secret-montre-une-fois");
   expect(api.sent.at(-1)).toMatchObject({ method: "POST", path: "/tokens", body: { name: "MCP portable", days: 30, role: "viewer" } });
   await expect(dialog.getByRole("row", { name: /MCP portable/ })).toBeVisible();
-  page.once("dialog", (d) => d.accept());
   await dialog.getByRole("button", { name: "Révoquer" }).click();
+  // The question opens over the dialog of the tokens, and gives it back.
+  const ask = page.getByRole("dialog", { name: "Révoquer le jeton MCP portable ?" });
+  await expect(ask.getByRole("button", { name: "Annuler" })).toBeFocused();
+  await ask.getByRole("button", { name: "Révoquer" }).click();
   await expect.poll(() => api.sent.at(-1)).toMatchObject({ method: "DELETE", path: "/tokens/1" });
   await expect(dialog.getByText("Aucun jeton d'API")).toBeVisible();
 });

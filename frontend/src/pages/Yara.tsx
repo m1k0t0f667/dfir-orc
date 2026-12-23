@@ -2,7 +2,8 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { useCan } from "../workspace";
-import { Empty, ErrorNote, Modal, Seal, fmtDate, useAction, useLoad } from "../components/ui";
+import { RowMenu } from "../components/Menu";
+import { Empty, ErrorNote, Modal, Seal, fmtDate, useAction, useConfirm, useLoad } from "../components/ui";
 import { YaraRule } from "../types";
 
 const TEMPLATE = `rule Suspicious_Example
@@ -84,6 +85,7 @@ function RuleDialog({ rule, onClose, onSaved }: { rule?: YaraRule; onClose: () =
 }
 
 export default function YaraPage() {
+  const confirm = useConfirm();
   const can = useCan();
   const [editing, setEditing] = useState<YaraRule | "new" | null>(null);
   const rules = useLoad(() => api.get<YaraRule[]>("/yara-rules"), []);
@@ -175,18 +177,28 @@ export default function YaraPage() {
                       {fmtDate(r.updated_at)}
                       <div className="muted">{r.created_by}</div>
                     </td>
-                    <td className="nowrap">
+                    <td className="row-actions">
                       {can("library.write") && (
                         <>
                           <button className="small" onClick={() => setEditing(r)}>
                             Modifier
-                          </button>{" "}
-                          <button
-                            className="small ghost danger"
-                            onClick={() => window.confirm(`Supprimer ${r.name} ?`) && act.run(() => api.del(`/yara-rules/${r.id}`)).then(rules.reload)}
-                          >
-                            Supprimer
                           </button>
+                          <RowMenu
+                            label={`Actions de ${r.name}`}
+                            items={[
+                              {
+                                label: "Supprimer…",
+                                danger: true,
+                                onSelect: () =>
+                                  confirm({
+                                    title: `Supprimer ${r.name} ?`,
+                                    text: "Elle ne sera plus appliquée aux prochaines analyses.",
+                                    action: "Supprimer la règle",
+                                    danger: true,
+                                  }, () => act.run(() => api.del(`/yara-rules/${r.id}`)).then(rules.reload)),
+                              },
+                            ]}
+                          />
                         </>
                       )}
                     </td>

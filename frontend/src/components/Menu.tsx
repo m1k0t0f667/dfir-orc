@@ -15,6 +15,10 @@ export type MenuItem =
       /** Plain link: API download or a page outside the router. */
       href?: string;
       newTab?: boolean;
+      /** The link saves a file. */
+      download?: boolean;
+      /** Why the item cannot be chosen now: it stays in the menu, greyed, and says it. */
+      disabled?: string;
       onSelect?: () => void;
     };
 
@@ -113,7 +117,10 @@ export function Menu({
               const body = (
                 <>
                   {it.icon && <Icon n={it.icon} />}
-                  <span>{it.label}</span>
+                  <span>
+                    {it.label}
+                    {it.disabled && <small>{it.disabled}</small>}
+                  </span>
                   {it.checked && <Icon n="check" />}
                 </>
               );
@@ -122,8 +129,9 @@ export function Menu({
                 role: it.checked === undefined ? "menuitem" : "menuitemradio",
                 "aria-checked": it.checked,
                 tabIndex: -1,
+                "aria-disabled": it.disabled ? true : undefined,
               };
-              if (it.href)
+              if (it.href && !it.disabled)
                 return (
                   <a
                     key={i}
@@ -131,6 +139,7 @@ export function Menu({
                     href={it.href}
                     target={it.newTab ? "_blank" : undefined}
                     rel={it.newTab ? "noopener" : undefined}
+                    download={it.download}
                     onClick={() => close()}
                   >
                     {body}
@@ -142,6 +151,7 @@ export function Menu({
                   type="button"
                   {...props}
                   onClick={() => {
+                    if (it.disabled) return;
                     close();
                     if (it.to) nav(it.to);
                     it.onSelect?.();
@@ -155,5 +165,16 @@ export function Menu({
           document.body,
         )}
     </>
+  );
+}
+
+/** The "…" that ends a row: what is done less often, and last what removes. Nothing when the row has no such action. */
+export function RowMenu({ label, items }: { label: string; items: (MenuItem | false | null | undefined | "")[] }) {
+  const shown = (items.filter(Boolean) as MenuItem[]).filter((it, i, all) => it !== "separator" || (i > 0 && i < all.length - 1 && all[i - 1] !== "separator"));
+  if (!shown.length) return null;
+  return (
+    <Menu label={label} items={shown}>
+      <Icon n="more" />
+    </Menu>
   );
 }

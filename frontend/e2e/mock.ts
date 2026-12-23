@@ -2,6 +2,7 @@ import { Page, Route } from "@playwright/test";
 import { CASE_PERMS } from "../src/types";
 import type { Case, Collection, Finding, Member, RuleSummary, Severity, TriageStatus, Perm } from "../src/types";
 import type { ActivityFeed } from "../src/components/Activity";
+import { Platform, answerPlatform, seedPlatform } from "./platform";
 
 // A stand-in for the API, in the browser: same routes, same filters and same
 // triage rules as backend/internal/api/findings.go, on made-up data only
@@ -129,6 +130,8 @@ export interface Mock {
   events: MockEvent[];
   /** What GET /activity answers. */
   activity: ActivityFeed;
+  /** Collectors, sources, rules and accounts. */
+  platform: Platform;
   /** Bodies sent by the page, in order. */
   sent: { method: string; path: string; body: any }[];
   /** Milliseconds to hold the answer to a request. */
@@ -173,7 +176,7 @@ const utc = (v: string | null) => (!v ? "" : /Z$|[+-]\d\d:\d\d$/.test(v) ? v : `
 
 export async function mockApi(page: Page, role: "admin" | "analyst" | "viewer" = "admin"): Promise<Mock> {
   const events = seedEvents();
-  const mock: Mock = { findings: seedFindings(), cases: [], collections: [], events, sent: [], delay: () => 0, fail: () => false, activity: seedActivity() };
+  const mock: Mock = { findings: seedFindings(), cases: [], collections: [], events, sent: [], delay: () => 0, fail: () => false, activity: seedActivity(), platform: seedPlatform() };
   const MAX_DEPTH = 10000;
   const suppressions: any[] = [];
   const undos: { at: string; before: Finding[] | null }[] = [];
@@ -467,7 +470,7 @@ export async function mockApi(page: Page, role: "admin" | "analyst" | "viewer" =
       for (const f of mock.findings) if (f.rule_title === gone.rule_title && f.engine === gone.engine && f.triage_status === "suppressed") f.triage_status = "new";
       return {};
     }
-    return [];
+    return answerPlatform(mock.platform, method, path, body) ?? [];
   };
 
   await page.route("**/api/**", async (route: Route) => {

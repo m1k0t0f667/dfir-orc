@@ -3,11 +3,13 @@ import { Link } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
 import { useCan } from "../workspace";
-import { Empty, ErrorNote, Modal, SevBadge, fmtDate, iocTypeLabel, sevLabel, useAction, useLoad } from "../components/ui";
+import { RowMenu } from "../components/Menu";
+import { Empty, ErrorNote, Modal, SevBadge, fmtDate, iocTypeLabel, sevLabel, useAction, useConfirm, useLoad } from "../components/ui";
 import { IOC_TYPES, Ioc, SEVERITIES } from "../types";
 
 /** IOC library (ADR 0011): a case's IOCs plus the global ones, or all. */
 export function IocPanel({ caseId, onPivot }: { caseId?: number; onPivot?: (value: string, type: string) => void }) {
+  const confirm = useConfirm();
   const can = useCan();
   const { user } = useAuth();
   const [adding, setAdding] = useState(false);
@@ -98,7 +100,7 @@ export function IocPanel({ caseId, onPivot }: { caseId?: number; onPivot?: (valu
                     )}
                   </td>
                   <td className="nowrap small">{fmtDate(i.last_seen)}</td>
-                  <td className="nowrap">
+                  <td className="row-actions">
                     {onPivot && (
                       <button className="small ghost" onClick={() => onPivot(i.value, i.type)}>
                         Pivot
@@ -113,16 +115,27 @@ export function IocPanel({ caseId, onPivot }: { caseId?: number; onPivot?: (valu
                         >
                           {i.enabled ? "Désactiver" : "Activer"}
                         </button>
-                        <button
-                          className="small danger"
-                          disabled={act.busy}
-                          onClick={() =>
-                            window.confirm(`Supprimer l'IOC ${i.value} ? Ses correspondances disparaîtront à la prochaine chasse.`) &&
-                            act.run(() => api.del(`/iocs/${i.id}`)).then(reload)
-                          }
-                        >
-                          Supprimer
-                        </button>
+                        <RowMenu
+                          label={`Actions de ${i.value}`}
+                          items={[
+                            {
+                              label: "Supprimer…",
+                              danger: true,
+                              onSelect: () =>
+                                confirm({
+                                  title: "Supprimer cet IOC ?",
+                                  text: (
+                                    <>
+                                      <span className="mono">{i.value}</span>
+                                      {"\n"}Ses correspondances disparaîtront à la prochaine chasse.
+                                    </>
+                                  ),
+                                  action: "Supprimer l'IOC",
+                                  danger: true,
+                                }, () => act.run(() => api.del(`/iocs/${i.id}`)).then(reload)),
+                            },
+                          ]}
+                        />
                       </>
                     )}
                   </td>
