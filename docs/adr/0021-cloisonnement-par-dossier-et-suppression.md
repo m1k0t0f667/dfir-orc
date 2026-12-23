@@ -162,6 +162,14 @@ Au démarrage, un contrôle signale les bases et répertoires sans dossier.
    `case_members` donne un rôle par dossier ; le contrôle est fait à l'ouverture du
    dossier, avec la permission de la route. Au déploiement, chaque compte devient membre
    de chaque dossier existant avec son rôle : personne ne perd d'accès.
+
+   Depuis l'étape 10 de la refonte de l'interface, la suppression d'un dossier a sa page.
+   `GET /api/cases/{id}/inventory` (droit `case.delete`) compte ce qui sera effacé :
+   collectes, événements, détections et tris, règles masquées, IOC, collecteurs, membres,
+   traitements en cours, taille de la base et du répertoire. Le parcours du répertoire
+   s'arrête après 5 secondes et dit alors que la taille est un minimum. `GET
+   /api/deletions/{id}` rend l'avancement d'une suppression à qui l'a demandée, même sans
+   le droit de les suivre toutes : son contenu ne porte que des numéros et des empreintes.
 4. **Clé par dossier**, sur le serveur Linux de production.
 
 ## Alternatives écartées

@@ -128,6 +128,8 @@ var legacyRoutes = map[string]string{
 // newRoutes came with the permissions.
 var newRoutes = map[string]string{
 	"GET /api/permissions":                       auth.PermUsersManage,
+	"GET /api/cases/{case}/inventory":            auth.PermCaseDelete,
+	"GET /api/deletions/{id}":                    "",
 	"GET /api/roles":                             auth.PermUsersManage,
 	"POST /api/roles":                            auth.PermUsersManage,
 	"PATCH /api/roles/{name}":                    auth.PermUsersManage,
