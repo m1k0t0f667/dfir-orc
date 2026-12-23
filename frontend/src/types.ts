@@ -504,6 +504,8 @@ export interface Deletion {
   requested_by: string;
   requested_at: string;
   finished_at: string | null;
+  /** The certificate: numbers and hashes, never a name. */
+  report?: { collections?: { id: number; sha256?: string; size?: number; events?: number }[]; findings?: number; iocs?: number; checks?: string[] };
 }
 
 /** A group of the identity provider mapped to a role (Users page, Entra ID). */

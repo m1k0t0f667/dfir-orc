@@ -1,6 +1,6 @@
 import { Page, Route } from "@playwright/test";
 import { CASE_PERMS } from "../src/types";
-import type { Case, Collection, Finding, Member, RuleSummary, Severity, TriageStatus, Perm } from "../src/types";
+import type { Case, Collection, Deletion, Finding, Member, RuleSummary, Severity, TriageStatus, Perm } from "../src/types";
 import type { ActivityFeed } from "../src/components/Activity";
 import { Platform, answerPlatform, seedPlatform } from "./platform";
 
@@ -132,12 +132,33 @@ export interface Mock {
   activity: ActivityFeed;
   /** Collectors, sources, rules and accounts. */
   platform: Platform;
+  /** What GET /cases/N/inventory answers. */
+  inventory: Record<string, number | boolean>;
+  /** The deletion asked by DELETE /cases/N; a test moves it forward. */
+  deletion: Deletion | null;
   /** Bodies sent by the page, in order. */
   sent: { method: string; path: string; body: any }[];
   /** Milliseconds to hold the answer to a request. */
   delay: (url: URL) => number;
   fail: (url: URL) => boolean;
 }
+
+const seedInventory = () => ({
+  collections: 5,
+  archive_bytes: 3.55e9,
+  events: 3600889,
+  findings: 1735,
+  triaged: 212,
+  suppressions: 2,
+  iocs: 12,
+  collectors: 3,
+  members: 3,
+  running: 1,
+  database_bytes: 8.2e9,
+  disk_bytes: 6.14e10,
+  disk_files: 418220,
+  disk_partial: false,
+});
 
 // Permissions of the built-in roles (backend/internal/auth/perms.go).
 const viewer: Perm[] = ["case.read"];
@@ -176,7 +197,7 @@ const utc = (v: string | null) => (!v ? "" : /Z$|[+-]\d\d:\d\d$/.test(v) ? v : `
 
 export async function mockApi(page: Page, role: "admin" | "analyst" | "viewer" = "admin"): Promise<Mock> {
   const events = seedEvents();
-  const mock: Mock = { findings: seedFindings(), cases: [], collections: [], events, sent: [], delay: () => 0, fail: () => false, activity: seedActivity(), platform: seedPlatform() };
+  const mock: Mock = { findings: seedFindings(), cases: [], collections: [], events, sent: [], delay: () => 0, fail: () => false, activity: seedActivity(), platform: seedPlatform(), inventory: seedInventory(), deletion: null };
   const MAX_DEPTH = 10000;
   const suppressions: any[] = [];
   const undos: { at: string; before: Finding[] | null }[] = [];
@@ -269,7 +290,16 @@ export async function mockApi(page: Page, role: "admin" | "analyst" | "viewer" =
       return {};
     }
     if (path === "/cases") return cases;
-    if (/^\/cases\/\d+$/.test(path)) return cases.find((c) => c.id === Number(path.slice(7)));
+    if (/^\/cases\/\d+$/.test(path)) {
+      const id = Number(path.slice(7));
+      if (method !== "DELETE") return cases.find((c) => c.id === id);
+      // The case is gone from the list at once; its deletion goes on.
+      cases.splice(cases.findIndex((c) => c.id === id), 1);
+      mock.deletion = { id: 7, kind: "case", target_id: id, status: "queued", step: "", error: "", requested_by: USERS[0], requested_at: new Date().toISOString(), finished_at: null };
+      return mock.deletion;
+    }
+    if (/^\/cases\/\d+\/inventory$/.test(path)) return mock.inventory;
+    if (path === "/deletions/7") return mock.deletion ?? undefined;
     if (path === "/collections") return q.get("case_id") && q.get("case_id") !== "1" ? [] : collections;
     if (/^\/collections\/\d+$/.test(path)) {
       const c = collections.find((c) => c.id === Number(path.slice(13)));

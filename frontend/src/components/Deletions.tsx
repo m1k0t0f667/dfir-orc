@@ -1,51 +1,7 @@
-import { useState } from "react";
 import { api } from "../api";
 import { useCan } from "../workspace";
-import { Case, Deletion } from "../types";
-import { ErrorNote, Modal, Status, fmtDate, useAction, useConfirm, useLoad } from "./ui";
-
-/** Deletion of a case with everything it contains, confirmed by typing its name. */
-export function DeleteCaseDialog({ c, onClose, onDone }: { c: Case; onClose: () => void; onDone: () => void }) {
-  const [name, setName] = useState("");
-  const act = useAction();
-  const ok = name.trim() === c.name.trim();
-  const submit = () => ok && !act.busy && act.run(() => api.del<Deletion>(`/cases/${c.id}`, { name })).then((d) => d && onDone());
-  return (
-    <Modal
-      title="Supprimer le dossier"
-      onClose={onClose}
-      footer={
-        <button className="danger" disabled={!ok || act.busy} onClick={submit}>
-          Supprimer définitivement
-        </button>
-      }
-    >
-      <form
-        className="stack"
-        onSubmit={(e) => {
-          e.preventDefault();
-          submit();
-        }}
-      >
-        <p>
-          Tout le contenu du dossier sera effacé, sans corbeille : {c.collections} collecte{c.collections > 1 ? "s" : ""} avec leurs fichiers et
-          leurs résultats, {c.collectors} collecteur{c.collectors > 1 ? "s" : ""}, le tri et les IOC du dossier. Les analyses en cours sont
-          arrêtées.
-        </p>
-        <p className="muted small">
-          Les rapports et fichiers déjà téléchargés ne sont pas concernés, ni les IOC et règles communs à toute la plateforme.
-        </p>
-        <label className="field">
-          <span>
-            Saisissez <b>{c.name}</b> pour confirmer
-          </span>
-          <input value={name} onChange={(e) => setName(e.target.value)} autoFocus autoComplete="off" spellCheck={false} />
-        </label>
-        <ErrorNote error={act.error} />
-      </form>
-    </Modal>
-  );
-}
+import { Deletion } from "../types";
+import { ErrorNote, Status, fmtDate, useAction, useConfirm, useLoad } from "./ui";
 
 const kindLabel = { case: "Dossier", collection: "Collecte", collector: "Collecteur" };
 const active = (d: Deletion) => d.status === "queued" || d.status === "running";

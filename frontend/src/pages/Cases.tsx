@@ -2,7 +2,6 @@ import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { AuditTable } from "../components/AuditTable";
-import { DeleteCaseDialog } from "../components/Deletions";
 import FindingsPanel from "../components/Findings";
 import TimelinePanel from "../components/Timeline";
 import { Icon } from "../components/icons";
@@ -143,7 +142,6 @@ export function CaseDetail() {
   const workspace = useWorkspace();
   const [editing, setEditing] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [deleting, setDeleting] = useState(false);
   const [auditing, setAuditing] = useState(false);
   const [members, setMembers] = useState(false);
   const [params, setParams] = useSearchParams();
@@ -196,7 +194,7 @@ export function CaseDetail() {
           {
             label: "Supprimer le dossier…",
             danger: true,
-            onSelect: () => setDeleting(true),
+            to: `/cases/${id}/delete`,
           },
         ] satisfies MenuItem[])
       : []),
@@ -283,7 +281,6 @@ export function CaseDetail() {
           {tab === "iocs" && <IocPanel caseId={Number(id)} onPivot={pivot} />}
         </Pane>
       )}
-      {deleting && <DeleteCaseDialog c={data} onClose={() => setDeleting(false)} onDone={() => nav("/cases")} />}
       {members && (
         <MembersDialog
           caseId={data.id}

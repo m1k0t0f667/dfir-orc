@@ -19,10 +19,13 @@ export const jobLabel: Record<string, string> = {
 };
 
 export type ActivityItem = {
-  /** Kind of the job, or collection.protected for archives waiting for their password. */
+  /** Kind of the job; collection.protected for archives waiting for their password; deletion.case, .collection or .collector. */
   kind: string;
   status: "waiting" | "queued" | "running" | "done" | "failed";
   job_id?: number;
+  /** Of a deletion, with the number of what it erases: the name is gone with it. */
+  deletion_id?: number;
+  target_id?: number;
   case_id?: number;
   case_name?: string;
   collection_id?: number;
@@ -50,20 +53,26 @@ function span(from: string | undefined, now: number) {
   return `${Math.round(sec / 86400)} j`;
 }
 
+const deleted: Record<string, string> = { "deletion.case": "d'un dossier", "deletion.collection": "d'une collecte", "deletion.collector": "d'un collecteur" };
+
 function title(a: ActivityItem) {
   if (a.kind === "collection.protected") return "Archive protégée";
+  if (a.deletion_id) return `Suppression ${deleted[a.kind] ?? ""}`;
   if (a.kind === "analysis.run" && a.engine) return `Analyse ${engineLabel[a.engine] ?? a.engine}`;
   return jobLabel[a.kind] ?? a.kind;
 }
 
 /** Where the thing worked on is: its machine or its name, then its case. */
 function where(a: ActivityItem) {
+  if (a.deletion_id) return `n° ${a.target_id}`;
   const what = a.hostname || a.collection || a.collector || a.source || "";
   const [ref, name] = splitName(a.case_name ?? "");
   return [what, ref || name].filter(Boolean).join(", ");
 }
 
 function target(a: ActivityItem) {
+  // A case has its page; the others are followed at the foot of the list of cases.
+  if (a.deletion_id) return a.kind === "deletion.case" ? `/cases/${a.target_id}/delete?deletion=${a.deletion_id}` : "/cases";
   if (a.collection_id) return `/collections/${a.collection_id}`;
   if (a.collector_id) return `/collectors/${a.collector_id}`;
   if (a.kind.startsWith("sources.")) return "/sources";
@@ -79,13 +88,13 @@ function Job({ a, now, onGo }: { a: ActivityItem; now: number; onGo: () => void 
         ? span(a.started_at ?? a.created_at, now)
         : a.status === "waiting"
           ? span(a.created_at, now)
-          : `il y a ${span(a.finished_at, now)}`;
+          : `il y a ${span(a.finished_at ?? a.created_at, now)}`;
   const stamp = a.finished_at ?? a.started_at ?? a.created_at;
   return (
     <Link className="job" to={target(a)} onClick={onGo}>
       <span className="job-line">
         <span className="ellipsis">{title(a)}</span>
-        {a.status === "failed" && <span className="badge err">Échec</span>}
+        {a.status === "failed" && <span className="badge err">{a.deletion_id ? "Incomplète" : "Échec"}</span>}
         <span className="muted num spacer" title={fmtDate(stamp)}>
           {when}
         </span>
@@ -93,7 +102,7 @@ function Job({ a, now, onGo }: { a: ActivityItem; now: number; onGo: () => void 
       <span className="job-line muted small">
         <span className="ellipsis">{where(a)}</span>
       </span>
-      {a.status === "waiting" && (
+      {a.status === "waiting" && !a.deletion_id && (
         <span className="job-note">
           <b>Mot de passe requis.</b> {a.archives?.join(", ")} {(a.archives?.length ?? 0) > 1 ? "ont été mises" : "a été mise"} de côté à l'extraction.
         </span>
