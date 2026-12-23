@@ -9,7 +9,8 @@ import { TokensDialog } from "./components/Tokens";
 import { Palette, ShortcutsDialog, useGlobalKeys } from "./components/Palette";
 import { AuthConfig } from "./types";
 import Dashboard from "./pages/Dashboard";
-import Cases, { CaseDetail } from "./pages/Cases";
+import { CaseDetail } from "./pages/Cases";
+import CaseList from "./pages/CaseList";
 import Collectors, { CollectorDetail } from "./pages/Collectors";
 import CollectorBuilder from "./pages/CollectorBuilder";
 import Collections from "./pages/Collections";
@@ -162,7 +163,7 @@ function Shell() {
       <Frame onPassword={() => setPw(true)} onTokens={() => setTokens(true)} onPalette={() => setPalette(true)}>
         <Routes>
           <Route path="/" element={<Dashboard />} />
-          <Route path="/cases" element={<Cases />} />
+          <Route path="/cases" element={<CaseList />} />
           <Route path="/cases/:id" element={<CaseDetail />} />
           <Route path="/collections/:id" element={<CollectionDetail />} />
           <Route

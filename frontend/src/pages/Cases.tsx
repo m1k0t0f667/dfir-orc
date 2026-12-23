@@ -2,13 +2,13 @@ import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { AuditTable } from "../components/AuditTable";
-import { DeleteCaseDialog, DeletionsPanel } from "../components/Deletions";
+import { DeleteCaseDialog } from "../components/Deletions";
 import FindingsPanel from "../components/Findings";
 import TimelinePanel from "../components/Timeline";
 import { Icon } from "../components/icons";
 import { Menu, MenuItem } from "../components/Menu";
 import { CaseView, Pane, PaneHead, caseViews } from "../components/Shell";
-import { Empty, ErrorNote, Modal, SevCount, fmtDate, iocTypeLabel, useAction, useLoad } from "../components/ui";
+import { ErrorNote, Modal, fmtDate, iocTypeLabel, useAction, useLoad } from "../components/ui";
 import { Case, Collection, IOC_TYPES, PivotHost } from "../types";
 import { CollectionsTable } from "./Collections";
 import { CollectorsTable } from "./Collectors";
@@ -17,7 +17,7 @@ import { IocPanel } from "./Iocs";
 import { MembersDialog } from "../components/Members";
 import { useWorkspace, useCan } from "../workspace";
 
-function CaseDialog({ initial, onClose, onSaved }: { initial?: Case; onClose: () => void; onSaved: (c: Case) => void }) {
+export function CaseDialog({ initial, onClose, onSaved }: { initial?: Case; onClose: () => void; onSaved: (c: Case) => void }) {
   const [name, setName] = useState(initial?.name ?? "");
   const [desc, setDesc] = useState(initial?.description ?? "");
   const act = useAction();
@@ -54,7 +54,7 @@ function CaseDialog({ initial, onClose, onSaved }: { initial?: Case; onClose: ()
   );
 }
 
-const converting = (c: Case) => c.state !== "ready" && !c.state_error;
+export const converting = (c: Case) => c.state !== "ready" && !c.state_error;
 
 /** A case from an older version whose evidence is not in its own database yet. */
 function CaseState({ c }: { c: Case }) {
@@ -69,100 +69,6 @@ function CaseState({ c }: { c: Case }) {
     <div className="notice">
       <b>Conversion en cours.</b> Les données de ce dossier sont copiées dans sa propre base. Il s'ouvrira dès la fin de la copie.
     </div>
-  );
-}
-
-export default function Cases() {
-  const can = useCan();
-  const nav = useNavigate();
-  const workspace = useWorkspace();
-  const [creating, setCreating] = useState(false);
-  const join = useAction();
-  const { data, error } = useLoad(() => api.get<Case[]>("/cases"), [], { pollMs: 3000, pollWhile: (d) => d.some(converting) });
-  return (
-    <Pane
-      flush
-      head={
-        <PaneHead title="Dossiers">
-          {can("cases.create") && (
-            <button className="primary spacer" onClick={() => setCreating(true)}>
-              Nouveau dossier
-            </button>
-          )}
-        </PaneHead>
-      }
-    >
-      <ErrorNote error={error || join.error} />
-      <section className="panel">
-        {data && data.length === 0 ? (
-          <Empty title="Aucun dossier">Créez un dossier pour regrouper les éléments d'un incident.</Empty>
-        ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Dossier</th>
-                  <th>Statut</th>
-                  <th className="num">Collectes</th>
-                  <th className="num">Collecteurs</th>
-                  <th className="num">Critiques</th>
-                  <th className="num">Élevées</th>
-                  <th>Créé</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data?.map((c) => (
-                  <tr key={c.id} className={c.member ? "clickable" : ""} onClick={() => c.member && nav(`/cases/${c.id}`)}>
-                    <td>
-                      {c.member ? (
-                        <Link to={`/cases/${c.id}`}>{c.name}</Link>
-                      ) : (
-                        <>
-                          <span className="muted">{c.name}</span>{" "}
-                          <button
-                            className="small"
-                            disabled={join.busy}
-                            title="Vous n'êtes pas membre de ce dossier"
-                            onClick={() =>
-                              window.confirm(
-                                `Rejoindre « ${c.name} » comme responsable ? Les membres le verront dans le journal du dossier.`,
-                              ) &&
-                              join.run(() => api.post(`/cases/${c.id}/join`, {})).then((r) => {
-                                if (r === undefined) return;
-                                workspace.reload();
-                                nav(`/cases/${c.id}`);
-                              })
-                            }
-                          >
-                            Rejoindre
-                          </button>
-                        </>
-                      )}
-                      {c.description && <div className="muted small">{c.description.slice(0, 120)}</div>}
-                    </td>
-                    <td>
-                      <span className={`badge ${c.status === "open" ? "warn" : ""}`}>{c.status === "open" ? "Ouvert" : "Clos"}</span>{" "}
-                      {c.state !== "ready" &&
-                        (c.state_error ? <span className="badge err">Conversion échouée</span> : <span className="badge busy">Conversion</span>)}
-                    </td>
-                    <td className="num">{c.state === "ready" && c.member ? c.collections : "—"}</td>
-                    <td className="num">{c.state === "ready" && c.member ? c.collectors : "—"}</td>
-                    <td className="num">{c.critical ? <SevCount s="critical" n={c.critical} /> : "—"}</td>
-                    <td className="num">{c.high ? <SevCount s="high" n={c.high} /> : "—"}</td>
-                    <td className="nowrap">
-                      {fmtDate(c.created_at)}
-                      <div className="muted small">{c.created_by}</div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-      {can("deletions.manage") && <DeletionsPanel />}
-      {creating && <CaseDialog onClose={() => setCreating(false)} onSaved={(c) => nav(`/cases/${c.id}`)} />}
-    </Pane>
   );
 }
 

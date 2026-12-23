@@ -4,13 +4,14 @@ import { api } from "../api";
 import { useAuth } from "../auth";
 import { Case } from "../types";
 import { useWorkspace, useCan } from "../workspace";
+import { Activity } from "./Activity";
 import { Icon, IconName } from "./icons";
 import { Menu } from "./Menu";
 import { MOD } from "./Palette";
 import { useLoad } from "./ui";
 
 /** "INC-2026-042 — poste comptabilité" reads better on two lines. */
-function splitName(name: string): [string, string] {
+export function splitName(name: string): [string, string] {
   const m = /^(\S*\d\S*)\s+[—–-]\s+(.+)$/.exec(name);
   return m ? [m[1], m[2]] : ["", name];
 }
@@ -100,6 +101,7 @@ function Sidebar({ onPassword, onTokens, onPalette, onNavigate }: { onPassword: 
           <img src="/icon.svg" alt="" />
           DFIR Lab
         </Link>
+        <Activity />
         <button
           className="ghost icon-btn"
           aria-label="Rechercher ou lancer une commande"

@@ -111,7 +111,7 @@ Chaque analyse enregistre la version exacte des moteurs et règles utilisés. Qu
 
 ### Enquête à l'échelle du dossier
 
-Un dossier regroupe les collectes de plusieurs machines. C'est l'espace de travail : on l'ouvre une fois, la barre latérale montre ses vues, et il reste courant quand on passe par les collecteurs ou les règles. Le nom du dossier, en haut, permet d'en changer. Ses actions (modifier, importer, exporter, clore, supprimer) sont dans le menu « … ».
+Un dossier regroupe les collectes de plusieurs machines. C'est l'espace de travail : on l'ouvre une fois, la barre latérale montre ses vues, et il reste courant quand on passe par les collecteurs ou les règles. Le nom du dossier, en haut, permet d'en changer. La liste des dossiers dit pour chacun combien de règles critiques et élevées restent ouvertes, combien sont à traiter, sur combien de machines, et quand on y a travaillé pour la dernière fois. « Activité », en haut de la barre latérale, montre ce qui attend l'analyste (une archive protégée par mot de passe), les extractions et analyses en cours et celles qui viennent de finir, dans ses dossiers. Ses actions (modifier, importer, exporter, clore, supprimer) sont dans le menu « … ».
 
 Chaque vue travaille sur toutes les machines à la fois :
 
@@ -138,7 +138,7 @@ Chaque dossier a sa propre base PostgreSQL (`dfirlab_case_<identifiant>`) et son
 
 Une collecte ou un collecteur appartient toujours à un dossier. « Déplacer vers un autre dossier… », dans le menu de la collecte, transfère ses fichiers, ses résultats et leur tri sans laisser de copie.
 
-Les droits restent globaux : tout compte voit encore tous les dossiers (étape suivante de l'[ADR 0021](docs/adr/0021-cloisonnement-par-dossier-et-suppression.md)).
+Un dossier n'est visible que de ses membres, et les tâches d'un dossier (extraction, analyse) aussi ([ADR 0021](docs/adr/0021-cloisonnement-par-dossier-et-suppression.md), [ADR 0032](docs/adr/0032-activite-et-taches-par-dossier.md)).
 
 ### Suppression définitive
 

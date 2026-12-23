@@ -104,6 +104,7 @@ Les trois encres ont au moins 4,6:1 sur tous les fonds, dans les deux thèmes.
 | `N` `I` | Occurrence surlignée suivante (`Maj+N` : précédente), détail | 5, fait |
 | `⌘K` `?` | Palette, raccourcis | 7, fait |
 | `G` puis `D` `T` `O` | Détections, timeline, dossiers | 7, fait |
+| `C` | Nouveau dossier, dans la liste des dossiers | 8, fait |
 
 La palette reconnaît une IP, un domaine ou un hash collé et propose d'abord de pivoter dessus.
 
@@ -141,7 +142,8 @@ Sans animation, volontairement : palette, déplacement au clavier, sortie d'une 
 |---|---|---|
 | Nombre d'événements par machine et par tranche de temps | Pistes de la timeline | Fait à l'étape 6 ([ADR 0031](../../adr/0031-densite-de-la-timeline.md)) : calculé à la demande sur l'index `events(collection_id, ts)`, 0,55 s pour 6 millions d'événements. Pas de précalcul |
 | Annulation d'un tri groupé | `Z` | Fait à l'étape 4 ([ADR 0030](../../adr/0030-annulation-d-un-tri.md)) : le serveur garde l'état précédent de chaque détection et le rend |
-| Règles à traiter, machines, dernière activité par dossier | Liste des dossiers | L'API compte aujourd'hui des détections, pas des règles |
+| Règles à traiter, machines, dernière activité par dossier | Liste des dossiers | Fait à l'étape 8 ([ADR 0032](../../adr/0032-activite-et-taches-par-dossier.md)) : `GET /api/cases` compte les règles qui ont une détection ouverte, et celles que personne n'a regardées |
+| Ce qui attend, ce qui tourne, ce qui vient de finir | Activité | Fait à l'étape 8 (même ADR) : `GET /api/activity`, limité aux dossiers dont le compte est membre. Pas d'avancement en pourcentage |
 | Membres et accès d'un dossier | Liste, « Accès et conservation » | [ADR 0021](../../adr/0021-cloisonnement-par-dossier-et-suppression.md), étape 3 |
 
 La suppression définitive a déjà son API (ADR 0021) : nom exact, avancement, relance et procès-verbal sont branchés dans le nouveau cadre. L'écran de la maquette est indicatif.
@@ -159,14 +161,24 @@ Une pull request par étape.
 | 5 | Timeline : lignes denses, surligner ou filtrer, silences, détail à côté, menu des valeurs. Fait | Non |
 | 6 | Pistes de densité et choix de la période au glisser. Fait | Oui |
 | 7 | Palette ⌘K et reconnaissance des indicateurs. Fait | Non |
-| 8 | Liste des dossiers et Activité | Petite |
+| 8 | Liste des dossiers et Activité. Fait | Petite |
 | 9 | Autres écrans (collecteurs, sources, règles, utilisateurs) et remplacement des `window.confirm` restants | Non |
 | 10 | Membres et accès par dossier (ADR 0021, étape 3), page dédiée pour l'inventaire avant suppression | Oui |
 
 Les étapes 1 à 3 suffisent pour juger la direction en conditions réelles. Aucune n'ajoute de dépendance à l'application. L'étape 3 ajoute `@playwright/test`, pour les tests seulement.
 
-Depuis l'étape 4, un statut ou un analyste s'applique au clic ou à la touche, sans bouton « Appliquer » : trier une règle ne touche que les détections que la liste compte pour elle, et `Z` rend l'état précédent. Le message de tri reste dans le pied du panneau, avec « Annuler » ; la notification qui glisse du bas viendra avec Activité (étape 8).
+Depuis l'étape 4, un statut ou un analyste s'applique au clic ou à la touche, sans bouton « Appliquer » : trier une règle ne touche que les détections que la liste compte pour elle, et `Z` rend l'état précédent. Le message de tri reste dans le pied du panneau, avec « Annuler ».
 
 Depuis l'étape 5, la timeline du dossier et celle d'une collecte sont le même écran. La machine est écrite en chasse fixe, sans pastille de couleur : les pistes par machine viennent à l'étape 6. Une occurrence plus lointaine que ce que l'API laisse parcourir (10 000 événements fusionnés) s'atteint en resserrant la période autour d'elle. Depuis l'étape 6, une piste par machine montre l'activité de la période et ses détections critiques et élevées. Les pistes montrent toujours la période choisie : glisser dessus la resserre, « Élargir » la triple, « Toute l'étendue » la retire. La maquette gardait une étendue fixe et y posait une sélection ; sur un vrai dossier, dont les événements s'étalent sur des années, la sélection d'une heure n'aurait pas fait un pixel. Un clic mène au premier événement de l'instant pointé, et la piste de la machine courante porte le curseur de la liste.
+
+Depuis l'étape 8, la liste des dossiers montre pour chacun ses règles critiques et élevées encore ouvertes, ses règles à traiter, ses machines, ses membres et sa dernière activité. « Activité », en haut de la barre latérale, réunit ce qui attend l'analyste (une archive protégée dont il peut donner le mot de passe), ce qui tourne et ce qui vient de finir dans ses dossiers. Un point sur le bouton dit qu'une chose l'attend.
+
+Écarts avec la maquette, à l'étape 8 :
+
+- Pas de notification qui glisse du bas : le message de tri reste dans le pied du panneau, et ce qui se termine ailleurs se lit dans Activité. Une notification qui recouvre la liste pendant un tri au clavier gênerait plus qu'elle n'aide.
+- Pas de barre d'avancement dans Activité : une tâche ne publie pas où elle en est. Le panneau dit depuis quand elle tourne.
+- Les onglets « Mes dossiers » et « Tous » n'apparaissent qu'à qui peut voir des dossiers dont il n'est pas membre. Un tel dossier ne montre que son nom, et « Rejoindre ».
+- La recherche de la liste porte sur le nom, la référence, la description et les membres, pas sur les machines : la liste n'en reçoit que le nombre.
+- Sur un téléphone, Activité est dans le menu, avec la barre latérale.
 
 Écart avec la maquette : la recherche porte sur le message des événements, seul texte indexé, et non sur leurs champs. Une valeur qui n'apparaît que dans un champ n'est donc ni surlignée ni comptée, et l'écran le dit (« dans son message »).

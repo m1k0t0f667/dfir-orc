@@ -32,10 +32,18 @@ test("un administrateur rejoint un dossier dont il n'est pas membre", async ({ p
   const api = await mockApi(page);
   Object.assign(api.cases[3], { member: false, permissions: [] });
   await page.goto("/cases");
-  page.on("dialog", (d) => d.accept());
-  const row = page.getByRole("row", { name: /Hameçonnage/ });
+  // Not one of mine: shown on request only, without its figures.
+  const row = page.getByRole("listitem").filter({ hasText: "Hameçonnage" });
+  await expect(page.getByRole("listitem")).toHaveCount(3);
+  await page.getByRole("button", { name: /^Tous/ }).click();
+  await expect(page).toHaveURL(/all=1/);
   await expect(row.getByRole("link")).toHaveCount(0);
+  await expect(row).toHaveText("INC-2026-049Hameçonnage ciblé, direction financièreRejoindre");
   await row.getByRole("button", { name: "Rejoindre" }).click();
+  const dialog = page.getByRole("dialog", { name: "Rejoindre le dossier" });
+  await expect(dialog).toContainText("Les membres le verront dans le journal du dossier.");
+  expect(api.sent).toEqual([]);
+  await dialog.getByRole("button", { name: "Rejoindre comme responsable" }).click();
   await expect(page).toHaveURL(/\/cases\/4$/);
   expect(api.sent.at(-1)).toMatchObject({ method: "POST", path: "/cases/4/join" });
 });
