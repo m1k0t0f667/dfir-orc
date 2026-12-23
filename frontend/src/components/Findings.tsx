@@ -1,9 +1,9 @@
 import { ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api } from "../api";
-import { Finding, RuleSummary, SEVERITIES, Severity, Suppression } from "../types";
+import { Finding, RuleSummary, SEVERITIES, Severity, Suppression, TriageStatus } from "../types";
 import { useWorkspace, useCan } from "../workspace";
-import { DirUser, FindingDetail, RuleRef, SETTABLE, plural } from "./FindingDetail";
+import { DetailHandle, DirUser, FindingDetail, RuleRef, SETTABLE, TRIAGE_KEYS, TriageChange, plural } from "./FindingDetail";
 import { Icon } from "./icons";
 import { SuppressDialog, SuppressionList } from "./Suppressions";
 import { Empty, ErrorNote, Highlight, Modal, Pager, SevSign, engineLabel, fmtIso, sevLabel, triageLabel, useAction, useLoad, usePager } from "./ui";
@@ -20,6 +20,13 @@ const STATUS_TABS: Record<StatusTab, { label: string; statuses: string[] }> = {
   all: { label: "Toutes", statuses: ["all"] },
 };
 const MAX_RULES = 500; // limit of the summary route
+
+/** A change that can be taken back: triages by their server numbers, or a masked rule. */
+type Undo = { triages: number[]; mask?: { id: number; rule: string }; back: string | number | null };
+const UNDO_KEPT = 20; // as many as the server keeps for one analyst
+// Per list, outside the component: leaving the detections for the timeline and coming back keeps them.
+const undoStacks = new Map<string, Undo[]>();
+const STATUS_KEYS = Object.fromEntries(Object.entries(TRIAGE_KEYS).map(([s, k]) => [k!.toLowerCase(), s as TriageStatus]));
 
 const ruleKey = (r: RuleSummary) => JSON.stringify([r.engine, r.severity, r.rule]);
 
@@ -124,7 +131,9 @@ export default function FindingsPanel({ scope, hosts, head }: { scope: FindingSc
   // ---- current row. After a triage the row leaves the list: the next one takes its place.
   const [picked, setPicked] = useState<string | number | null>(null);
   const [open, setOpen] = useState(false);
-  const [selected, setSelected] = useState<Set<number>>(new Set());
+  // Findings by number in the list, rules by key otherwise: a filter change empties it.
+  const [selected, setSelected] = useState<Set<string | number>>(new Set());
+  const [version, setVersion] = useState(0);
   const [message, setMessage] = useState("");
   const lastIndex = useRef(0);
   const [prevFilters, setPrevFilters] = useState(filterKey);
@@ -166,8 +175,11 @@ export default function FindingsPanel({ scope, hosts, head }: { scope: FindingSc
 
   // ---- actions
   const act = useAction();
+  const detail = useRef<DetailHandle>(null);
   const [masking, setMasking] = useState<{ r: RuleRef; host: string } | null>(null);
   const [showMasked, setShowMasked] = useState(false);
+  const undos = undoStacks.get(path) ?? [];
+  const remember = (u: Undo) => undoStacks.set(path, [...undos, u].slice(-UNDO_KEPT));
   const reload = () => {
     source.reload();
     masked.reload();
@@ -175,24 +187,105 @@ export default function FindingsPanel({ scope, hosts, head }: { scope: FindingSc
   };
   const done = (text: string) => {
     setMessage(text);
+    setVersion((v) => v + 1);
     reload();
   };
-  const toggle = (id: number) =>
+  const toggle = (id: string | number) =>
     setSelected((s) => {
       const n = new Set(s);
       if (!n.delete(id)) n.add(id);
       return n;
     });
-  const bulk = (status: string) =>
-    act.run(() => api.post<{ updated: number }>("/findings/triage", { finding_ids: [...selected], ...target, status })).then((r) => {
-      if (!r) return;
-      done(`${plural(selected.size, "détection")} : ${triageLabel[status]}.`);
-      setSelected(new Set());
+  const keeps = (s: TriageStatus) => st === "all" || STATUS_TABS[st].statuses.includes(s);
+  const pickedRules = list ? [] : ruleRows.filter((r) => selected.has(ruleKey(r)));
+  const pickedCount = list ? selected.size : pickedRules.reduce((a, r) => a + r.count, 0);
+  const curRef: RuleRef | undefined = curFinding ? { rule: curFinding.rule_title, engine: curFinding.engine, severity: curFinding.severity } : curRule;
+
+  /**
+   * Applies a change to the selection if there is one, else to `one`, else to
+   * the current rule. A rule only gives the findings the list counts for it:
+   * the filters go with the request.
+   */
+  const triage = async (change: TriageChange, one: Finding | null): Promise<boolean> => {
+    if (act.busy || !curRef) return false;
+    const ofRule = (r: RuleRef) => ({
+      rule: {
+        engine: r.engine,
+        rule_title: r.rule,
+        severity: r.severity,
+        ...target,
+        filter: { status: STATUS_TABS[st].statuses, assignee: by || undefined, collection_ids: host ? [Number(host)] : undefined, q: q || undefined },
+      },
     });
+    let bodies: object[];
+    let count: number | undefined;
+    let of = "";
+    if (selected.size && list) [bodies, count] = [[{ finding_ids: [...selected], ...target }], selected.size];
+    else if (pickedRules.length) {
+      [bodies, count] = [pickedRules.map(ofRule), pickedCount];
+      of = pickedRules.length > 1 ? ` de ${plural(pickedRules.length, "règle")}` : ` de « ${pickedRules[0].rule} »`;
+    } else if (one) [bodies, count, of] = [[{ finding_ids: [one.id], ...target }], 1, ` de « ${one.rule_title} »`];
+    else [bodies, count, of] = [[ofRule(curRef)], curRef.summary?.count, ` de « ${curRef.rule} »`];
+
+    // Several rules are several requests: what went through stays undoable if one fails.
+    const triages: number[] = [];
+    let updated = 0;
+    const ok = await act.run(async () => {
+      for (const b of bodies) {
+        const r = await api.post<{ updated: number; undo_id?: number }>("/findings/triage", { ...b, ...change });
+        updated += r.updated;
+        if (r.undo_id) triages.push(r.undo_id);
+      }
+      return true;
+    });
+    if (!triages.length) {
+      if (ok) done("Aucune détection à modifier : la liste a changé entre-temps.");
+      return false;
+    }
+    const what = [
+      change.status && triageLabel[change.status],
+      change.assignee_id !== undefined && (change.assignee_id ? `attribuée à ${users.data?.find((u) => u.id === change.assignee_id)?.username ?? "l'analyste"}` : "sans analyste"),
+      change.note !== undefined && "commentaire enregistré",
+    ].filter(Boolean);
+    const label = `${plural(ok ? (count ?? updated) : updated, "détection")}${of} : ${what.join(", ")}.`;
+    remember({ triages, back: list ? (curFinding?.id ?? null) : curRule ? ruleKey(curRule) : null });
+    // The row that stays gives way to the next one; the one that leaves is replaced by it.
+    if (ok && change.status && keeps(change.status) && !selected.size && (list || !one)) go(at + 1);
+    setSelected(new Set());
+    done(label);
+    return true;
+  };
+
+  const undo = async () => {
+    const u = undos[undos.length - 1];
+    if (!u || act.busy) return;
+    // Taken off the stack whatever happens: the server only undoes a change once.
+    undoStacks.set(path, undos.slice(0, -1));
+    const r = await act.run(async () => {
+      if (u.mask) await api.del(`/suppressions/${u.mask.id}`);
+      const sum = { restored: 0, skipped: 0 };
+      for (const id of [...u.triages].reverse()) {
+        const x = await api.post<typeof sum>("/findings/triage/undo", { undo_id: id, ...target });
+        [sum.restored, sum.skipped] = [sum.restored + x.restored, sum.skipped + x.skipped];
+      }
+      return sum;
+    });
+    if (!r) return reload();
+    if (u.back !== null) setPicked(u.back);
+    setSelected(new Set());
+    done(
+      u.mask
+        ? `Annulé : la règle « ${u.mask.rule} » n'est plus masquée.`
+        : `Annulé : ${plural(r.restored, "détection a retrouvé son tri", "détections ont retrouvé leur tri")}.` +
+            (r.skipped ? ` ${plural(r.skipped, "autre, triée depuis, n'a pas changé", "autres, triées depuis, n'ont pas changé")}.` : ""),
+    );
+  };
   const clear = () => patch({ sev: "", engine: "", by: "", host: "", q: "", ...(list ? { rule: "" } : {}) });
 
   // ---- keyboard
   const search = useRef<HTMLInputElement>(null);
+  const mayTriage = can("findings.triage") && count > 0;
+  const curKey = list ? curFinding?.id : curRule && ruleKey(curRule);
   const onKey = (e: KeyboardEvent) => {
     const t = e.target as HTMLElement;
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -208,11 +301,18 @@ export default function FindingsPanel({ scope, hosts, head }: { scope: FindingSc
       End: inList && (() => go(count - 1)),
       Enter: inList && (() => setOpen(true)),
       "/": () => search.current?.select(),
-      x: list && can("findings.triage") && !!curFinding && (() => toggle(curFinding.id)),
-      " ": inList && list && can("findings.triage") && !!curFinding && (() => toggle(curFinding.id)),
+      x: mayTriage && curKey !== undefined && (() => toggle(curKey)),
+      " ": inList && mayTriage && curKey !== undefined && (() => toggle(curKey)),
+      a: mayTriage && (() => detail.current?.assign()),
+      m: mayTriage && !selected.size && (() => detail.current?.mask()),
+      // Also on an empty list: the last triage may have emptied it.
+      z: can("findings.triage") && undos.length > 0 && undo,
       Escape: open ? () => setOpen(false) : selected.size > 0 && (() => setSelected(new Set())),
     };
-    const run = keys[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+    const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    // While a triage is being applied or the list read again, the row under the cursor is not the next one yet.
+    const status = mayTriage && !e.repeat && STATUS_KEYS[k];
+    const run = status ? !act.busy && !source.loading && (() => detail.current?.status(status)) : keys[k];
     if (!run) return;
     e.preventDefault();
     run();
@@ -229,7 +329,21 @@ export default function FindingsPanel({ scope, hosts, head }: { scope: FindingSc
   const showHost = !scope.collectionId;
   const showStatus = st === "closed" || st === "all";
   const total = list ? found.data?.total : rules.data?.length;
-  const allChecked = findingRows.length > 0 && findingRows.every((f) => selected.has(f.id));
+  const allKeys: (string | number)[] = list ? findingRows.map((f) => f.id) : ruleRows.map(ruleKey);
+  const allChecked = count > 0 && allKeys.every((k) => selected.has(k));
+  const selectionLabel = !selected.size
+    ? null
+    : list
+      ? plural(selected.size, "détection sélectionnée", "détections sélectionnées")
+      : `${plural(pickedRules.length, "règle sélectionnée", "règles sélectionnées")}, ${plural(pickedCount, "détection")}`;
+  const pick = (k: string | number, s: Severity) => (
+    <span className="pick">
+      {can("findings.triage") && (
+        <input type="checkbox" tabIndex={-1} aria-hidden="true" checked={selected.has(k)} onClick={(e) => e.stopPropagation()} onChange={() => toggle(k)} />
+      )}
+      <SevSign s={s} />
+    </span>
+  );
   const shape = `${list ? "by-finding" : "by-rule"}${showHost ? "" : " one-host"}`;
   const row = (i: number, isSelected: boolean) => ({
     id: rowId(i),
@@ -262,10 +376,11 @@ export default function FindingsPanel({ scope, hosts, head }: { scope: FindingSc
         </div>
         {selected.size > 0 ? (
           <div className="pane-bar filters" role="group" aria-label="Trier la sélection">
-            <b className="nowrap">{plural(selected.size, "sélectionnée")}</b>
+            <b className="nowrap">{selectionLabel}</b>
             {SETTABLE.map((s) => (
-              <button key={s} disabled={act.busy} onClick={() => bulk(s)}>
+              <button key={s} disabled={act.busy} aria-keyshortcuts={TRIAGE_KEYS[s]} onClick={() => triage({ status: s }, null)}>
                 {triageLabel[s]}
+                {TRIAGE_KEYS[s] && <kbd aria-hidden="true">{TRIAGE_KEYS[s]}</kbd>}
               </button>
             ))}
             <button className="ghost spacer" onClick={() => setSelected(new Set())}>
@@ -366,16 +481,18 @@ export default function FindingsPanel({ scope, hosts, head }: { scope: FindingSc
           </div>
         )}
         <ErrorNote error={act.error} />
-        <div className={`f-cols ${shape}`} aria-hidden={!list}>
-          {list && can("findings.triage") && (
+        <div className={`f-cols ${shape}`}>
+          {can("findings.triage") ? (
             <input
               type="checkbox"
-              aria-label="Tout sélectionner sur cette page"
+              aria-label={list ? "Tout sélectionner sur cette page" : "Sélectionner toutes les règles"}
               checked={allChecked}
-              onChange={() => setSelected(allChecked ? new Set() : new Set(findingRows.map((f) => f.id)))}
+              disabled={count === 0}
+              onChange={() => setSelected(allChecked ? new Set() : new Set(allKeys))}
             />
+          ) : (
+            <span />
           )}
-          <span />
           {list ? (
             <>
               <span>Horodatage (UTC)</span>
@@ -402,7 +519,7 @@ export default function FindingsPanel({ scope, hosts, head }: { scope: FindingSc
           role="listbox"
           tabIndex={0}
           aria-label={list ? "Détections" : "Règles"}
-          aria-multiselectable={list || undefined}
+          aria-multiselectable={can("findings.triage") || undefined}
           aria-activedescendant={at >= 0 ? rowId(at) : undefined}
           aria-busy={source.loading}
         >
@@ -445,17 +562,7 @@ export default function FindingsPanel({ scope, hosts, head }: { scope: FindingSc
                         setOpen(true);
                       }}
                     >
-                      {can("findings.triage") && (
-                        <input
-                          type="checkbox"
-                          tabIndex={-1}
-                          aria-hidden="true"
-                          checked={selected.has(f.id)}
-                          onClick={(e) => e.stopPropagation()}
-                          onChange={() => toggle(f.id)}
-                        />
-                      )}
-                      <SevSign s={f.severity} />
+                      {pick(f.id, f.severity)}
                       <span className="mono nowrap">{fmtIso(f.ts)}</span>
                       <span className="ellipsis" title={f.rule_title}>
                         <Highlight text={f.rule_title} q={q} />
@@ -487,13 +594,13 @@ export default function FindingsPanel({ scope, hosts, head }: { scope: FindingSc
                   return (
                     <div
                       key={ruleKey(r)}
-                      {...row(i, i === at)}
+                      {...row(i, can("findings.triage") ? selected.has(ruleKey(r)) : i === at)}
                       onClick={() => {
                         go(i);
                         setOpen(true);
                       }}
                     >
-                      <SevSign s={r.severity} />
+                      {pick(ruleKey(r), r.severity)}
                       <span className="ellipsis" title={r.rule}>
                         <Highlight text={r.rule} q={q} />
                       </span>
@@ -519,12 +626,22 @@ export default function FindingsPanel({ scope, hosts, head }: { scope: FindingSc
               (missing && `Règle « ${rule} » introuvable avec ces filtres.`) ||
               (ruleRows.length >= MAX_RULES && `${MAX_RULES} premières règles affichées : affinez les filtres pour voir les autres.`)}
           </span>
+          {message && undos.length > 0 && can("findings.triage") && (
+            <button className="ghost small" disabled={act.busy} aria-keyshortcuts="Z" onClick={undo}>
+              Annuler <kbd aria-hidden="true">Z</kbd>
+            </button>
+          )}
           {!message && !missing && (
             <span className="keys" aria-hidden="true">
               <kbd>J</kbd> <kbd>K</kbd> parcourir
-              {list && can("findings.triage") && (
+              {can("findings.triage") && (
                 <>
-                  <kbd>X</kbd> sélectionner
+                  <kbd>X</kbd> sélectionner <kbd>V</kbd> <kbd>F</kbd> <kbd>B</kbd> <kbd>E</kbd> trier
+                  {undos.length > 0 && (
+                    <>
+                      <kbd>Z</kbd> annuler
+                    </>
+                  )}
                 </>
               )}
             </span>
@@ -543,9 +660,9 @@ export default function FindingsPanel({ scope, hosts, head }: { scope: FindingSc
               : { rule: curRule.rule, engine: curRule.engine, severity: curRule.severity, summary: curRule }
           }
           finding={curFinding}
+          ref={detail}
           path={path}
           filters={common}
-          target={target}
           q={q}
           users={users.data ?? []}
           position={`${(offset * Number(list) + at + 1).toLocaleString("fr-FR")} / ${(total ?? 0).toLocaleString("fr-FR")}`}
@@ -553,8 +670,12 @@ export default function FindingsPanel({ scope, hosts, head }: { scope: FindingSc
           onPrev={at > 0 ? () => go(at - 1) : undefined}
           onNext={at < count - 1 ? () => go(at + 1) : undefined}
           onClose={() => setOpen(false)}
-          onDone={done}
-          onMask={(h) => setMasking({ r: curFinding ? { rule: curFinding.rule_title, engine: curFinding.engine, severity: curFinding.severity } : curRule, host: h })}
+          onTriage={triage}
+          keeps={keeps}
+          selection={selectionLabel}
+          version={version}
+          busy={act.busy}
+          onMask={(h) => curRef && setMasking({ r: curRef, host: h })}
           onList={list ? undefined : () => (setPicked(null), patch({ view: "list", rule: curRule.rule }))}
         />
       )}
@@ -569,8 +690,9 @@ export default function FindingsPanel({ scope, hosts, head }: { scope: FindingSc
           caseId={caseId}
           host={masking.host}
           onClose={() => setMasking(null)}
-          onDone={() => {
+          onDone={(id) => {
             setMasking(null);
+            remember({ triages: [], mask: { id, rule: masking.r.rule }, back: curKey ?? null });
             done(`Règle « ${masking.r.rule} » masquée.`);
           }}
         />

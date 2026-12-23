@@ -108,6 +108,7 @@ const builtin: Record<string, Perm[]> = { viewer, analyst, lead, admin };
 export async function mockApi(page: Page, role: "admin" | "analyst" | "viewer" = "admin"): Promise<Mock> {
   const mock: Mock = { findings: seedFindings(), cases: [], collections: [], sent: [], delay: () => 0, fail: () => false };
   const suppressions: any[] = [];
+  const undos: { at: string; before: Finding[] | null }[] = [];
   const tokens: any[] = [];
   const members: Record<number, Member[]> = {};
   const cases: Case[] = [
@@ -229,19 +230,47 @@ export async function mockApi(page: Page, role: "admin" | "analyst" | "viewer" =
     if (path === "/findings/triage") {
       // Finding numbers are only unique within a case.
       if (body.finding_ids && !body.case_id && !body.collection_id) return undefined;
+      // A rule gives the findings its filter keeps: the ones the list counts.
+      const only = body.rule?.filter ?? {};
+      const text = (only.q ?? "").toLowerCase();
       const hit = mock.findings.filter((f) =>
         body.finding_ids
           ? body.finding_ids.includes(f.id)
-          : f.rule_title === body.rule.rule_title && f.engine === body.rule.engine && (body.rule.case_id === 1 || f.collection_id === body.rule.collection_id),
+          : f.rule_title === body.rule.rule_title &&
+            f.engine === body.rule.engine &&
+            (body.rule.case_id === 1 || f.collection_id === body.rule.collection_id) &&
+            (!body.rule.severity || f.severity === body.rule.severity) &&
+            (!only.status?.length || only.status[0] === "all" || only.status.includes(f.triage_status)) &&
+            (!only.collection_ids?.length || only.collection_ids.includes(f.collection_id)) &&
+            (!text || [f.rule_title, f.target, f.host, JSON.stringify(f.data)].some((x) => x.toLowerCase().includes(text))) &&
+            (!only.assignee || (only.assignee === "none" ? !f.assignee_id : f.assignee_id === (only.assignee === "me" ? 1 : Number(only.assignee)))),
       );
+      if (!hit.length) return { updated: 0 };
+      const at = new Date(Date.parse("2026-12-15T10:00:00Z") + undos.length * 1000).toISOString();
+      undos.push({ at, before: hit.map((f) => ({ ...f })) });
       for (const f of hit) {
         if (body.status) f.triage_status = body.status;
         if (body.note !== undefined) f.triage_note = body.note;
         if (body.assignee_id !== undefined) [f.assignee_id, f.assignee] = [body.assignee_id || null, USERS[body.assignee_id - 1] ?? ""];
-        f.triage_updated_at = "2026-12-15T10:00:00Z";
+        f.triage_updated_at = at;
         f.triage_updated_by = USERS[0];
       }
-      return { updated: hit.length };
+      return { updated: hit.length, undo_id: undos.length };
+    }
+    if (path === "/findings/triage/undo") {
+      // Once, and only for the findings nobody triaged again since.
+      const u = undos[body.undo_id - 1];
+      if (!u?.before) return undefined;
+      let restored = 0;
+      for (const old of u.before) {
+        const f = mock.findings.find((x) => x.id === old.id)!;
+        if (f.triage_updated_at !== u.at) continue;
+        Object.assign(f, old);
+        restored++;
+      }
+      const skipped = u.before.length - restored;
+      u.before = null;
+      return { restored, skipped };
     }
     if (path.endsWith("/findings")) {
       const items = select(path, q);
@@ -276,6 +305,12 @@ export async function mockApi(page: Page, role: "admin" | "analyst" | "viewer" =
       for (const f of hit) f.triage_status = "suppressed";
       suppressions.push({ ...body, id, case_name: cases[0].name, created_by: USERS[0], created_at: "2026-12-15T10:00:00Z", matches: hit.length });
       return { id };
+    }
+    if (/^\/suppressions\/\d+$/.test(path) && method === "DELETE") {
+      const i = suppressions.findIndex((x) => x.id === Number(path.slice(14)));
+      const [gone] = suppressions.splice(i, 1);
+      for (const f of mock.findings) if (f.rule_title === gone.rule_title && f.engine === gone.engine && f.triage_status === "suppressed") f.triage_status = "new";
+      return {};
     }
     return [];
   };

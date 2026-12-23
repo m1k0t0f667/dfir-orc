@@ -24,8 +24,8 @@ npm run e2e -- --ui               # les mêmes, pas à pas
 | `src/components/Shell.tsx` | Cadre : barre latérale, `Pane` (panneau), `PaneHead` (son en-tête), `Zone` (pages en onglets) |
 | `src/components/Menu.tsx`, `icons.tsx` | Menu déroulant au clavier, icônes |
 | `src/components/ui.tsx` | Chargement (`useLoad`), actions (`useAction`), formats de date, signe de sévérité, dialogue, pagination |
-| `src/components/Findings.tsx` | Détections : filtres, liste, clavier |
-| `src/components/FindingDetail.tsx` | Preuve et tri |
+| `src/components/Findings.tsx` | Détections : filtres, liste, sélection, clavier, tri et annulation |
+| `src/components/FindingDetail.tsx` | Preuve, et formulaire de tri : statut et analyste s'appliquent au clic |
 | `src/components/Suppressions.tsx` | Règles masquées |
 | `src/components/Deletions.tsx` | Suppression définitive d'un dossier, suivi et procès-verbal ([ADR 0021](../docs/adr/0021-cloisonnement-par-dossier-et-suppression.md)) |
 | `src/pages/` | Un fichier par écran |
@@ -63,10 +63,15 @@ Dans les détections :
 | `J` `K` ou `↓` `↑` | Ligne suivante, précédente |
 | `Début` `Fin` | Première, dernière ligne (liste active) |
 | `/` | Rechercher |
-| `X` | Sélectionner la ligne, en vue « Une par une » |
+| `X` ou `Espace` | Sélectionner la ligne : une détection, ou une règle |
+| `V` `F` `B` `E` | Vrai positif, faux positif, bénin, en cours |
+| `A` `M` | Attribuer à un analyste, masquer la règle |
+| `Z` | Annuler le dernier tri ou le dernier masquage, un pas à la fois |
 | `Entrée` `Échap` | Ouvrir, fermer le détail sur un petit écran. `Échap` vide aussi la sélection |
 
-Les raccourcis de tri (`V`, `F`, `B`…) viendront avec l'annulation.
+Un tri s'applique à la sélection s'il y en a une, sinon à ce que le détail annonce : « Toute la règle » ou « Cette détection ». Trier une règle ne touche que les détections que la liste compte pour elle, avec les filtres en cours. La ligne triée quitte la liste, ou le curseur passe à la suivante si elle y reste. Les touches de tri sont ignorées pendant qu'un tri s'applique et que la liste se recharge.
+
+`Z` défait jusqu'aux 20 derniers changements de l'analyste dans cette liste. Une détection qu'un autre a triée entre-temps garde son tri, et le message le dit. Recharger la page vide cette pile.
 
 ## Tests de bout en bout
 
@@ -74,7 +79,7 @@ Les raccourcis de tri (`V`, `F`, `B`…) viendront avec l'annulation.
 
 | Fichier | Couvre |
 |---|---|
-| `findings.spec.ts` | Densité, clavier, filtres, surlignage, tri d'une règle ou d'une détection, masquage, états vide et erreur, réponse en retard |
+| `findings.spec.ts` | Densité, clavier, filtres, surlignage, tri d'une règle, d'une détection ou d'une sélection, touches de tri, annulation, masquage, états vide et erreur, réponse en retard |
 | `deletion.spec.ts` | Nom exact exigé, suppression incomplète et relance, procès-verbal, orphelins, droits |
 | `shell.spec.ts` | Dossier courant, menus et dialogues au clavier, rôle lecteur, téléphone |
 

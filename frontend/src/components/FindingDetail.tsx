@@ -1,11 +1,11 @@
-import { useState } from "react";
+import { Ref, useId, useImperativeHandle, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { useCan } from "../workspace";
 import { Finding, RuleSummary, TriageStatus } from "../types";
 import { Icon } from "./icons";
 import { Menu } from "./Menu";
-import { ErrorNote, Highlight, JsonView, Pager, SevSign, engineLabel, fmtIso, sevLabel, triageLabel, useAction, useLoad, useSettled } from "./ui";
+import { ErrorNote, Highlight, JsonView, Pager, SevSign, engineLabel, fmtIso, sevLabel, triageLabel, useLoad, useSettled } from "./ui";
 
 export type DirUser = { id: number; username: string };
 /** What identifies a rule in a list; the figures are only known when listing by rule. */
@@ -100,108 +100,86 @@ function Evidence({ f, q }: { f: Finding; q: string }) {
   );
 }
 
+/** What a triage changes: any of the three. */
+export type TriageChange = { status?: TriageStatus; assignee_id?: number; note?: string };
+/** What the keyboard asks of the open detail. */
+export type DetailHandle = { status: (s: TriageStatus) => void; assign: () => void; mask: () => void };
+export const TRIAGE_KEYS: Partial<Record<TriageStatus, string>> = { true_positive: "V", false_positive: "F", benign: "B", in_progress: "E" };
+
 /**
- * Triage form. A rule-wide change replaces the status of every finding of the
- * rule, filtered out or already triaged ones included: the button says how many
- * before anything is sent.
+ * Triage of what the panel shows: one finding, or the occurrences of the rule
+ * that the list counts. A status or an analyst applies at once and can be
+ * undone; only the comment waits for its button.
  */
 function Triage({
-  rule,
   finding,
   wide,
-  target,
   users,
-  onDone,
+  busy,
+  assignId,
+  apply,
 }: {
-  rule: RuleRef;
+  /** The finding triaged, or null for several. */
   finding: Finding | null;
   wide: boolean;
-  /** Where a rule-wide change applies. */
-  target: { collection_id: number; case_id: number };
   users: DirUser[];
-  onDone: (message: string) => void;
+  busy: boolean;
+  assignId: string;
+  apply: (change: TriageChange) => Promise<boolean>;
 }) {
-  const one = wide ? null : finding;
-  const initial = {
-    status: one && one.triage_status !== "suppressed" ? one.triage_status : null,
-    assignee: one ? (one.assignee_id ?? 0) : -1,
-    note: one?.triage_note ?? "",
-  };
-  const [status, setStatus] = useState<TriageStatus | null>(initial.status);
-  const [assignee, setAssignee] = useState(initial.assignee);
-  const [note, setNote] = useState(initial.note);
-  const act = useAction();
-  const changed = status !== initial.status || assignee !== initial.assignee || note !== initial.note;
-
-  // Counted only once something is chosen, so browsing the list stays light.
-  const path = target.case_id ? `/cases/${target.case_id}` : `/collections/${target.collection_id}`;
-  const scale = useLoad(async () => {
-    if (!wide || !changed) return null;
-    const count = (s: string) =>
-      api.get<{ total: number }>(`${path}/findings`, { rule: rule.rule, engine: rule.engine, status: [s], limit: 1 }).then((r) => r.total);
-    const [all, fresh] = await Promise.all([count("all"), count("new")]);
-    return { all, triaged: all - fresh };
-  }, [wide, changed, path, rule.rule, rule.engine]);
-  const n = wide ? scale.data?.all : 1;
-
-  const save = () =>
-    act
-      .run(() =>
-        api.post<{ updated: number }>("/findings/triage", {
-          ...(one
-            ? { finding_ids: [one.id], ...target }
-            : { rule: { engine: rule.engine, rule_title: rule.rule, ...target } }),
-          status: status !== initial.status ? (status ?? undefined) : undefined,
-          assignee_id: assignee !== initial.assignee ? assignee : undefined,
-          note: note !== initial.note ? note : undefined,
-        }),
-      )
-      .then((r) => {
-        if (!r) return;
-        const what = [
-          status !== initial.status && status && triageLabel[status],
-          assignee !== initial.assignee && (assignee ? `attribuée à ${users.find((u) => u.id === assignee)?.username}` : "sans analyste"),
-          note !== initial.note && "commentaire enregistré",
-        ].filter(Boolean);
-        onDone(`${plural(n ?? r.updated, "détection")} de « ${rule.rule} » : ${what.join(", ")}.`);
-      });
+  const saved = finding?.triage_note ?? "";
+  const [note, setNote] = useState(saved);
+  const status = finding && finding.triage_status !== "suppressed" ? finding.triage_status : null;
+  const who = finding?.assignee_id ?? 0;
+  const saveNote = () => note !== saved && apply({ note });
 
   return (
     <div className="triage-form">
-      {one?.triage_status === "suppressed" && <p className="muted small">Masquée avec sa règle. Choisir un statut la qualifie individuellement.</p>}
+      {finding?.triage_status === "suppressed" && <p className="muted small">Masquée avec sa règle. Choisir un statut la qualifie individuellement.</p>}
       <div className="triage-status" role="group" aria-label="Statut">
         {SETTABLE.map((s) => (
-          <button key={s} type="button" className={status === s ? "on" : ""} aria-pressed={status === s} onClick={() => setStatus(status === s ? initial.status : s)}>
+          <button
+            key={s}
+            type="button"
+            className={status === s ? "on" : ""}
+            aria-pressed={status === s}
+            aria-keyshortcuts={TRIAGE_KEYS[s]}
+            onClick={() => status !== s && apply({ status: s })}
+          >
             {triageLabel[s]}
+            {TRIAGE_KEYS[s] && <kbd aria-hidden="true">{TRIAGE_KEYS[s]}</kbd>}
           </button>
         ))}
       </div>
-      <select value={assignee} onChange={(e) => setAssignee(Number(e.target.value))} aria-label="Attribuer à">
-        {wide && <option value={-1}>Analyste : ne pas changer</option>}
-        <option value={0}>{wide ? "Retirer l'analyste" : "Non attribuée"}</option>
-        {users.map((u) => (
-          <option key={u.id} value={u.id}>
-            {u.username}
-          </option>
-        ))}
-      </select>
-      <textarea
-        rows={1}
-        value={note}
-        onChange={(e) => setNote(e.target.value)}
-        aria-label="Commentaire"
-        placeholder={wide ? "Commentaire (remplace les commentaires existants)" : "Commentaire"}
-      />
-      {wide && changed && !!scale.data?.triaged && (
-        <p className="small triage-warn">
-          {plural(scale.data.triaged, "est déjà triée ou masquée", "sont déjà triées ou masquées")} : {scale.data.triaged > 1 ? "leur" : "son"} tri
-          sera remplacé.
-        </p>
-      )}
-      <ErrorNote error={act.error ?? scale.error} />
-      <button className="primary" disabled={!changed || act.busy || n === undefined} onClick={save}>
-        {!changed || n === undefined ? "Appliquer" : `Appliquer à ${plural(n, "détection")}`}
-      </button>
+      <Menu
+        id={assignId}
+        label="Attribuer à un analyste"
+        className="triage-assign"
+        align="start"
+        items={[
+          { label: finding ? "Non attribuée" : "Retirer l'analyste", checked: finding ? who === 0 : undefined, onSelect: () => apply({ assignee_id: 0 }) },
+          "separator",
+          ...users.map((u) => ({ label: u.username, checked: finding ? who === u.id : undefined, onSelect: () => apply({ assignee_id: u.id }) })),
+        ]}
+      >
+        <span className="ellipsis">{finding?.assignee ? `Attribuée à ${finding.assignee}` : "Attribuer…"}</span>
+        <kbd aria-hidden="true">A</kbd>
+      </Menu>
+      <div className="triage-note">
+        <textarea
+          rows={1}
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) saveNote();
+          }}
+          aria-label="Commentaire"
+          placeholder={wide ? "Commentaire (remplace les commentaires existants)" : "Commentaire"}
+        />
+        <button disabled={busy || note === saved} onClick={saveNote}>
+          Enregistrer
+        </button>
+      </div>
     </div>
   );
 }
@@ -212,7 +190,6 @@ export function FindingDetail({
   finding,
   path,
   filters,
-  target,
   q,
   users,
   position,
@@ -220,16 +197,20 @@ export function FindingDetail({
   onPrev,
   onNext,
   onClose,
-  onDone,
+  onTriage,
+  keeps,
+  selection,
+  version,
+  busy,
   onMask,
   onList,
+  ref,
 }: {
   rule: RuleRef;
   /** Set when the list shows findings; otherwise the occurrences of the rule are loaded. */
   finding?: Finding;
   path: string;
   filters: Record<string, string | string[] | undefined>;
-  target: { collection_id: number; case_id: number };
   q: string;
   users: DirUser[];
   position: string;
@@ -238,14 +219,23 @@ export function FindingDetail({
   onPrev?: () => void;
   onNext?: () => void;
   onClose: () => void;
-  onDone: (message: string) => void;
+  /** Applies a change to one finding, or with null to the rule as listed; resolves to false when nothing was changed. */
+  onTriage: (change: TriageChange, one: Finding | null) => Promise<boolean>;
+  /** Whether a finding with this status stays in the list. */
+  keeps: (s: TriageStatus) => boolean;
+  /** Says what a selection made in the list holds: the triage then applies to it. */
+  selection: string | null;
+  /** Changes on every triage, to read the occurrences again. */
+  version: number;
+  busy: boolean;
   onMask: (host: string) => void;
   onList?: () => void;
+  ref?: Ref<DetailHandle>;
 }) {
   const can = useCan();
+  const assignId = useId();
   const key = JSON.stringify([rule.engine, rule.severity, rule.rule, filters]);
   const settled = useSettled(key, 90);
-  const [saved, setSaved] = useState(0);
   const [view, setView] = useState({ key, offset: 0, at: 0, wide: !finding && (rule.summary?.count ?? 1) > 1 });
   if (view.key !== key) setView({ key, offset: 0, at: 0, wide: !finding && (rule.summary?.count ?? 1) > 1 });
   const occ = useLoad(async () => {
@@ -260,10 +250,27 @@ export function FindingDetail({
       offset: view.offset,
     });
     return { ...r, key };
-  }, [finding?.id, settled, key, view.offset, saved]);
+  }, [finding?.id, settled, key, view.offset, version]);
   const loaded = occ.data?.key === key ? occ.data : null;
   const current = finding ?? loaded?.items[Math.min(view.at, loaded.items.length - 1)] ?? null;
   const s = rule.summary;
+
+  // A selection comes first, then the scope chosen below. A rule with one occurrence is that occurrence:
+  // V right after J must not wait for it to be loaded.
+  const one = selection || view.wide ? null : current;
+  const ready = !!selection || view.wide || !!current || (!finding && s?.count === 1);
+  const apply = async (change: TriageChange) => {
+    if (!ready || busy) return false;
+    const ok = await onTriage(change, one);
+    // An occurrence that stays in the list gives way to the next one.
+    if (ok && one && !finding && change.status && keeps(change.status)) setView((v) => ({ ...v, at: Math.min(v.at + 1, (loaded?.items.length ?? 1) - 1) }));
+    return ok;
+  };
+  useImperativeHandle(ref, () => ({
+    status: (st) => void apply({ status: st }),
+    assign: () => document.getElementById(assignId)?.click(),
+    mask: () => onMask(current?.host ?? ""),
+  }));
 
   return (
     <section className="pane detail" data-open={open || undefined} aria-label="Détail de la détection">
@@ -335,26 +342,27 @@ export function FindingDetail({
       </div>
       {can("findings.triage") && (
         <footer className="triage">
-          <div className="segmented" role="group" aria-label="Portée du tri">
-            <button className={view.wide ? "on" : ""} aria-pressed={view.wide} onClick={() => setView({ ...view, wide: true })}>
-              Toute la règle
-            </button>
-            <button className={view.wide ? "" : "on"} aria-pressed={!view.wide} onClick={() => setView({ ...view, wide: false })}>
-              Cette détection
-            </button>
-          </div>
-          {(view.wide || current) && (
+          {selection ? (
+            <p className="triage-scope">S'applique à la sélection : {selection}.</p>
+          ) : (
+            <div className="segmented" role="group" aria-label="Portée du tri">
+              <button className={view.wide ? "on" : ""} aria-pressed={view.wide} onClick={() => setView({ ...view, wide: true })}>
+                Toute la règle
+              </button>
+              <button className={view.wide ? "" : "on"} aria-pressed={!view.wide} onClick={() => setView({ ...view, wide: false })}>
+                Cette détection
+              </button>
+            </div>
+          )}
+          {ready && (
             <Triage
-              key={view.wide ? `${key} ${saved}` : `${current!.id} ${current!.triage_updated_at}`}
-              rule={rule}
-              finding={current}
-              wide={view.wide}
-              target={target}
+              key={one ? `${one.id} ${one.triage_updated_at}` : `${key} ${version}`}
+              finding={one}
+              wide={!one}
               users={users}
-              onDone={(m) => {
-                setSaved(saved + 1);
-                onDone(m);
-              }}
+              busy={busy}
+              assignId={assignId}
+              apply={apply}
             />
           )}
         </footer>

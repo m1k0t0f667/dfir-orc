@@ -556,7 +556,7 @@ kbd {
 }
 .by-finding.f-cols,
 .by-finding .f-row {
-  grid-template-columns: 14px 14px 138px minmax(0, 1fr);
+  grid-template-columns: 14px 138px minmax(0, 1fr);
 }
 .f-cols .c-mid,
 .f-cols .c-wide,
@@ -571,7 +571,7 @@ kbd {
   }
   .by-finding.f-cols,
   .by-finding .f-row {
-    grid-template-columns: 14px 14px 138px minmax(0, 1fr) 100px;
+    grid-template-columns: 14px 138px minmax(0, 1fr) 100px;
   }
   .f-cols .c-mid,
   .f-row .c-mid {
@@ -589,11 +589,11 @@ kbd {
   }
   .by-finding.f-cols,
   .by-finding .f-row {
-    grid-template-columns: 14px 14px 138px minmax(0, 1.3fr) minmax(0, 1fr) 110px 100px;
+    grid-template-columns: 14px 138px minmax(0, 1.3fr) minmax(0, 1fr) 110px 100px;
   }
   .by-finding.one-host.f-cols,
   .by-finding.one-host .f-row {
-    grid-template-columns: 14px 14px 138px minmax(0, 1.3fr) minmax(0, 1fr) 100px;
+    grid-template-columns: 14px 138px minmax(0, 1.3fr) minmax(0, 1fr) 100px;
   }
   .f-cols .c-wide,
   .f-row .c-wide {
@@ -657,6 +657,33 @@ kbd {
 }
 .f-row.current .muted {
   color: var(--ink-2);
+}
+/* First cell: the severity sign, which gives way to the box once the row is ticked or pointed at. */
+.pick {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+}
+.pick input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+}
+.pick input:checked {
+  opacity: 1;
+}
+.pick input:checked + .sev-sign {
+  visibility: hidden;
+}
+@media (hover: hover) and (pointer: fine) {
+  .f-row:hover .pick input {
+    opacity: 1;
+  }
+  .f-row:hover .pick .sev-sign {
+    visibility: hidden;
+  }
 }
 .period {
   position: relative;
@@ -864,6 +891,28 @@ details[open] > summary {
 .triage-status button.on {
   border-color: var(--btn);
   box-shadow: inset 0 0 0 1px var(--btn);
+}
+.triage-status button,
+.triage-assign,
+.filters button:has(kbd) {
+  gap: 6px;
+}
+.triage-assign {
+  justify-content: space-between;
+}
+.triage-note {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+.triage-note textarea {
+  flex: 1;
+  min-width: 0;
+}
+.triage-scope {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 12px;
 }
 .triage-form textarea {
   min-height: 28px;

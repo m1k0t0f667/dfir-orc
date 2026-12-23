@@ -2,7 +2,7 @@
 
 Ce document garde l'étude : audit, références, tokens et plan. La décision et ses conséquences sont dans l'[ADR 0022](../../adr/0022-dossier-espace-de-travail.md), les règles à suivre en codant dans [`frontend/README.md`](../../../frontend/README.md).
 
-- **Statut** : direction validée le 15 décembre 2026 (jaune en surligneur seulement, lignes de 32 px). Les étapes 1 à 3 sont faites, les suivantes sont prévues.
+- **Statut** : direction validée le 15 décembre 2026 (jaune en surligneur seulement, lignes de 32 px). Les étapes 1 à 4 sont faites, les suivantes sont prévues.
 - **Maquette** : [maquette.html](maquette.html), à télécharger puis ouvrir dans un navigateur. Elle montre aussi ce qui reste à faire.
 - Toutes les données sont fictives.
 
@@ -96,10 +96,10 @@ Les trois encres ont au moins 4,6:1 sur tous les fonds, dans les deux thèmes.
 |---|---|---|
 | `J` `K` ou flèches | Parcourir | 3, fait |
 | `/` | Rechercher | 3, fait |
-| `X` | Sélection multiple, en vue « Une par une » | 3, fait |
-| `V` `F` `B` `E` | Vrai positif, faux positif, bénin, en cours ; passe à la suivante | 4 |
-| `Z` | Annuler le dernier tri | 4 |
-| `A` `M` | Attribuer, masquer | 4 |
+| `X` | Sélection multiple : détections en vue « Une par une », règles sinon | 3 et 4, fait |
+| `V` `F` `B` `E` | Vrai positif, faux positif, bénin, en cours ; passe à la suivante | 4, fait |
+| `Z` | Annuler le dernier tri | 4, fait |
+| `A` `M` | Attribuer, masquer | 4, fait |
 | `T` `P` | Voir dans la timeline, pivoter | 5 |
 | `N` `I` | Occurrence surlignée suivante, détail | 5 |
 | `⌘K` `?` | Palette, raccourcis | 7 |
@@ -132,7 +132,7 @@ Sans animation, volontairement : palette, déplacement au clavier, sortie d'une 
 | Besoin | Pour | Remarque |
 |---|---|---|
 | Nombre d'événements par machine et par tranche de temps | Pistes de la timeline | L'index `events(collection_id, ts)` existe. À mesurer sur un gros dossier, peut-être à précalculer à l'import |
-| Annulation d'un tri groupé | `Z` | Une règle peut mélanger des statuts et des commentaires : le serveur doit rendre l'état précédent |
+| Annulation d'un tri groupé | `Z` | Fait à l'étape 4 ([ADR 0030](../../adr/0030-annulation-d-un-tri.md)) : le serveur garde l'état précédent de chaque détection et le rend |
 | Règles à traiter, machines, dernière activité par dossier | Liste des dossiers | L'API compte aujourd'hui des détections, pas des règles |
 | Membres et accès d'un dossier | Liste, « Accès et conservation » | [ADR 0021](../../adr/0021-cloisonnement-par-dossier-et-suppression.md), étape 3 |
 
@@ -147,7 +147,7 @@ Une pull request par étape.
 | 1 | Tokens, contrastes, signe de sévérité, boutons, vocabulaire « Masquer ». Mise en page inchangée | Non |
 | 2 | Cadre, barre latérale par dossier, actions du dossier rangées dans un menu | Non |
 | 3 | Détections en deux panneaux, filtres dans l'URL, parcours au clavier, premiers tests de bout en bout du front | Non |
-| 4 | Raccourcis de tri, sélection multiple, annulation | Petite |
+| 4 | Raccourcis de tri, sélection multiple, annulation. Fait | Petite |
 | 5 | Timeline : lignes denses, surligner ou filtrer, silences, détail à côté, menu des valeurs | Non |
 | 6 | Pistes de densité et choix de la période au glisser | Oui |
 | 7 | Palette ⌘K et reconnaissance des indicateurs | Non |
@@ -157,4 +157,4 @@ Une pull request par étape.
 
 Les étapes 1 à 3 suffisent pour juger la direction en conditions réelles. Aucune n'ajoute de dépendance à l'application. L'étape 3 ajoute `@playwright/test`, pour les tests seulement.
 
-En attendant l'annulation (étape 4), le tri garde un bouton « Appliquer à N détections » : trier toute une règle remplace aussi le tri des détections masquées par les filtres, et rien ne permet encore de revenir en arrière.
+Depuis l'étape 4, un statut ou un analyste s'applique au clic ou à la touche, sans bouton « Appliquer » : trier une règle ne touche que les détections que la liste compte pour elle, et `Z` rend l'état précédent. Le message de tri reste dans le pied du panneau, avec « Annuler » ; la notification qui glisse du bas viendra avec Activité (étape 8).
