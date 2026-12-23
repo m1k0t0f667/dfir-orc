@@ -3,7 +3,7 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import { useAuth } from "./auth";
 import { api } from "./api";
 import { Frame, Zone } from "./components/Shell";
-import { ErrorNote, Modal, useAction, useLoad } from "./components/ui";
+import { ConfirmProvider, ErrorNote, Modal, useAction, useLoad } from "./components/ui";
 import { WorkspaceProvider } from "./workspace";
 import { TokensDialog } from "./components/Tokens";
 import { Palette, ShortcutsDialog, useGlobalKeys } from "./components/Palette";
@@ -227,5 +227,10 @@ function Shell() {
 export default function App() {
   const { user, ready } = useAuth();
   if (!ready) return null;
-  return user ? <Shell /> : <Login />;
+  if (!user) return <Login />;
+  return (
+    <ConfirmProvider>
+      <Shell />
+    </ConfirmProvider>
+  );
 }

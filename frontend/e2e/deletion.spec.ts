@@ -74,11 +74,14 @@ test("les répertoires et bases orphelins ne s'effacent qu'après confirmation",
   });
   await page.goto("/cases");
   const erase = page.getByRole("button", { name: "Effacer", exact: true });
-  page.once("dialog", (d) => d.dismiss());
+  const ask = page.getByRole("dialog", { name: "Effacer définitivement ces répertoires et bases ?" });
   await erase.click();
+  await expect(ask).toContainText("collections/999");
+  await ask.getByRole("button", { name: "Annuler" }).click();
+  await expect(ask).toHaveCount(0);
   expect(erased).toBe(0);
-  page.once("dialog", (d) => (expect(d.message()).toContain("collections/999"), d.accept()));
   await erase.click();
+  await ask.getByRole("button", { name: "Effacer définitivement" }).click();
   await expect(page.getByText("ne correspondent plus à aucun dossier")).toHaveCount(0);
   expect(erased).toBe(1);
 });

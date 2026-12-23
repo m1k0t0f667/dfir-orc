@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { api } from "../api";
 import { useCan } from "../workspace";
-import { ErrorNote, Modal, Seal, fmtAgo, fmtDate, fmtSize, shortVersion, useAction, useLoad } from "../components/ui";
+import { RowMenu } from "../components/Menu";
+import { ErrorNote, Modal, Seal, fmtAgo, fmtDate, fmtSize, shortVersion, useAction, useConfirm, useLoad } from "../components/ui";
 import { Settings, Source, SourceVersion } from "../types";
 
 const categoryInfo: Record<string, { title: string; text: string }> = {
@@ -275,6 +276,7 @@ function AddSourceDialog({ roles, onClose, onDone }: { roles: Record<string, str
 }
 
 function SourceRow({ s, reload }: { s: Source; reload: () => void }) {
+  const confirm = useConfirm();
   const can = useCan();
   const admin = can("sources.manage");
   const act = useAction();
@@ -290,7 +292,7 @@ function SourceRow({ s, reload }: { s: Source; reload: () => void }) {
   else state = <span className="badge ok">À jour</span>;
   return (
     <tr style={{ opacity: s.enabled ? 1 : 0.6 }}>
-      <td style={{ minWidth: 260 }}>
+      <td>
         <b>{s.name}</b>
         {!s.builtin && <span className="badge" style={{ marginLeft: 6 }}>personnalisée</span>}
         <div className="small muted">{roleLabel[s.role] ?? s.role}</div>
@@ -311,45 +313,47 @@ function SourceRow({ s, reload }: { s: Source; reload: () => void }) {
         </div>
       </td>
       <td>{state}</td>
-      <td className="small nowrap">
+      <td className="small nowrap col-wide">
         {fmtAgo(s.last_updated_at)}
         <div className="muted">vérifiée {fmtAgo(s.last_checked_at)}</div>
       </td>
       <td>
-        <label className="check small" title="Inclure dans la mise à jour automatique">
-          <input type="checkbox" disabled={!admin || !s.enabled} checked={s.auto_update} onChange={(e) => patch({ auto_update: e.target.checked })} />
-          auto
-        </label>
+        <input
+          type="checkbox"
+          aria-label={`Mettre à jour ${s.name} automatiquement`}
+          title="Inclure dans la mise à jour automatique"
+          disabled={!admin || !s.enabled}
+          checked={s.auto_update}
+          onChange={(e) => patch({ auto_update: e.target.checked })}
+        />
       </td>
-      <td>
-        <div className="row" style={{ gap: 6, flexWrap: "nowrap" }}>
-          {admin && s.enabled && (
-            <button className="small" disabled={act.busy || s.updating} onClick={() => act.run(() => api.post(`/sources/${s.id}/update`)).then(reload)}>
-              Mettre à jour
-            </button>
-          )}
-          <button className="small" onClick={() => setVersions(true)}>
-            Versions
+      <td className="row-actions">
+        {admin && s.enabled && (
+          <button className="small" disabled={act.busy || s.updating} onClick={() => act.run(() => api.post(`/sources/${s.id}/update`)).then(reload)}>
+            Mettre à jour
           </button>
-          {admin && s.pinned_version && (
-            <button className="small" onClick={() => patch({ pinned_version: "" })}>
-              Désépingler
-            </button>
-          )}
-          {admin && (
-            <button className="small ghost" onClick={() => patch({ enabled: !s.enabled })}>
-              {s.enabled ? "Désactiver" : "Activer"}
-            </button>
-          )}
-          {admin && !s.builtin && (
-            <button
-              className="small ghost danger"
-              onClick={() => window.confirm(`Supprimer la source ${s.name} et ses fichiers ?`) && act.run(() => api.del(`/sources/${s.id}`)).then(reload)}
-            >
-              Supprimer
-            </button>
-          )}
-        </div>
+        )}
+        <RowMenu
+          label={`Actions de ${s.name}`}
+          items={[
+            { label: "Versions installées…", onSelect: () => setVersions(true) },
+            admin && !!s.pinned_version && { label: "Désépingler", onSelect: () => patch({ pinned_version: "" }) },
+            admin && { label: s.enabled ? "Désactiver" : "Activer", onSelect: () => patch({ enabled: !s.enabled }) },
+            "separator",
+            admin &&
+              !s.builtin && {
+                label: "Supprimer…",
+                danger: true,
+                onSelect: () =>
+                  confirm({
+                    title: `Supprimer la source ${s.name} ?`,
+                    text: "Ses fichiers et toutes ses versions installées sont effacés.",
+                    action: "Supprimer la source",
+                    danger: true,
+                  }, () => act.run(() => api.del(`/sources/${s.id}`)).then(reload)),
+              },
+          ]}
+        />
         {act.error && <div className="small" style={{ color: "var(--err)" }}>{act.error}</div>}
         {versions && (
         <VersionsDialog
@@ -375,7 +379,7 @@ export default function SourcesPage() {
   });
   const sources = data?.sources ?? [];
   return (
-    <div className="stack">
+    <div className="stack sources">
       <div className="page-head">
         <div>
           <h1 className="sr-only">Sources et mises à jour</h1>
@@ -412,14 +416,25 @@ export default function SourcesPage() {
             </div>
             <div className="table-wrap">
               <table>
+                {/* The same columns in the three tables: they read as one list. */}
+                <colgroup>
+                  <col />
+                  <col className="col-version" />
+                  <col className="col-state" />
+                  <col className="col-wide col-installed" />
+                  <col className="col-auto" />
+                  <col className="col-actions" />
+                </colgroup>
                 <thead>
                   <tr>
                     <th>Source</th>
                     <th>Version</th>
                     <th>État</th>
-                    <th>Installée</th>
+                    <th className="col-wide">Installée</th>
                     <th>Auto</th>
-                    <th />
+                    <th>
+                      <span className="sr-only">Actions</span>
+                    </th>
                   </tr>
                 </thead>
                 <tbody>

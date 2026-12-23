@@ -7,22 +7,7 @@ import { Icon } from "../components/icons";
 import { Menu, MenuItem } from "../components/Menu";
 import { Pane, PaneHead } from "../components/Shell";
 import { CaseSelect } from "../components/CaseSelect";
-import {
-  Empty,
-  ErrorNote,
-  JsonView,
-  Modal,
-  Seal,
-  SevBadge,
-  SevBar,
-  Status,
-  engineLabel,
-  fmtDate,
-  fmtSize,
-  osLabel,
-  useAction,
-  useLoad,
-} from "../components/ui";
+import { Empty, ErrorNote, JsonView, Modal, Seal, SevBadge, SevBar, Status, engineLabel, fmtDate, fmtSize, osLabel, useAction, useConfirm, useLoad } from "../components/ui";
 import { Collection, Run, SEVERITIES } from "../types";
 import { formatLabel } from "./Collections";
 import CollectionReportView from "./CollectionReport";
@@ -431,6 +416,7 @@ function MoveDialog({ c, onClose, onDone }: { c: Collection; onClose: () => void
 }
 
 export default function CollectionDetail() {
+  const confirm = useConfirm();
   const { id } = useParams();
   const can = useCan();
   const nav = useNavigate();
@@ -470,8 +456,11 @@ export default function CollectionDetail() {
     {
       label: "Ré-extraire et relancer les analyses…",
       onSelect: () =>
-        window.confirm("Ré-extraire l'archive et relancer toutes les analyses ?") &&
-        act.run(() => api.post(`/collections/${c.id}/analyze`, { reingest: true })).then(reload),
+        confirm({
+          title: "Ré-extraire l'archive et relancer les analyses ?",
+          text: "Les fichiers extraits et les résultats sont refaits depuis l'archive d'origine. Le tri des détections est conservé.",
+          action: "Ré-extraire et relancer",
+        }, () => act.run(() => api.post(`/collections/${c.id}/analyze`, { reingest: true })).then(reload)),
     },
     { label: "Déplacer vers un autre dossier…", onSelect: () => setChoosing(true) },
     "separator",
@@ -479,8 +468,12 @@ export default function CollectionDetail() {
       label: "Supprimer la collecte…",
       danger: true,
       onSelect: () =>
-        window.confirm("Supprimer définitivement la collecte, ses fichiers et ses résultats ? Les analyses en cours sont arrêtées.") &&
-        act.run(() => api.del(`/collections/${c.id}`).then(() => true)).then((ok) => ok && nav(back.to)),
+        confirm({
+          title: `Supprimer la collecte ${c.name} ?`,
+          text: "L'archive, les fichiers extraits, les résultats et leur tri sont effacés définitivement, sans corbeille. Les analyses en cours sont arrêtées.",
+          action: "Supprimer définitivement",
+          danger: true,
+        }, () => act.run(() => api.del(`/collections/${c.id}`).then(() => true)).then((ok) => ok && nav(back.to))),
     },
   ];
   const head = (

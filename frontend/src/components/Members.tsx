@@ -2,7 +2,7 @@ import { useState } from "react";
 import { api } from "../api";
 import { useAuth } from "../auth";
 import { Member } from "../types";
-import { ErrorNote, Modal, fmtDate, useAction, useLoad } from "./ui";
+import { ErrorNote, Modal, fmtDate, useAction, useConfirm, useLoad } from "./ui";
 
 interface MembersData {
   members: Member[];
@@ -12,6 +12,7 @@ interface MembersData {
 
 /** Members of a case (ADR 0021, step 3): the role in the case gives the rights in it. */
 export function MembersDialog({ caseId, onClose, onLeft }: { caseId: number; onClose: () => void; onLeft: () => void }) {
+  const confirm = useConfirm();
   const { user: me } = useAuth();
   const { data, error, reload } = useLoad(() => api.get<MembersData>(`/cases/${caseId}/members`), [caseId]);
   const manage = !!data?.roles.length;
@@ -81,8 +82,7 @@ export function MembersDialog({ caseId, onClose, onLeft }: { caseId: number; onC
                         className="small ghost danger"
                         disabled={act.busy}
                         onClick={() =>
-                          window.confirm("Quitter ce dossier ? Vous ne le verrez plus, sauf si un membre vous rajoute.") &&
-                          act.run(() => api.del(`${base}/${m.user_id}`)).then((r) => r !== undefined && onLeft())
+                          confirm({ title: "Quitter ce dossier ?", text: "Vous ne le verrez plus, sauf si un membre vous rajoute.", action: "Quitter le dossier", danger: true }, () => act.run(() => api.del(`${base}/${m.user_id}`)).then((r) => r !== undefined && onLeft()))
                         }
                       >
                         Quitter
@@ -94,7 +94,7 @@ export function MembersDialog({ caseId, onClose, onLeft }: { caseId: number; onC
                           className="small ghost danger"
                           disabled={act.busy}
                           onClick={() =>
-                            window.confirm(`Retirer ${m.username} du dossier ?`) && act.run(() => api.del(`${base}/${m.user_id}`)).then(reload)
+                            confirm({ title: `Retirer ${m.username} du dossier ?`, text: "Ce compte ne verra plus le dossier, sauf si un membre le rajoute.", action: "Retirer", danger: true }, () => act.run(() => api.del(`${base}/${m.user_id}`)).then(reload))
                           }
                         >
                           Retirer

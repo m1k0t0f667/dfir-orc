@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { api } from "../api";
 import { ApiToken } from "../types";
-import { Empty, ErrorNote, Modal, fmtAgo, fmtDate, useAction, useLoad } from "./ui";
+import { Empty, ErrorNote, Modal, fmtAgo, fmtDate, useAction, useConfirm, useLoad } from "./ui";
 
 /** A list of API tokens, with revocation. owner: show whose token it is. */
 export function TokensTable({ tokens, owner, onRevoked }: { tokens: ApiToken[]; owner?: boolean; onRevoked: () => void }) {
+  const confirm = useConfirm();
   const act = useAction();
   if (tokens.length === 0) return <Empty title="Aucun jeton d'API" />;
   return (
@@ -37,8 +38,7 @@ export function TokensTable({ tokens, owner, onRevoked }: { tokens: ApiToken[]; 
                   className="small ghost danger"
                   disabled={act.busy}
                   onClick={() =>
-                    window.confirm(`Révoquer le jeton ${t.name} ? Les clients qui l'utilisent perdront l'accès.`) &&
-                    act.run(() => api.del(`/tokens/${t.id}`)).then(onRevoked)
+                    confirm({ title: `Révoquer le jeton ${t.name} ?`, text: "Les clients qui l'utilisent perdront l'accès. Un jeton révoqué ne se rétablit pas.", action: "Révoquer", danger: true }, () => act.run(() => api.del(`/tokens/${t.id}`)).then(onRevoked))
                   }
                 >
                   Révoquer

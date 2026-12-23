@@ -2,7 +2,7 @@ import { useState } from "react";
 import { api } from "../api";
 import { useCan } from "../workspace";
 import { Case, Deletion } from "../types";
-import { ErrorNote, Modal, Status, fmtDate, useAction, useLoad } from "./ui";
+import { ErrorNote, Modal, Status, fmtDate, useAction, useConfirm, useLoad } from "./ui";
 
 /** Deletion of a case with everything it contains, confirmed by typing its name. */
 export function DeleteCaseDialog({ c, onClose, onDone }: { c: Case; onClose: () => void; onDone: () => void }) {
@@ -52,6 +52,7 @@ const active = (d: Deletion) => d.status === "queued" || d.status === "running";
 
 /** Progress and certificates of the deletions, hidden when there are none. */
 export function DeletionsPanel() {
+  const confirm = useConfirm();
   const can = useCan();
   const act = useAction();
   const { data, error, reload } = useLoad(
@@ -79,8 +80,12 @@ export function DeletionsPanel() {
               className="danger small"
               disabled={act.busy}
               onClick={() =>
-                window.confirm(`Effacer définitivement ces répertoires et bases ?\n${data.orphans.slice(0, 20).join("\n")}`) &&
-                act.run(() => api.post("/deletions-actions/erase-orphans")).then(reload)
+                confirm({
+                  title: "Effacer définitivement ces répertoires et bases ?",
+                  text: <span className="mono small">{data.orphans.slice(0, 20).join("\n")}</span>,
+                  action: "Effacer définitivement",
+                  danger: true,
+                }, () => act.run(() => api.post("/deletions-actions/erase-orphans")).then(reload))
               }
             >
               Effacer

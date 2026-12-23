@@ -1316,6 +1316,64 @@ button.value[aria-expanded="true"] {
   outline: none;
   background: var(--active);
 }
+.menu-item[aria-disabled="true"] {
+  color: var(--ink-3);
+  cursor: default;
+}
+.menu-item small {
+  display: block;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+/* The end of a row: one button at most, then its menu. */
+td.row-actions {
+  width: 1%;
+  white-space: nowrap;
+  text-align: right;
+}
+td.row-actions > * {
+  vertical-align: middle;
+}
+td.row-actions > * + * {
+  margin-left: 4px;
+}
+/* A row without a menu keeps its button under those of the others. */
+td.row-actions > .no-menu {
+  display: inline-block;
+  width: 28px;
+}
+
+/* Sources: three tables, one set of columns. */
+.sources {
+  container-type: inline-size;
+}
+.sources table {
+  table-layout: fixed;
+}
+.sources .col-version {
+  width: 200px;
+}
+.sources .col-state {
+  width: 190px;
+}
+.sources .col-installed {
+  width: 170px;
+}
+.sources .col-auto {
+  width: 64px;
+}
+.sources .col-actions {
+  width: 160px;
+}
+@container (max-width: 900px) {
+  .sources .col-wide {
+    display: none;
+  }
+  /* Narrower, the table scrolls: the name of a source keeps its width. */
+  .sources table {
+    min-width: 800px;
+  }
+}
 
 /* The list of cases: one line each, what is left to do first. */
 .cases {
@@ -1906,6 +1964,10 @@ label.check {
   gap: 8px;
   cursor: pointer;
 }
+/* A label that wraps must not squeeze its box. */
+label.check input {
+  flex: none;
+}
 
 .form-grid {
   display: grid;
@@ -2206,6 +2268,10 @@ a.stat:hover span {
   .modal[open]::backdrop {
     opacity: 0;
   }
+}
+.confirm-text {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 .modal-foot {
   display: flex;

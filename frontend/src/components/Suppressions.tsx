@@ -2,7 +2,7 @@ import { useState } from "react";
 import { api } from "../api";
 import { useCan } from "../workspace";
 import { RuleSummary, Suppression } from "../types";
-import { ErrorNote, Modal, engineLabel, fmtDate, useAction } from "./ui";
+import { ErrorNote, Modal, engineLabel, fmtDate, useAction, useConfirm } from "./ui";
 
 /** Hides a noisy rule, now and in future analyses (ADR 0010). No data is deleted. */
 export function SuppressDialog({
@@ -87,6 +87,7 @@ export function SuppressDialog({
 }
 
 export function SuppressionList({ items, onChange }: { items: Suppression[]; onChange: () => void }) {
+  const confirm = useConfirm();
   const can = useCan();
   const act = useAction();
   if (items.length === 0) return <p className="muted small">Aucune règle masquée.</p>;
@@ -127,11 +128,10 @@ export function SuppressionList({ items, onChange }: { items: Suppression[]; onC
               <td>
                 {(s.case_id ? can("findings.triage", s.case_id) : can("global.write")) && (
                   <button
-                    className="small danger"
+                    className="small"
                     disabled={act.busy}
                     onClick={() =>
-                      window.confirm("Réactiver cette règle ? Ses détections réapparaîtront comme « à traiter ».") &&
-                      act.run(() => api.del(`/suppressions/${s.id}`)).then(onChange)
+                      confirm({ title: "Réactiver cette règle ?", text: "Ses détections réapparaîtront comme « à traiter ».", action: "Réactiver" }, () => act.run(() => api.del(`/suppressions/${s.id}`)).then(onChange))
                     }
                   >
                     Réactiver

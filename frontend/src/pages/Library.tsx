@@ -2,7 +2,8 @@ import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { useCan } from "../workspace";
-import { Empty, ErrorNote, Modal, fmtDate, useAction, useLoad } from "../components/ui";
+import { RowMenu } from "../components/Menu";
+import { Empty, ErrorNote, Modal, fmtDate, useAction, useConfirm, useLoad } from "../components/ui";
 import { CollectorProfile, CustomArtifact, SealingKey } from "../types";
 
 type Tab = "profiles" | "keys" | "artifacts";
@@ -16,6 +17,7 @@ type ImportReport = {
 };
 
 function Profiles() {
+  const confirm = useConfirm();
   const can = useCan();
   const { data, error, reload } = useLoad(() => api.get<CollectorProfile[]>("/collector-profiles"), []);
   const act = useAction();
@@ -122,36 +124,25 @@ function Profiles() {
                       {fmtDate(p.updated_at)}
                       <div className="muted">{p.created_by}</div>
                     </td>
-                    <td className="nowrap">
-                      <Link className="btn small primary" to={`/collectors/new?profile=${p.id}`}>
+                    <td className="row-actions">
+                      <Link className="btn small" to={`/collectors/new?profile=${p.id}`}>
                         Générer
-                      </Link>{" "}
+                      </Link>
                       {can("library.write") && (
-                        <>
-                          <a className="btn small ghost" href={`/api/collector-profiles/export?id=${p.id}`} download title="Profil DFIR Lab (JSON)">
-                            JSON
-                          </a>{" "}
-                          {v && (
-                            <>
-                              <a
-                                className="btn small ghost"
-                                href={`/api/collector-profiles/${p.id}/velociraptor-export`}
-                                download
-                                title="Spec, VQL de notebook et artefacts pour un serveur Velociraptor (ZIP)"
-                              >
-                                Velociraptor
-                              </a>{" "}
-                            </>
-                          )}
-                        </>
-                      )}
-                      {can("library.write") && (
-                        <button
-                          className="small ghost danger"
-                          onClick={() => window.confirm(`Supprimer le profil ${p.name} ?`) && act.run(() => api.del(`/collector-profiles/${p.id}`)).then(reload)}
-                        >
-                          Supprimer
-                        </button>
+                        <RowMenu
+                          label={`Actions du profil ${p.name}`}
+                          items={[
+                            { label: "Exporter en JSON (DFIR Lab)", href: `/api/collector-profiles/export?id=${p.id}`, download: true },
+                            !!v && { label: "Exporter pour un serveur Velociraptor (ZIP)", href: `/api/collector-profiles/${p.id}/velociraptor-export`, download: true },
+                            "separator",
+                            {
+                              label: "Supprimer…",
+                              danger: true,
+                              onSelect: () =>
+                                confirm({ title: `Supprimer le profil ${p.name} ?`, text: "Les collecteurs déjà générés depuis ce profil ne changent pas.", action: "Supprimer le profil", danger: true }, () => act.run(() => api.del(`/collector-profiles/${p.id}`)).then(reload)),
+                            },
+                          ]}
+                        />
                       )}
                     </td>
                   </tr>
@@ -246,6 +237,7 @@ function PrivateKeyDialog({ k, onClose, onDone }: { k: SealingKey; onClose: () =
 }
 
 function Keys() {
+  const confirm = useConfirm();
   const can = useCan();
   const { data, error, reload } = useLoad(() => api.get<SealingKey[]>("/encryption-keys"), []);
   const [adding, setAdding] = useState(false);
@@ -294,21 +286,28 @@ function Keys() {
                   </td>
                   <td className="small nowrap">{fmtDate(k.not_after)}</td>
                   <td>{k.has_private_key ? <span className="badge ok">Automatique</span> : <span className="badge">Clé privée absente</span>}</td>
-                  <td className="nowrap">
+                  <td className="row-actions">
                     {can("keys.manage") && (
                       <>
                         <button className="small" onClick={() => setPrivFor(k)}>
                           Clé privée
-                        </button>{" "}
-                        <button
-                          className="small ghost danger"
-                          onClick={() =>
-                            window.confirm(`Supprimer ${k.name} ? Les collecteurs existants restent scellés avec ce certificat.`) &&
-                            act.run(() => api.del(`/encryption-keys/${k.id}`)).then(reload)
-                          }
-                        >
-                          Supprimer
                         </button>
+                        <RowMenu
+                          label={`Actions de ${k.name}`}
+                          items={[
+                            {
+                              label: "Supprimer…",
+                              danger: true,
+                              onSelect: () =>
+                                confirm({
+                                  title: `Supprimer le certificat ${k.name} ?`,
+                                  text: "Les collecteurs existants restent scellés avec lui : gardez sa clé privée ailleurs pour ouvrir leurs archives.",
+                                  action: "Supprimer le certificat",
+                                  danger: true,
+                                }, () => act.run(() => api.del(`/encryption-keys/${k.id}`)).then(reload)),
+                            },
+                          ]}
+                        />
                       </>
                     )}
                   </td>
@@ -387,6 +386,7 @@ function ArtifactDialog({ a, onClose, onDone }: { a?: CustomArtifact; onClose: (
 }
 
 function Artifacts() {
+  const confirm = useConfirm();
   const can = useCan();
   const { data, error, reload } = useLoad(() => api.get<CustomArtifact[]>("/custom-artifacts"), []);
   const [editing, setEditing] = useState<CustomArtifact | "new" | null>(null);
@@ -435,18 +435,23 @@ function Artifacts() {
                     {fmtDate(a.updated_at)}
                     <div className="muted">{a.created_by}</div>
                   </td>
-                  <td className="nowrap">
+                  <td className="row-actions">
                     {can("library.write") && (
                       <>
                         <button className="small" onClick={() => setEditing(a)}>
                           Modifier
-                        </button>{" "}
-                        <button
-                          className="small ghost danger"
-                          onClick={() => window.confirm(`Supprimer ${a.name} ?`) && act.run(() => api.del(`/custom-artifacts/${a.id}`)).then(reload)}
-                        >
-                          Supprimer
                         </button>
+                        <RowMenu
+                          label={`Actions de ${a.name}`}
+                          items={[
+                            {
+                              label: "Supprimer…",
+                              danger: true,
+                              onSelect: () =>
+                                confirm({ title: `Supprimer ${a.name} ?`, text: "L'artefact ne sera plus proposé dans le constructeur. Les collecteurs déjà générés le gardent.", action: "Supprimer l'artefact", danger: true }, () => act.run(() => api.del(`/custom-artifacts/${a.id}`)).then(reload)),
+                            },
+                          ]}
+                        />
                       </>
                     )}
                   </td>

@@ -162,7 +162,7 @@ Une pull request par étape.
 | 6 | Pistes de densité et choix de la période au glisser. Fait | Oui |
 | 7 | Palette ⌘K et reconnaissance des indicateurs. Fait | Non |
 | 8 | Liste des dossiers et Activité. Fait | Petite |
-| 9 | Autres écrans (collecteurs, sources, règles, utilisateurs) et remplacement des `window.confirm` restants | Non |
+| 9 | Autres écrans (collecteurs, sources, règles, utilisateurs) et remplacement des `window.confirm` restants. Fait | Non |
 | 10 | Membres et accès par dossier (ADR 0021, étape 3), page dédiée pour l'inventaire avant suppression | Oui |
 
 Les étapes 1 à 3 suffisent pour juger la direction en conditions réelles. Aucune n'ajoute de dépendance à l'application. L'étape 3 ajoute `@playwright/test`, pour les tests seulement.
@@ -180,5 +180,9 @@ Depuis l'étape 8, la liste des dossiers montre pour chacun ses règles critique
 - Les onglets « Mes dossiers » et « Tous » n'apparaissent qu'à qui peut voir des dossiers dont il n'est pas membre. Un tel dossier ne montre que son nom, et « Rejoindre ».
 - La recherche de la liste porte sur le nom, la référence, la description et les membres, pas sur les machines : la liste n'en reçoit que le nombre.
 - Sur un téléphone, Activité est dans le menu, avec la barre latérale.
+
+Depuis l'étape 9, aucune confirmation ne passe par `window.confirm` (il en restait 19). Une question s'ouvre dans un dialogue de l'application : son titre nomme ce qu'on touche, son texte dit ce qui disparaît, son bouton porte un verbe, et le focus part sur « Annuler » quand l'action retire quelque chose. Dans les écrans de la plateforme (collecteurs, bibliothèque, sources, règles, IOC, comptes, rôles), une ligne ne montre plus qu'un bouton ; le reste est dans son menu « … », « Supprimer » en dernier. La liste des sources, dont les boutons sortaient du panneau à 1440 px, tient à 1100 px.
+
+Ces écrans gardent leurs tableaux : ils servent à régler la plateforme, pas à trier sous pression, et la maquette ne les dessinait pas. Ni parcours au clavier ligne à ligne, ni filtres dans l'adresse.
 
 Écart avec la maquette : la recherche porte sur le message des événements, seul texte indexé, et non sur leurs champs. Une valeur qui n'apparaît que dans un champ n'est donc ni surlignée ni comptée, et l'écran le dit (« dans son message »).

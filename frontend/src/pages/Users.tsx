@@ -2,7 +2,8 @@ import { useState } from "react";
 import { api } from "../api";
 import { useAuth } from "../auth";
 import { AuditTable } from "../components/AuditTable";
-import { Empty, ErrorNote, Modal, fmtAgo, fmtDate, useAction, useLoad } from "../components/ui";
+import { RowMenu } from "../components/Menu";
+import { Empty, ErrorNote, Modal, fmtAgo, fmtDate, useAction, useConfirm, useLoad } from "../components/ui";
 import { TokensTable } from "../components/Tokens";
 import { ApiToken, AuthConfig, GroupRole, GroupRoles, Perm, PermissionDef, RoleDef, User } from "../types";
 
@@ -153,6 +154,7 @@ function RoleDialog({
 }
 
 function RolesPanel({ roles, reload }: { roles: RoleDef[]; reload: () => void }) {
+  const confirm = useConfirm();
   const { data: catalog, error } = useLoad(() => api.get<PermissionDef[]>("/permissions"), []);
   const [editing, setEditing] = useState<{ role?: RoleDef; copy?: RoleDef } | null>(null);
   const act = useAction();
@@ -201,23 +203,33 @@ function RolesPanel({ roles, reload }: { roles: RoleDef[]; reload: () => void })
                   </td>
                   <td>{r.users}</td>
                   <td>{r.memberships}</td>
-                  <td className="nowrap">
-                    <button className="small" disabled={!catalog} onClick={() => setEditing({ copy: r })}>
-                      Dupliquer
-                    </button>{" "}
-                    {!r.builtin && (
+                  <td className="row-actions">
+                    {r.builtin ? (
+                      <>
+                        <button className="small" disabled={!catalog} onClick={() => setEditing({ copy: r })}>
+                          Dupliquer
+                        </button>
+                        <span className="no-menu" />
+                      </>
+                    ) : (
                       <>
                         <button className="small" disabled={!catalog} onClick={() => setEditing({ role: r })}>
                           Modifier
-                        </button>{" "}
-                        <button
-                          className="small ghost danger"
-                          disabled={r.users + r.memberships > 0}
-                          title={r.users + r.memberships > 0 ? "Attribué à des comptes ou à des membres de dossier" : undefined}
-                          onClick={() => window.confirm(`Supprimer le rôle ${r.label} ?`) && act.run(() => api.del(`/roles/${r.name}`)).then(reload)}
-                        >
-                          Supprimer
                         </button>
+                        <RowMenu
+                          label={`Actions du rôle ${r.label}`}
+                          items={[
+                            !!catalog && { label: "Dupliquer…", onSelect: () => setEditing({ copy: r }) },
+                            "separator",
+                            {
+                              label: "Supprimer…",
+                              danger: true,
+                              disabled: r.users + r.memberships > 0 ? "Attribué à des comptes ou à des membres de dossier" : undefined,
+                              onSelect: () =>
+                                confirm({ title: `Supprimer le rôle ${r.label} ?`, text: "Personne ne le porte : aucun compte ne perd de droit.", action: "Supprimer le rôle", danger: true }, () => act.run(() => api.del(`/roles/${r.name}`)).then(reload)),
+                            },
+                          ]}
+                        />
                       </>
                     )}
                   </td>
@@ -301,6 +313,7 @@ function GroupDialog({ mapping, value, roles, onClose, onDone }: {
 
 /** Groups of Entra ID mapped to roles: who signs in, and with which role. */
 function GroupsPanel({ roles, label, onChange }: { roles: RoleDef[]; label: string; onChange: () => void }) {
+  const confirm = useConfirm();
   const { data, error, reload } = useLoad(() => api.get<GroupRoles>("/sso/groups"), []);
   const [editing, setEditing] = useState<{ mapping?: GroupRole; value?: string } | null>(null);
   const act = useAction();
@@ -371,22 +384,29 @@ function GroupsPanel({ roles, label, onChange }: { roles: RoleDef[]; label: stri
                   </td>
                   <td>{g.role_label}</td>
                   <td>{g.accounts}</td>
-                  <td className="nowrap">
+                  <td className="row-actions">
                     <button className="small" onClick={() => setEditing({ mapping: g })}>
                       Modifier
-                    </button>{" "}
-                    <button
-                      className="small ghost danger"
-                      onClick={() =>
-                        window.confirm(
-                          mappings.length === 1
-                            ? "Supprimer la dernière correspondance ? Tout compte du locataire pourra de nouveau se connecter, avec le rôle par défaut."
-                            : `Supprimer la correspondance ${g.label || g.value} ? Ses membres ne se connecteront plus, sauf par un autre groupe.`,
-                        ) && act.run(() => api.del(`/sso/groups/${g.id}`)).then(done)
-                      }
-                    >
-                      Supprimer
                     </button>
+                    <RowMenu
+                      label={`Actions de ${g.label || g.value}`}
+                      items={[
+                        {
+                          label: "Supprimer…",
+                          danger: true,
+                          onSelect: () =>
+                            confirm({
+                              title: mappings.length === 1 ? "Supprimer la dernière correspondance ?" : `Supprimer la correspondance ${g.label || g.value} ?`,
+                              text:
+                                mappings.length === 1
+                                  ? "Tout compte du locataire pourra de nouveau se connecter, avec le rôle par défaut."
+                                  : "Ses membres ne se connecteront plus, sauf par un autre groupe.",
+                              action: "Supprimer la correspondance",
+                              danger: true,
+                            }, () => act.run(() => api.del(`/sso/groups/${g.id}`)).then(done)),
+                        },
+                      ]}
+                    />
                   </td>
                 </tr>
               ))}
@@ -432,6 +452,7 @@ function GroupsPanel({ roles, label, onChange }: { roles: RoleDef[]; label: stri
 }
 
 export default function UsersPage() {
+  const confirm = useConfirm();
   const { user: me, can } = useAuth();
   const [editing, setEditing] = useState<User | "new" | null>(null);
   const [tab, setTab] = useState<"users" | "roles" | "groups" | "tokens" | "audit">("users");
@@ -503,22 +524,31 @@ export default function UsersPage() {
                   <td className="small">{[u.sso && "Entra ID", u.has_password && "mot de passe"].filter(Boolean).join(" + ") || "—"}</td>
                   <td>{u.disabled ? <span className="badge err">Désactivé</span> : <span className="badge ok">Actif</span>}</td>
                   <td className="small">{fmtAgo(u.last_login_at)}</td>
-                  <td className="nowrap">
+                  <td className="row-actions">
                     <button className="small" disabled={!roles.data} onClick={() => setEditing(u)}>
                       Modifier
-                    </button>{" "}
-                    {u.id !== me?.id && (
-                      <>
-                        <button className="small" onClick={() => act.run(() => api.patch(`/users/${u.id}`, { disabled: !u.disabled })).then(reload)}>
-                          {u.disabled ? "Réactiver" : "Désactiver"}
-                        </button>{" "}
-                        <button
-                          className="small ghost danger"
-                          onClick={() => window.confirm(`Supprimer ${u.username} ?`) && act.run(() => api.del(`/users/${u.id}`)).then(reload)}
-                        >
-                          Supprimer
-                        </button>
-                      </>
+                    </button>
+                    {u.id === me?.id ? (
+                      <span className="no-menu" />
+                    ) : (
+                      <RowMenu
+                        label={`Actions de ${u.username}`}
+                        items={[
+                          { label: u.disabled ? "Réactiver le compte" : "Désactiver le compte", onSelect: () => act.run(() => api.patch(`/users/${u.id}`, { disabled: !u.disabled })).then(reload) },
+                          "separator",
+                          {
+                            label: "Supprimer…",
+                            danger: true,
+                            onSelect: () =>
+                              confirm({
+                                title: `Supprimer le compte ${u.username} ?`,
+                                text: "Ses sessions et ses jetons d'API cessent, et il perd l'accès à ses dossiers. Pour seulement l'empêcher de se connecter, désactivez le compte.",
+                                action: "Supprimer le compte",
+                                danger: true,
+                              }, () => act.run(() => api.del(`/users/${u.id}`)).then(reload)),
+                          },
+                        ]}
+                      />
                     )}
                   </td>
                 </tr>

@@ -2,7 +2,8 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { useCan } from "../workspace";
-import { Empty, ErrorNote, Modal, engineLabel, fmtDate, useAction, useLoad } from "../components/ui";
+import { RowMenu } from "../components/Menu";
+import { Empty, ErrorNote, Modal, engineLabel, fmtDate, useAction, useConfirm, useLoad } from "../components/ui";
 import { SigmaImportResult, SigmaRule, SigmaRuleInfo } from "../types";
 
 const template = () => `title: Décrivez ce que la règle détecte
@@ -205,6 +206,7 @@ function ImportDialog({ onClose, onDone }: { onClose: () => void; onDone: () => 
 }
 
 export default function SigmaPage() {
+  const confirm = useConfirm();
   const can = useCan();
   const [editing, setEditing] = useState<SigmaRule | "new" | null>(null);
   const [importing, setImporting] = useState(false);
@@ -298,18 +300,28 @@ export default function SigmaPage() {
                           {fmtDate(r.updated_at)}
                           <div className="muted">{r.created_by}</div>
                         </td>
-                        <td className="nowrap">
+                        <td className="row-actions">
                           {can("library.write") && (
                             <>
                               <button className="small" onClick={() => setEditing(r)}>
                                 Modifier
-                              </button>{" "}
-                              <button
-                                className="small ghost danger"
-                                onClick={() => window.confirm(`Supprimer ${r.name} ?`) && act.run(() => api.del(`/sigma-rules/${r.id}`)).then(rules.reload)}
-                              >
-                                Supprimer
                               </button>
+                              <RowMenu
+                                label={`Actions de ${r.name}`}
+                                items={[
+                                  {
+                                    label: "Supprimer…",
+                                    danger: true,
+                                    onSelect: () =>
+                                      confirm({
+                                        title: `Supprimer ${r.name} ?`,
+                                        text: "Elle ne sera plus appliquée aux prochaines analyses.",
+                                        action: "Supprimer la règle",
+                                        danger: true,
+                                      }, () => act.run(() => api.del(`/sigma-rules/${r.id}`)).then(rules.reload)),
+                                  },
+                                ]}
+                              />
                             </>
                           )}
                         </td>

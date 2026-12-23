@@ -1,7 +1,8 @@
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
 import { useCan } from "../workspace";
-import { Empty, ErrorNote, Seal, Status, fmtDate, fmtSize, osLabel, useAction, useLoad } from "../components/ui";
+import { RowMenu } from "../components/Menu";
+import { Empty, ErrorNote, Seal, Status, fmtDate, fmtSize, osLabel, useAction, useConfirm, useLoad } from "../components/ui";
 import { Collector } from "../types";
 
 const busy = (s: string) => s === "queued" || s === "building";
@@ -157,6 +158,7 @@ sudo sh ${dir}/collect.sh /mnt/usb`}</pre>
 }
 
 export function CollectorDetail() {
+  const confirm = useConfirm();
   const { id } = useParams();
   const can = useCan();
   const nav = useNavigate();
@@ -193,31 +195,26 @@ export function CollectorDetail() {
               Télécharger
             </a>
           )}
-          {can("collectors.write", c.case_id) && c.tool === "velociraptor" && (
-            <a
-              className="btn"
-              href={`/api/collectors/${c.id}/velociraptor-export`}
-              download
-              title="Spec, VQL de notebook et artefacts pour un serveur Velociraptor (ZIP)"
-            >
-              Export serveur Velociraptor
-            </a>
-          )}
-          {can("collectors.write", c.case_id) && !busy(c.status) && (
-            <button onClick={() => act.run(() => api.post(`/collectors/${c.id}/rebuild`)).then(reload)}>
-              Regénérer avec les versions actuelles
-            </button>
-          )}
           {can("collectors.write", c.case_id) && (
-            <button
-              className="danger"
-              onClick={() =>
-                window.confirm("Supprimer définitivement ce collecteur ?") &&
-                act.run(() => api.del(`/collectors/${c.id}`)).then((d) => d !== undefined && nav("/collectors"))
-              }
-            >
-              Supprimer
-            </button>
+            <RowMenu
+              label="Actions du collecteur"
+              items={[
+                c.tool === "velociraptor" && { label: "Export pour un serveur Velociraptor (ZIP)", href: `/api/collectors/${c.id}/velociraptor-export`, download: true },
+                !busy(c.status) && { label: "Regénérer avec les versions actuelles", onSelect: () => act.run(() => api.post(`/collectors/${c.id}/rebuild`)).then(reload) },
+                "separator",
+                {
+                  label: "Supprimer le collecteur…",
+                  danger: true,
+                  onSelect: () =>
+                    confirm({
+                      title: `Supprimer ${c.name} ?`,
+                      text: "Le binaire et sa configuration sont effacés définitivement. Les collectes déjà importées restent dans leur dossier.",
+                      action: "Supprimer le collecteur",
+                      danger: true,
+                    }, () => act.run(() => api.del(`/collectors/${c.id}`)).then((d) => d !== undefined && nav("/collectors"))),
+                },
+              ]}
+            />
           )}
         </div>
       </div>
