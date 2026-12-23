@@ -191,6 +191,11 @@ func parseSSHD(msg string, f map[string]string) {
 // A second field of sudo's own inside what should be the command.
 var reSudoFieldInCommand = regexp.MustCompile(`COMMAND=| ; (?:TTY|PWD|USER|GROUP|TSID|ENV)=`)
 
+// A field of sudo's at the start of a text or after a separator.
+var reSudoField = regexp.MustCompile(`(?:^| ; ?)(?:TTY|PWD|USER|GROUP|TSID|ENV|COMMAND)=`)
+
+const sudoContinued = "(command continued)"
+
 // parseSudo splits "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ;
 // COMMAND=/bin/bash". USER is the target account (Sigma sudo rules),
 // sudo_user the account that ran sudo.
@@ -213,10 +218,28 @@ func parseSudo(msg string, f map[string]string) {
 	}
 	own := map[string]string{"sudo_user": strings.TrimSpace(who)}
 	ambiguous := false
+	// sudo cuts a long line in several, the next ones starting with this
+	// mark. What follows is normally the end of the command; when fields
+	// are there, the cut fell before them (a very long directory does
+	// it), and neither line can be read alone.
+	if tail, cont := strings.CutPrefix(strings.TrimSpace(rest), sudoContinued); cont {
+		tail = strings.TrimSpace(tail)
+		if !reSudoField.MatchString(tail) {
+			if _, set := f["command"]; !set {
+				f["command"] = tail
+			}
+			f["sudo_continued"] = "true"
+			if _, set := f["sudo_user"]; !set {
+				f["sudo_user"] = own["sudo_user"]
+			}
+			return
+		}
+		rest, ambiguous = tail, true
+	}
 	cmd := ""
 	if i := strings.Index(rest, "COMMAND="); i >= 0 {
 		cmd, rest = rest[i+len("COMMAND="):], rest[:i]
-		ambiguous = reSudoFieldInCommand.MatchString(cmd)
+		ambiguous = ambiguous || reSudoFieldInCommand.MatchString(cmd)
 	}
 	for _, part := range strings.Split(rest, " ; ") {
 		k, v, ok := strings.Cut(strings.TrimSpace(part), "=")

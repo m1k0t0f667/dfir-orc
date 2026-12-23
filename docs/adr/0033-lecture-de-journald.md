@@ -72,7 +72,10 @@ sous `log/` sont des journaux de type `journal`. Chaque entrée qui a un message
   façons, et rien ne dit laquelle est la bonne. Elle est marquée `sudo_ambiguous`, et
   une règle de la plateforme (`rules/sudo.yml`) la signale. `COMMAND` contient alors
   tout ce qui suit le premier `COMMAND=`, pour qu'une règle sur son contenu voie les
-  deux lectures ;
+  deux lectures. sudo coupe aussi une ligne trop longue en plusieurs, les suivantes
+  commençant par `(command continued)` : la suite d'une commande est gardée comme telle,
+  et une suite qui contient des champs (la coupure est tombée avant `USER=`) est lue et
+  marquée ambiguë ;
 - quand le nom que le programme se donne (`SYSLOG_IDENTIFIER`) n'est pas celui que le
   noyau lui connaît (`_COMM`), ce dernier est gardé dans `comm` : un `logger -t sshd` se
   voit ;

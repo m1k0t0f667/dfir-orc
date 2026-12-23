@@ -119,6 +119,16 @@ func TestSudoAmbiguous(t *testing.T) {
 	if _, marked := plain["sudo_ambiguous"]; marked || plain["user"] != "root" || plain["command"] != "/usr/bin/apt install vim" || plain["env"] != "LANG=C" {
 		t.Errorf("ligne ordinaire : %v", plain)
 	}
+	// A long command goes on in a second line, which is its end and nothing else.
+	cont := parse("alice : (command continued) --option /etc/shadow")
+	if cont["command"] != "--option /etc/shadow" || cont["sudo_continued"] != "true" || cont["sudo_ambiguous"] != "" || cont["sudo_user"] != "alice" {
+		t.Errorf("suite de commande : %v", cont)
+	}
+	// The cut fell before the account: the fields are read, and the line is marked.
+	split := parse("mallory : (command continued) USER=root ; COMMAND=/bin/sh")
+	if split["user"] != "root" || split["command"] != "/bin/sh" || split["sudo_ambiguous"] != "true" {
+		t.Errorf("ligne coupée avant USER : %v", split)
+	}
 	for name, msg := range map[string]string{
 		// A directory named to pass for the end of the line.
 		"répertoire": "mallory : TTY=pts/1 ; PWD=/tmp/x ; USER=nobody ; COMMAND=/bin/true ; USER=root ; COMMAND=/bin/sh",

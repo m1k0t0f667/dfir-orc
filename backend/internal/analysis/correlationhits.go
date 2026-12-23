@@ -1,6 +1,8 @@
 package analysis
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 	"time"
 
@@ -28,8 +30,10 @@ type hitStore struct {
 }
 
 const (
-	hitRawChars = 200
-	hitOverhead = 136 // the hit, its reduced event and the slice headers
+	hitRawChars   = 200
+	hitValueChars = 256
+	hitOverhead   = 136 // the hit, its reduced event and the slice headers
+	internCost    = 64  // a map entry
 )
 
 // correlationBudget is the memory the events kept for correlations may
@@ -60,27 +64,46 @@ func newHitStore(correlations []*sigma.Rule, bases int) *hitStore {
 
 // add records an event matched by a base rule.
 func (s *hitStore) add(r *sigma.Rule, ts time.Time, ev sigma.Event) {
-	raw := clip(ev.Raw(), hitRawChars)
-	cost := hitOverhead + len(raw) + 16*len(s.keys)
+	// Everything kept is a copy: a piece of the line, or of one of its
+	// fields, would keep the whole line in memory with it.
+	short := clip(ev.Raw(), hitRawChars)
+	cost := hitOverhead + len(short) + 16*len(s.keys)
+	vals := make([]string, len(s.keys))
+	fresh := make([]bool, len(s.keys))
+	for i, k := range s.keys {
+		v, _ := ev.Field(k)
+		if len(v) > hitValueChars {
+			// Cut, with a digest of the whole so that two long values
+			// that start alike stay two groups.
+			sum := sha256.Sum256([]byte(v))
+			v = clip(v, hitValueChars) + "#" + hex.EncodeToString(sum[:8])
+		}
+		// The values a correlation groups by repeat (an address, an
+		// account): one copy each, charged to the rule that brings it.
+		if in, ok := s.intern[v]; ok {
+			v = in
+		} else {
+			fresh[i] = true
+			cost += len(v) + internCost
+		}
+		vals[i] = v
+	}
 	if s.used[r]+cost > s.quota {
 		s.dropped[r]++
 		return
 	}
 	s.used[r] += cost
-	vals := make([]string, len(s.keys))
-	for i, k := range s.keys {
-		v, _ := ev.Field(k)
-		// The values a correlation groups by repeat (an address, an
-		// account): one copy each.
-		if in, ok := s.intern[v]; ok {
-			v = in
-		} else if len(s.intern) < 1_000_000 {
+	for i, v := range vals {
+		if fresh[i] {
+			if in, ok := s.intern[v]; ok { // twice in this event
+				vals[i] = in
+				continue
+			}
 			v = strings.Clone(v)
-			s.intern[v] = v
+			s.intern[v], vals[i] = v, v
 		}
-		vals[i] = v
 	}
-	s.hits = append(s.hits, sigma.Hit{Rule: r, TS: ts, Event: slimEvent{keys: s.keys, vals: vals, raw: raw}})
+	s.hits = append(s.hits, sigma.Hit{Rule: r, TS: ts, Event: slimEvent{keys: s.keys, vals: vals, raw: strings.Clone(short)}})
 }
 
 // slimEvent is what is kept of an event for the correlations.

@@ -232,7 +232,7 @@ func TestHitStore(t *testing.T) {
 	if len(s.keys) != 1 || s.keys[0] != "source_ip" {
 		t.Fatalf("champs gardés : %v", s.keys)
 	}
-	s.quota = 3 * (hitOverhead + 16 + 40)
+	s.quota = 3*(hitOverhead+16+40) + internCost + len("203.0.113.9") // three events and the address they share
 	at := time.Date(2026, 11, 20, 3, 0, 0, 0, time.UTC)
 	ev := linuxEvent{fields: map[string]string{"source_ip": "203.0.113.9", "user": "root", "message": "x"}, search: strings.Repeat("a", 40)}
 	for i := 0; i < 5; i++ {
@@ -249,6 +249,21 @@ func TestHitStore(t *testing.T) {
 	}
 	if _, ok := h.Field("user"); ok || h.Raw() != ev.search {
 		t.Errorf("événement réduit : %+v", h)
+	}
+
+	// A line of a megabyte with an address of a megabyte: what is kept is
+	// short, charged to the rule, and distinct from another long address.
+	s = newHitStore(rules.correlations, 1)
+	long := strings.Repeat("9", 1<<20)
+	s.add(base, at, linuxEvent{fields: map[string]string{"source_ip": long + "a"}, search: long})
+	s.add(base, at, linuxEvent{fields: map[string]string{"source_ip": long + "b"}, search: long})
+	a, _ := s.hits[0].Event.Field("source_ip")
+	b, _ := s.hits[1].Event.Field("source_ip")
+	if len(s.hits[0].Event.Raw()) > hitRawChars+4 || len(a) > hitValueChars+20 || a == b {
+		t.Errorf("valeurs gardées : %d et %d caractères, distinctes : %v", len(s.hits[0].Event.Raw()), len(a), a != b)
+	}
+	if s.used[base] < 2*(hitOverhead+hitRawChars+hitValueChars) || s.used[base] > 4<<10 {
+		t.Errorf("coût compté : %d", s.used[base])
 	}
 }
 
