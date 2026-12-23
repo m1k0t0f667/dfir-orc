@@ -26,6 +26,10 @@ cmdline). La timeline les montre ligne à ligne, sans lien de parenté.
     vivant à ce moment (gère la réutilisation des PID).
   - Un même processus vu par plusieurs sources (Sysmon et 4688, pslist et psscan) est
     fusionné : même machine, même PID, début à ±2 s, même image.
+  - Sur une image Linux, psscan ne donne pas d'heure de début et renvoie chaque fil
+    d'exécution sous le numéro de son processus : un processus que pslist connaît prend
+    l'heure de pslist, et les fils ne sont pas des nœuds de l'arbre. Sans cela chaque
+    processus apparaissait deux fois.
   - Un parent absent des journaux (lancé avant leur rotation) est **déduit**, avec son
     PID et, quand 4688 le donne, son image. Il est affiché comme tel.
 - Le résultat est calculé une fois, au moment de l'analyse, et stocké dans la table

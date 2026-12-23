@@ -76,3 +76,48 @@ func TestIntegrationProcesses(t *testing.T) {
 		t.Fatalf("%d server-child findings", n)
 	}
 }
+
+// A Linux image: psscan gives no start time and lists every thread.
+func TestIntegrationProcessesLinuxMemory(t *testing.T) {
+	ctx := context.Background()
+	m := casestest.New(t)
+	c := casestest.Case(t, m, "ptree-linux")
+	pool := c.DB
+	id := casestest.Collection(t, m, c, "srv-web01")
+	memRun := casestest.Int(t, pool, `INSERT INTO analysis_runs (collection_id, engine, status) VALUES ($1,'memory','done') RETURNING id`, id)
+	run := casestest.Int(t, pool, `INSERT INTO analysis_runs (collection_id, engine, status) VALUES ($1,'processes','running') RETURNING id`, id)
+	ev := func(art string, d map[string]any) {
+		d["image"] = "memory_dump/avml.lime"
+		raw, _ := json.Marshal(d)
+		casestest.Exec(t, pool, `INSERT INTO events (collection_id, run_id, artifact, message, data) VALUES ($1,$2,$3,'',$4)`, id, memRun, art, raw)
+	}
+	for _, p := range [][3]any{{1, 0, "systemd"}, {773, 1, "cron"}, {812, 1, "udisksd"}} {
+		ev(memArtifactProcesses, map[string]any{"PID": p[0], "TID": p[0], "PPID": p[1], "COMM": p[2], "CREATION TIME": "2026-11-30T08:00:00.095413+00:00"})
+		ev(memArtifactScan, map[string]any{"PID": p[0], "TID": p[0], "PPID": p[1], "COMM": p[2], "EXIT_STATE": "TASK_RUNNING"})
+	}
+	// Threads of udisksd, and a process only the scan finds (ended, or hidden).
+	ev(memArtifactScan, map[string]any{"PID": 812, "TID": 815, "PPID": 1, "COMM": "gmain", "EXIT_STATE": "TASK_RUNNING"})
+	ev(memArtifactScan, map[string]any{"PID": 812, "TID": 816, "PPID": 1, "COMM": "pool-udisksd", "EXIT_STATE": "TASK_RUNNING"})
+	ev(memArtifactScan, map[string]any{"PID": 950, "TID": 950, "PPID": 773, "COMM": "sh", "EXIT_STATE": "EXIT_DEAD"})
+
+	w := newFindingWriter(ctx, pool, id, run, EngineProcesses)
+	var log strings.Builder
+	stats, skip, err := runProcesses(ctx, pool, id, run, t.TempDir(), "srv-web01", w, &log)
+	if err != nil || skip != "" {
+		t.Fatalf("err=%v skip=%q log=%s", err, skip, log.String())
+	}
+	var names string
+	if err := pool.QueryRow(ctx, `SELECT string_agg(name || ':' || pid, ' ' ORDER BY pid) FROM processes WHERE run_id=$1`, run).Scan(&names); err != nil {
+		t.Fatal(err)
+	}
+	if names != "systemd:1 cron:773 udisksd:812 sh:950" {
+		t.Fatalf("processes %q, stats %v", names, stats)
+	}
+	// The process the scan alone finds hangs under its parent, and the others kept their start time.
+	if n := casestest.Int(t, pool, `SELECT count(*) FROM processes k JOIN processes p ON p.run_id=k.run_id AND p.node=k.parent_node WHERE k.run_id=$1 AND k.pid=950 AND p.pid=773`, run); n != 1 {
+		t.Fatal("scan-only process not linked to its parent")
+	}
+	if n := casestest.Int(t, pool, `SELECT count(*) FROM processes WHERE run_id=$1 AND started_at IS NOT NULL`, run); n != 3 {
+		t.Fatalf("%d processes with a start time", n)
+	}
+}

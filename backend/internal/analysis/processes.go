@@ -241,6 +241,13 @@ func memoryProcessRecords(ctx context.Context, db *pgxpool.Pool, collID int64, h
 	}
 	defer rows.Close()
 	n := 0
+	// What the list says of a process, for the scan that finds it again: the
+	// list comes first (ORDER BY artifact).
+	type listedProc struct {
+		key   string
+		start time.Time
+	}
+	listed := map[string]listedProc{}
 	for rows.Next() {
 		var art string
 		var raw []byte
@@ -255,6 +262,11 @@ func memoryProcessRecords(ctx context.Context, db *pgxpool.Pool, collID int64, h
 		if pid == 0 {
 			continue
 		}
+		// The scan of a Linux image returns every thread, under the number of
+		// its process and its own name: only the process itself is one.
+		if tid := memInt(m, "TID"); art == memArtifactScan && tid != 0 && tid != pid {
+			continue
+		}
 		r := proctree.Record{Source: proctree.SourceMemory, Host: host, PID: pid, PPID: memInt(m, "PPID"),
 			Image: firstNonEmpty(memStr(m, "ImageFileName"), memStr(m, "COMM")), CommandLine: cmdlines[pid]}
 		if t := parseTS(firstNonEmpty(memStr(m, "CreateTime"), memStr(m, "CREATION TIME"))); t != nil && t.Year() > 1971 {
@@ -264,8 +276,16 @@ func memoryProcessRecords(ctx context.Context, db *pgxpool.Pool, collID int64, h
 			r.End = *t
 		}
 		r.Ref = fmt.Sprintf("%s (%s)", art, memStr(m, "image"))
-		// pslist and psscan list the same processes: one record each.
+		// pslist and psscan list the same processes: one record each. The
+		// scan of a Linux image gives no start time: a process the list
+		// knows takes the one it gives there.
+		ident := fmt.Sprintf("%s|%d|%s", memStr(m, "image"), pid, strings.ToLower(r.Image))
 		r.Key = fmt.Sprintf("mem|%s|%d|%s|%s", memStr(m, "image"), pid, r.Start.Format(time.RFC3339), strings.ToLower(r.Image))
+		if l, ok := listed[ident]; art == memArtifactScan && ok && r.Start.IsZero() {
+			r.Key, r.Start = l.key, l.start
+		} else if art == memArtifactProcesses {
+			listed[ident] = listedProc{r.Key, r.Start}
+		}
 		if err := add(r); err != nil {
 			return n, err
 		}
