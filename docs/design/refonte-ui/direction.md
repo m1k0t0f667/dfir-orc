@@ -131,7 +131,7 @@ Sans animation, volontairement : palette, déplacement au clavier, sortie d'une 
 
 | Besoin | Pour | Remarque |
 |---|---|---|
-| Nombre d'événements par machine et par tranche de temps | Pistes de la timeline | L'index `events(collection_id, ts)` existe. À mesurer sur un gros dossier, peut-être à précalculer à l'import |
+| Nombre d'événements par machine et par tranche de temps | Pistes de la timeline | Fait à l'étape 6 ([ADR 0031](../../adr/0031-densite-de-la-timeline.md)) : calculé à la demande sur l'index `events(collection_id, ts)`, 0,55 s pour 6 millions d'événements. Pas de précalcul |
 | Annulation d'un tri groupé | `Z` | Fait à l'étape 4 ([ADR 0030](../../adr/0030-annulation-d-un-tri.md)) : le serveur garde l'état précédent de chaque détection et le rend |
 | Règles à traiter, machines, dernière activité par dossier | Liste des dossiers | L'API compte aujourd'hui des détections, pas des règles |
 | Membres et accès d'un dossier | Liste, « Accès et conservation » | [ADR 0021](../../adr/0021-cloisonnement-par-dossier-et-suppression.md), étape 3 |
@@ -149,7 +149,7 @@ Une pull request par étape.
 | 3 | Détections en deux panneaux, filtres dans l'URL, parcours au clavier, premiers tests de bout en bout du front | Non |
 | 4 | Raccourcis de tri, sélection multiple, annulation. Fait | Petite |
 | 5 | Timeline : lignes denses, surligner ou filtrer, silences, détail à côté, menu des valeurs. Fait | Non |
-| 6 | Pistes de densité et choix de la période au glisser | Oui |
+| 6 | Pistes de densité et choix de la période au glisser. Fait | Oui |
 | 7 | Palette ⌘K et reconnaissance des indicateurs | Non |
 | 8 | Liste des dossiers et Activité | Petite |
 | 9 | Autres écrans (collecteurs, sources, règles, utilisateurs) et remplacement des `window.confirm` restants | Non |
@@ -159,4 +159,6 @@ Les étapes 1 à 3 suffisent pour juger la direction en conditions réelles. Auc
 
 Depuis l'étape 4, un statut ou un analyste s'applique au clic ou à la touche, sans bouton « Appliquer » : trier une règle ne touche que les détections que la liste compte pour elle, et `Z` rend l'état précédent. Le message de tri reste dans le pied du panneau, avec « Annuler » ; la notification qui glisse du bas viendra avec Activité (étape 8).
 
-Depuis l'étape 5, la timeline du dossier et celle d'une collecte sont le même écran. La machine est écrite en chasse fixe, sans pastille de couleur : les pistes par machine viennent à l'étape 6. Une occurrence plus lointaine que ce que l'API laisse parcourir (10 000 événements fusionnés) s'atteint en resserrant la période autour d'elle. Écart avec la maquette : la recherche porte sur le message des événements, seul texte indexé, et non sur leurs champs. Une valeur qui n'apparaît que dans un champ n'est donc ni surlignée ni comptée, et l'écran le dit (« dans son message »).
+Depuis l'étape 5, la timeline du dossier et celle d'une collecte sont le même écran. La machine est écrite en chasse fixe, sans pastille de couleur : les pistes par machine viennent à l'étape 6. Une occurrence plus lointaine que ce que l'API laisse parcourir (10 000 événements fusionnés) s'atteint en resserrant la période autour d'elle. Depuis l'étape 6, une piste par machine montre l'activité de la période et ses détections critiques et élevées. Les pistes montrent toujours la période choisie : glisser dessus la resserre, « Élargir » la triple, « Toute l'étendue » la retire. La maquette gardait une étendue fixe et y posait une sélection ; sur un vrai dossier, dont les événements s'étalent sur des années, la sélection d'une heure n'aurait pas fait un pixel. Un clic mène au premier événement de l'instant pointé, et la piste de la machine courante porte le curseur de la liste.
+
+Écart avec la maquette : la recherche porte sur le message des événements, seul texte indexé, et non sur leurs champs. Une valeur qui n'apparaît que dans un champ n'est donc ni surlignée ni comptée, et l'écran le dit (« dans son message »).

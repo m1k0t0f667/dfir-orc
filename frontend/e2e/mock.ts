@@ -62,7 +62,7 @@ function seedFindings(): Finding[] {
   );
 }
 
-type MockEvent = { id: number; ts: string | null; artifact: string; message: string; data: unknown; collection_id: number; collection_name: string; hostname: string };
+export type MockEvent = { id: number; ts: string | null; artifact: string; message: string; data: unknown; collection_id: number; collection_name: string; hostname: string };
 
 /**
  * Events of the case: quiet stretches between bursts, more events than the
@@ -107,6 +107,8 @@ export interface Mock {
   findings: Finding[];
   cases: Case[];
   collections: Collection[];
+  /** Events of the first case, oldest first, those without a date last. */
+  events: MockEvent[];
   /** Bodies sent by the page, in order. */
   sent: { method: string; path: string; body: any }[];
   /** Milliseconds to hold the answer to a request. */
@@ -150,8 +152,8 @@ const builtin: Record<string, Perm[]> = { viewer, analyst, lead, admin };
 const utc = (v: string | null) => (!v ? "" : /Z$|[+-]\d\d:\d\d$/.test(v) ? v : `${v}${v.length === 10 ? "T00:00" : ""}Z`);
 
 export async function mockApi(page: Page, role: "admin" | "analyst" | "viewer" = "admin"): Promise<Mock> {
-  const mock: Mock = { findings: seedFindings(), cases: [], collections: [], sent: [], delay: () => 0, fail: () => false };
   const events = seedEvents();
+  const mock: Mock = { findings: seedFindings(), cases: [], collections: [], events, sent: [], delay: () => 0, fail: () => false };
   const MAX_DEPTH = 10000;
   const suppressions: any[] = [];
   const undos: { at: string; before: Finding[] | null }[] = [];
@@ -258,7 +260,7 @@ export async function mockApi(page: Page, role: "admin" | "analyst" | "viewer" =
         sources: { total: 14, updates_available: 2, errors: 0, not_installed: 0 },
         last_auto_update: "2026-12-15T06:00:00Z",
       };
-    const tl = path.match(/^\/(cases|collections)\/(\d+)\/(timeline|artifacts)$/);
+    const tl = path.match(/^\/(cases|collections)\/(\d+)\/(timeline\/density|timeline|artifacts)$/);
     if (tl) {
       // Same filters as eventFilters in backend/internal/api/casesearch.go.
       const one = tl[1] === "collections" ? Number(tl[2]) : Number(q.get("collection_id") ?? 0);
@@ -274,6 +276,44 @@ export async function mockApi(page: Page, role: "admin" | "analyst" | "viewer" =
       }
       const [arts, text] = [q.getAll("artifact"), (q.get("q") ?? "").trim().toLowerCase()];
       const [from, to] = [Date.parse(utc(q.get("from"))), Date.parse(utc(q.get("to")))];
+      if (tl[3] === "timeline/density") {
+        // As backend/internal/api/density.go: every machine of the scope, whatever the other filters.
+        const shown = collections.filter((c) => tl[1] === "cases" || c.id === Number(tl[2]));
+        const dated = mine.filter((e) => e.ts !== null).map((e) => ({ id: e.collection_id, t: Date.parse(e.ts!) }));
+        // With no period, what the events span, 1/200 of each machine left out at both ends.
+        const ends = shown.flatMap((c) => {
+          const ts = dated.filter((e) => e.id === c.id).map((e) => e.t);
+          const k = Math.floor(ts.length / 200);
+          return ts.length ? [[ts[k], ts[ts.length - 1 - k]]] : [];
+        });
+        if (!ends.length) return { from: null, to: null, buckets: 0, step_seconds: 0, hosts: shown.map((c) => ({ collection_id: c.id, collection_name: c.name, hostname: c.hostname, total: 0, counts: [], critical: [], high: [] })) };
+        const lo = isNaN(from) ? Math.min(...ends.map((e) => e[0])) : from;
+        let hi = isNaN(to) ? Math.max(...ends.map((e) => e[1])) : to;
+        if (hi <= lo) hi = lo + 3600e3;
+        const n = 120;
+        const step = Math.ceil((hi - lo) / n);
+        const slot = (t: number) => Math.min(Math.floor((t - lo) / step), n - 1);
+        return {
+          from: new Date(lo).toISOString(),
+          to: new Date(hi).toISOString(),
+          buckets: n,
+          step_seconds: step / 1000,
+          hosts: shown.map((c) => {
+            const counts = Array<number>(n).fill(0);
+            for (const e of dated) if (e.id === c.id && e.t >= lo && e.t <= hi) counts[slot(e.t)]++;
+            const marks = (sev: Severity) => [
+              ...new Set(
+                mock.findings
+                  .filter((f) => f.collection_id === c.id && f.severity === sev && ["new", "in_progress", "true_positive"].includes(f.triage_status) && f.ts)
+                  .map((f) => Date.parse(f.ts!))
+                  .filter((t) => t >= lo && t <= hi)
+                  .map(slot),
+              ),
+            ];
+            return { collection_id: c.id, collection_name: c.name, hostname: c.hostname, total: counts.reduce((a, b) => a + b, 0), counts, critical: marks("critical"), high: marks("high") };
+          }),
+        };
+      }
       const hit = mine.filter(
         (e) =>
           (!arts.length || arts.includes(e.artifact)) &&
