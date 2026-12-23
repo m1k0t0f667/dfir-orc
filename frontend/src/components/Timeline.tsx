@@ -113,11 +113,14 @@ export default function TimelinePanel({ scope, hosts, head }: { scope: TimelineS
   const [message, setMessage] = useState("");
   const lastIndex = useRef(0);
   // The event being reached once its page is loaded: by key, or the first one from a time on.
-  const want = useRef<{ key?: string; ts: number; tries: number } | null>(null);
+  // `scope` and `offset` name that page: the period is in the address and the page is not, so they
+  // do not change in the same render, and what is loaded in between is not where the event is.
+  const want = useRef<{ key?: string; ts: number; tries: number; scope: string; offset: number } | null>(null);
+  const due = (w: { scope: string; offset: number }) => w.scope === scopeKey && w.offset === offset;
   const locate = (items: Row[], w: { key?: string; ts: number }) =>
     w.key ? items.findIndex((e) => keyOf(e) === w.key) : items.findIndex((e) => !!e.ts && (desc ? Date.parse(e.ts) <= w.ts : Date.parse(e.ts) >= w.ts));
   // Read while rendering: the page that brings the event shows it current at once, not one frame later.
-  const wanted = fresh && want.current ? locate(rows, want.current) : -1;
+  const wanted = fresh && want.current && due(want.current) ? locate(rows, want.current) : -1;
   const found = wanted >= 0 ? wanted : rows.findIndex((e) => keyOf(e) === picked);
   const at = found >= 0 ? found : Math.min(picked === null ? 0 : lastIndex.current, rows.length - 1);
   useEffect(() => {
@@ -158,7 +161,7 @@ export default function TimelinePanel({ scope, hosts, head }: { scope: TimelineS
   const [seeking, setSeeking] = useState(false);
   const settle = (items: Row[], more: boolean) => {
     const w = want.current;
-    if (!w) return;
+    if (!w || !due(w)) return;
     const i = locate(items, w);
     if (i >= 0) {
       want.current = null;
@@ -167,14 +170,16 @@ export default function TimelinePanel({ scope, hosts, head }: { scope: TimelineS
     } else if (w.tries > 0 && more) {
       // Events of the same millisecond may have pushed it onto the next page.
       w.tries--;
-      turn(offset + limit, "stay");
+      w.offset = offset + limit;
+      turn(w.offset, "stay");
     } else want.current = null;
   };
   const latestSettle = useRef(settle);
   latestSettle.current = settle;
   useEffect(() => {
-    if (list.data) latestSettle.current(list.data.items, offset + limit < list.data.total);
-  }, [list.data]); // eslint-disable-line react-hooks/exhaustive-deps
+    // Not the rows of another page: they stay on screen while the one asked for loads.
+    if (list.data && fresh) latestSettle.current(list.data.items, offset + limit < list.data.total);
+  }, [list.data, fresh]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /**
    * Changes filters in the address. `stay` keeps the page and the row: the
@@ -213,8 +218,9 @@ export default function TimelinePanel({ scope, hosts, head }: { scope: TimelineS
       });
       if (live.current !== asked) return false;
       if (before.total_capped || before.total >= depth) continue;
-      want.current = { ...t, tries: 2 };
       const o = Math.floor(before.total / limit) * limit;
+      const period = margin === null ? [from, to] : desc ? [from, end] : [start, to];
+      want.current = { ...t, tries: 2, scope: JSON.stringify([url, host, art, ...period, undated]), offset: o };
       if (margin !== null) {
         patch(desc ? { to: end } : { from: start }, { offset: o, wanted: true });
         setMessage("Période resserrée autour de l'occurrence : la timeline ne se parcourt pas aussi loin d'un seul tenant.");
@@ -571,7 +577,7 @@ export default function TimelinePanel({ scope, hosts, head }: { scope: TimelineS
           )}
         </div>
         {list.data && (
-          <Pager total={Math.min(total, depth)} capped={list.data.total_capped || total > depth} offset={offset} limit={limit} onChange={turn} onLimit={pager.setLimit} loading={list.loading} />
+          <Pager total={Math.min(total, depth)} capped={list.data.total_capped || total > depth} offset={offset} limit={limit} onChange={turn} onLimit={(l) => { want.current = null; pager.setLimit(l); }} loading={list.loading} />
         )}
         <footer className="pane-foot">
           <span role="status" className="ellipsis" title={said || undefined}>
