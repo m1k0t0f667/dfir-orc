@@ -62,5 +62,7 @@ func (m *Manager) Audit(ctx context.Context, c *Case, action, target string, det
 		}
 	}
 	_, _ = c.DB.Exec(context.WithoutCancel(ctx), `INSERT INTO audit_log (user_id, action, target, details) VALUES ($1,$2,$3,$4)`, uid, action, target, full)
+	// The last activity of the case is one of its counters.
+	m.Touch(c.ID)
 	auth.Audit(ctx, m.DB, action, "", short)
 }

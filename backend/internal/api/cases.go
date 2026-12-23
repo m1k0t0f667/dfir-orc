@@ -25,6 +25,16 @@ type caseRow struct {
 	Collectors  int       `json:"collectors"`
 	Critical    int       `json:"critical"`
 	High        int       `json:"high"`
+	// Rules, as the list of findings shows them: with an open finding of that
+	// severity, and with a finding nobody has looked at.
+	CriticalRules int `json:"critical_rules"`
+	HighRules     int `json:"high_rules"`
+	ToTriage      int `json:"to_triage"`
+	Machines      int `json:"machines"`
+	// The last thing anybody, or an engine, did in the case.
+	LastActivity *time.Time `json:"last_activity"`
+	// User names of the members.
+	Members []string `json:"members"`
 	// The session user in this case: a holder of cases.admin also sees the
 	// cases they do not belong to, and can join them.
 	Member      bool     `json:"member"`
@@ -36,11 +46,40 @@ func (s *Server) caseRows(ctx context.Context, list []cases.Info) ([]caseRow, er
 	if err != nil {
 		return nil, err
 	}
+	var ids []int64
+	for _, i := range list {
+		if i.Member {
+			ids = append(ids, i.ID)
+		}
+	}
+	members := map[int64][]string{}
+	rows, err := s.DB.Query(ctx, `SELECT cm.case_id, u.username FROM case_members cm JOIN users u ON u.id = cm.user_id
+		WHERE cm.case_id = ANY($1) ORDER BY cm.case_id, u.username`, ids)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var id int64
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		members[id] = append(members[id], name)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	out := make([]caseRow, 0, len(list))
 	for _, i := range list {
 		v := stats[i.ID]
 		if !i.Member {
 			v = cases.Stats{} // the name only
+		}
+		who := members[i.ID]
+		if who == nil {
+			who = []string{}
 		}
 		perms := i.Permissions
 		if perms == nil {
@@ -48,7 +87,8 @@ func (s *Server) caseRows(ctx context.Context, list []cases.Info) ([]caseRow, er
 		}
 		out = append(out, caseRow{ID: i.ID, Name: i.Name, Description: i.Description, Status: i.Status, State: i.State, StateError: i.StateError,
 			CreatedBy: i.CreatedBy, CreatedAt: i.CreatedAt, Collections: v.Collections, Collectors: v.Collectors,
-			Critical: v.Severities["critical"], High: v.Severities["high"], Member: i.Member, Permissions: perms})
+			Critical: v.Severities["critical"], High: v.Severities["high"], CriticalRules: v.Rules["critical"], HighRules: v.Rules["high"],
+			ToTriage: v.ToTriage, Machines: v.Machines, LastActivity: v.LastActivity, Members: who, Member: i.Member, Permissions: perms})
 	}
 	return out, nil
 }

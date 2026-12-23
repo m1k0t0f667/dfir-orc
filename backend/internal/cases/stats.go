@@ -4,6 +4,7 @@ import (
 	"context"
 	"sort"
 	"sync"
+	"time"
 )
 
 // OpenFindings restricts a findings_triaged query to findings still open.
@@ -22,13 +23,28 @@ type Hit struct {
 
 const maxHits = 12
 
+// Waiting is a collection whose protected archives wait for their password.
+type Waiting struct {
+	CollectionID int64
+	Collection   string
+	Hostname     string
+	Archives     []string
+	Since        time.Time
+}
+
 // Stats are the counters of a case. They stay in memory: the control database
 // must not hold what they say about the evidence.
 type Stats struct {
 	Collections int
 	Collectors  int
+	Machines    int            // distinct host names; a collection without one counts for itself
 	Severities  map[string]int // open findings
+	Rules       map[string]int // rules with an open finding, by severity
+	ToTriage    int            // rules with a finding nobody has looked at
 	Top         []Hit          // critical and high
+	// The last thing anybody, or an engine, did in the case.
+	LastActivity *time.Time
+	Protected    []Waiting
 }
 
 type stats struct {
@@ -102,10 +118,37 @@ func (m *Manager) Stats(ctx context.Context, list []Info) (map[int64]Stats, erro
 }
 
 func readStats(ctx context.Context, c *Case) (Stats, error) {
-	v := Stats{Severities: map[string]int{}}
-	if err := c.DB.QueryRow(ctx, `SELECT (SELECT count(*) FROM collections WHERE deleting_at IS NULL), (SELECT count(*) FROM collectors WHERE deleting_at IS NULL),
-		(SELECT COALESCE(jsonb_object_agg(severity, n), '{}') FROM (SELECT severity, count(*) n FROM findings_triaged WHERE `+OpenFindings+` GROUP BY severity) s)`).
-		Scan(&v.Collections, &v.Collectors, &v.Severities); err != nil {
+	v := Stats{Severities: map[string]int{}, Rules: map[string]int{}}
+	// A rule is what the list of findings shows on one line: engine, title and severity.
+	if err := c.DB.QueryRow(ctx, `WITH open AS (SELECT engine, rule_title, severity, count(*) n, bool_or(triage_status = 'new') fresh
+			FROM findings_triaged WHERE `+OpenFindings+` GROUP BY 1, 2, 3)
+		SELECT (SELECT count(*) FROM collections WHERE deleting_at IS NULL), (SELECT count(*) FROM collectors WHERE deleting_at IS NULL),
+		(SELECT count(DISTINCT COALESCE(NULLIF(lower(hostname), ''), id::text)) FROM collections WHERE deleting_at IS NULL),
+		(SELECT COALESCE(jsonb_object_agg(severity, n), '{}') FROM (SELECT severity, sum(n) n FROM open GROUP BY severity) s),
+		(SELECT COALESCE(jsonb_object_agg(severity, n), '{}') FROM (SELECT severity, count(*) n FROM open GROUP BY severity) s),
+		(SELECT count(*) FROM open WHERE fresh),
+		(SELECT max(t) FROM (SELECT (SELECT created_at FROM audit_log ORDER BY id DESC LIMIT 1) t
+			UNION ALL SELECT max(COALESCE(finished_at, started_at, created_at)) FROM analysis_runs
+			UNION ALL SELECT max(created_at) FROM collections WHERE deleting_at IS NULL) x)`).
+		Scan(&v.Collections, &v.Collectors, &v.Machines, &v.Severities, &v.Rules, &v.ToTriage, &v.LastActivity); err != nil {
+		return v, err
+	}
+	waiting, err := c.DB.Query(ctx, `SELECT id, name, hostname, ARRAY(SELECT jsonb_array_elements_text(meta->'protected_archives')), created_at
+		FROM collections WHERE deleting_at IS NULL AND status = 'ready' AND jsonb_typeof(meta->'protected_archives') = 'array'
+			AND jsonb_array_length(meta->'protected_archives') > 0 ORDER BY created_at`)
+	if err != nil {
+		return v, err
+	}
+	for waiting.Next() {
+		var w Waiting
+		if err := waiting.Scan(&w.CollectionID, &w.Collection, &w.Hostname, &w.Archives, &w.Since); err != nil {
+			waiting.Close()
+			return v, err
+		}
+		v.Protected = append(v.Protected, w)
+	}
+	waiting.Close()
+	if err := waiting.Err(); err != nil {
 		return v, err
 	}
 	if v.Severities["critical"]+v.Severities["high"] == 0 {

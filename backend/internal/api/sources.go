@@ -301,8 +301,9 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if list == nil {
-		list = []jobs.Job{}
+	list, err = s.visibleJobs(r.Context(), list)
+	if err != nil {
+		return err
 	}
 	httpx.JSON(w, http.StatusOK, list)
 	return nil

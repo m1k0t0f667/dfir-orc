@@ -140,6 +140,7 @@ func (s *Service) AbandonUnlock(ctx context.Context, raw json.RawMessage, msg st
 	if c, err := s.collectionCase(ctx, p.CollectionID); err == nil && c != nil {
 		_, _ = c.DB.Exec(ctx, `UPDATE collections SET status='ready', meta=meta || jsonb_build_object('unlock_error', $2::text) WHERE id=$1`,
 			p.CollectionID, pgText(msg))
+		s.Cases.Touch(c.ID)
 	}
 }
 
@@ -204,6 +205,8 @@ func (s *Service) ingest(ctx context.Context, c *cases.Case, id int64) error {
 		WHERE id=$1`, id, det.Format, det.Hostname, det.OS, meta); err != nil {
 		return err
 	}
+	// Its machine, and the archives left aside for want of a password, are counted with the case.
+	s.Cases.Touch(c.ID)
 	_, err = s.Start(ctx, c, id, PrimaryEngines, uploadedBy)
 	return err
 }

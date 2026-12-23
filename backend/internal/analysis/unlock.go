@@ -173,6 +173,8 @@ func (s *Service) unlock(ctx context.Context, raw json.RawMessage, ex extractor)
 	if _, uerr := c.DB.Exec(context.WithoutCancel(ctx), `UPDATE collections SET status='ready', meta=$2 WHERE id=$1`, p.CollectionID, b); uerr != nil {
 		return uerr
 	}
+	// The archives that waited for a password are counted with the case.
+	s.Cases.Touch(c.ID)
 	if len(done) == 0 {
 		return nil // outcome shown on the collection; retrying would not help
 	}
