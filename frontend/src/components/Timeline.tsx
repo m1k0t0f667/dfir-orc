@@ -2,6 +2,7 @@ import { ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { CaseEvent } from "../types";
+import { Density, Lanes } from "./Density";
 import { Icon } from "./icons";
 import { Menu } from "./Menu";
 import { Fields, ValueActions } from "./Values";
@@ -91,6 +92,13 @@ export default function TimelinePanel({ scope, hosts, head }: { scope: TimelineS
     [scopeKey, q, filtering],
   );
   const arts = useLoad(() => api.get<Artifact[]>(url.replace(/timeline$/, "artifacts")), [url]);
+  // The tracks show the period chosen, or what the events span: they do not follow the other filters.
+  const [showLanes, setShowLanes] = useState(() => localStorage.getItem("timeline:lanes") !== "0");
+  const window_ = JSON.stringify([url, from, to]);
+  const density = useLoad(
+    () => (showLanes ? api.get<Density>(`${url}/density`, { from: toApi(from), to: toApi(to) }).then((d) => ({ ...d, key: window_ })) : Promise.resolve(null)),
+    [window_, showLanes],
+  );
 
   const rows = list.data?.items ?? [];
   const total = list.data?.total ?? 0;
@@ -295,6 +303,16 @@ export default function TimelinePanel({ scope, hosts, head }: { scope: TimelineS
 
   // ---- keyboard
   const search = useRef<HTMLInputElement>(null);
+  const toggleLanes = () => {
+    localStorage.setItem("timeline:lanes", showLanes ? "0" : "1");
+    setShowLanes(!showLanes);
+  };
+  /** Three times the period shown, around it: the way back after choosing too narrow a one. */
+  const widen = () => {
+    const [a, b] = [density.data?.from ? Date.parse(density.data.from) : NaN, density.data?.to ? Date.parse(density.data.to) : NaN];
+    if (isNaN(a) || isNaN(b)) return;
+    patch({ from: stamp(a - (b - a)), to: stamp(b + (b - a) + 999) });
+  };
   const toggleDetail = () => {
     localStorage.setItem("timeline:detail", showDetail ? "0" : "1");
     setShowDetail(!showDetail);
@@ -464,23 +482,49 @@ export default function TimelinePanel({ scope, hosts, head }: { scope: TimelineS
               →
             </span>
             <input type="datetime-local" step={1} value={to} min={from || undefined} onChange={(e) => patch({ to: e.target.value })} aria-label="Fin de la période (UTC)" title="Fin de la période (UTC)" />
+            {(from || to) && (
+              <>
+                <button className="ghost small" onClick={widen} disabled={!density.data?.from} title="Montre trois fois la période, autour d'elle">
+                  Élargir
+                </button>
+                <button className="ghost small" onClick={() => patch({ from: "", to: "" })} title="Retire la période : toute l'étendue des événements">
+                  Toute l'étendue
+                </button>
+              </>
+            )}
+            {/* Kept with the period, so that it never wraps onto a line of its own. */}
+            <Menu
+              label="Affichage de la timeline"
+              items={[
+                { label: "Plus récents d'abord", checked: desc, onSelect: () => patch({ order: desc ? "" : "desc" }) },
+                { label: "Événements sans date aussi", checked: undated, onSelect: () => patch({ undated: undated ? "" : "1" }) },
+                { label: "Activité par machine", checked: showLanes, onSelect: toggleLanes },
+                { label: "Détail à côté", checked: showDetail, onSelect: toggleDetail },
+              ]}
+            >
+              <Icon n="more" />
+            </Menu>
           </span>
-          <Menu
-            label="Affichage de la timeline"
-            items={[
-              { label: "Plus récents d'abord", checked: desc, onSelect: () => patch({ order: desc ? "" : "desc" }) },
-              { label: "Événements sans date aussi", checked: undated, onSelect: () => patch({ undated: undated ? "" : "1" }) },
-              { label: "Détail à côté", checked: showDetail, onSelect: toggleDetail },
-            ]}
-          >
-            <Icon n="more" />
-          </Menu>
           {filtered && (
             <button className="ghost" onClick={clear}>
               Effacer les filtres
             </button>
           )}
         </div>
+        {showLanes && (
+          <Lanes
+            data={density.data}
+            stale={density.data?.key !== window_}
+            error={density.error}
+            onRetry={density.reload}
+            expected={merged ? (hosts?.length ?? 1) : 1}
+            host={merged && host ? Number(host) : null}
+            onHost={merged ? (id) => patch({ host: id ? String(id) : "" }) : undefined}
+            cursor={cur?.ts ? { collection_id: cur.collection_id ?? scope.collectionId ?? 0, ts: Date.parse(cur.ts) } : null}
+            onPeriod={(a, b) => patch({ from: stamp(a), to: stamp(b) })}
+            onPoint={(ts) => void jump({ ts })}
+          />
+        )}
         <div className={`f-cols tl-cols${merged ? "" : " one-host"}`} aria-hidden="true">
           <span>Heure</span>
           {merged && <span>Machine</span>}

@@ -1020,6 +1020,155 @@ details[open] > summary {
 .tl-row.current .muted {
   color: var(--ink-2);
 }
+/* One track per machine: bars for the events, marks on top for the serious findings. */
+.lanes {
+  flex: none;
+  padding: 0 14px 4px;
+  --lane-label: 104px;
+}
+.lanes.is-loading .lanes-rows {
+  opacity: 0.55;
+}
+.lanes-rows {
+  position: relative;
+  max-height: 192px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.lane {
+  display: grid;
+  grid-template-columns: var(--lane-label) minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  height: 24px;
+}
+.lane > button,
+.lane > span {
+  display: flex;
+  justify-content: flex-start;
+  min-width: 0;
+  margin-left: -6px;
+  padding: 1px 6px;
+  font-size: 12px;
+  text-align: left;
+}
+.lane > button[aria-pressed="true"] {
+  background: var(--active);
+  color: var(--ink);
+}
+.lane.off {
+  opacity: 0.4;
+}
+.lane-track {
+  position: relative;
+  height: 24px;
+  border-bottom: 1px solid var(--line-2);
+}
+.lane-track svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.lane-track .bar {
+  fill: var(--ink-3);
+  opacity: 0.6;
+}
+.lane-track .crit {
+  fill: var(--sev-critical);
+}
+.lane-track .high {
+  fill: var(--sev-high);
+}
+.lane-cursor {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 1px;
+  background: var(--acc);
+  box-shadow: 0 0 0 0.5px var(--acc);
+  pointer-events: none;
+}
+/* Laid over every track: where a period is drawn. */
+.lanes-plot {
+  position: absolute;
+  inset: 0 0 0 calc(var(--lane-label) + 10px);
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+.lanes-brush {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-inline: 1px solid var(--acc);
+  background: var(--acc-bg);
+  opacity: 0.7;
+  pointer-events: none;
+}
+.lanes-hair {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 1px;
+  background: var(--ink-3);
+  pointer-events: none;
+}
+.lanes-tip {
+  position: absolute;
+  top: 0;
+  z-index: 2;
+  padding: 0 6px;
+  border-radius: var(--radius-xs);
+  background: var(--pop);
+  box-shadow: 0 0 0 1px var(--line-3);
+  color: var(--ink);
+  line-height: 16px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.lanes-tip[data-side="left"] {
+  transform: translateX(-100%);
+}
+.lanes-hair[hidden],
+.lanes-tip[hidden] {
+  display: none;
+}
+.lanes-axis {
+  display: grid;
+  grid-template-columns: var(--lane-label) minmax(0, 1fr);
+  gap: 10px;
+  height: 16px;
+  color: var(--ink-3);
+  font-size: 11px;
+}
+.lanes-axis > div {
+  position: relative;
+  container-type: inline-size;
+}
+/* Five dates do not fit a narrow scale: keep the ends and the middle. */
+@container (max-width: 520px) {
+  .lanes-axis > div > span:nth-of-type(2),
+  .lanes-axis > div > span:nth-of-type(4) {
+    display: none;
+  }
+}
+.lanes-axis > div > span {
+  position: absolute;
+  top: 2px;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+.lanes-axis > div > span[data-edge="start"] {
+  transform: none;
+}
+.lanes-axis > div > span[data-edge="end"] {
+  transform: translateX(-100%);
+}
+.lanes-note {
+  margin: 0 0 6px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.lanes.skeleton {
+  margin: 0 14px 4px;
+  padding: 0;
+}
 /* A silence between two events: as telling as the events themselves. */
 .tl-gap {
   display: flex;

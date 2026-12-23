@@ -28,6 +28,7 @@ npm run e2e -- --ui               # les mêmes, pas à pas
 | `src/components/FindingDetail.tsx` | Preuve, et formulaire de tri : statut et analyste s'appliquent au clic |
 | `src/components/Suppressions.tsx` | Règles masquées |
 | `src/components/Timeline.tsx` | Timeline d'un dossier ou d'une collecte : lignes, jours, silences, recherche qui surligne ou filtre, détail |
+| `src/components/Density.tsx` | Pistes d'activité par machine au-dessus de la timeline : barres, détections graves, choix de la période au glisser |
 | `src/components/Values.tsx` | Champs d'une preuve, et menu d'une valeur : pivoter, surligner, ajouter aux IOC, copier |
 | `src/components/Deletions.tsx` | Suppression définitive d'un dossier, suivi et procès-verbal ([ADR 0021](../docs/adr/0021-cloisonnement-par-dossier-et-suppression.md)) |
 | `src/pages/` | Un fichier par écran |
@@ -97,6 +98,8 @@ Le même composant sert au dossier (machines fusionnées, colonne « Machine »)
 
 **Jours et silences.** Un titre par jour, en UTC. Entre deux événements séparés de plus de 30 minutes, une ligne dit la durée du silence, « pour ces filtres » quand un texte ou un artefact restreint la liste. Les deux se calculent sur les lignes de la page ; la requête ramène l'événement qui précède la page pour ne pas manquer un silence entre deux pages.
 
+**Pistes.** Au-dessus de la liste, une piste par machine : une barre par tranche de la période (120 tranches, hauteur en racine carrée du nombre d'événements, à l'échelle de la machine), et par-dessus les tranches qui portent une détection ouverte critique ou élevée. Les pistes montrent la période de l'adresse, ou sans période l'étendue utile des événements ([ADR 0031](../docs/adr/0031-densite-de-la-timeline.md)) ; elles ne suivent ni le texte ni l'artefact. Glisser choisit une période, à la seconde. Un clic mène au premier événement de l'instant pointé. Le nom d'une machine ne garde que ses événements. « Élargir » triple la période autour d'elle, « Toute l'étendue » la retire. Le trait bleu est l'événement courant de la liste. Au clavier, la période se saisit dans ses deux champs. Le menu « … » replie les pistes, et le choix est gardé : la requête n'est alors pas faite.
+
 **Valeurs.** Chaque valeur d'une preuve (champs d'un événement, d'une détection, cible) est un bouton qui ouvre un menu : pivoter dans le dossier, surligner dans la timeline, ajouter aux IOC du dossier (droit `iocs.write` ; relance la recherche des IOC sur les collectes), copier. `ValueActions` dit au menu dans quel dossier il se trouve et où écrire ce qu'il a fait.
 
 ## Tests de bout en bout
@@ -106,6 +109,7 @@ Le même composant sert au dossier (machines fusionnées, colonne « Machine »)
 | Fichier | Couvre |
 |---|---|
 | `findings.spec.ts` | Densité, clavier, filtres, surlignage, tri d'une règle, d'une détection ou d'une sélection, touches de tri, annulation, masquage, états vide et erreur, réponse en retard |
+| `density.spec.ts` | Pistes par machine, marques des détections, curseur, période au glisser, élargir, clic vers un instant, choix d'une machine, collecte, repli, erreur |
 | `timeline.spec.ts` | Densité, jours et silences, surligner et filtrer, `N` d'une page à l'autre et au-delà de la profondeur, filtres dans l'adresse, menu des valeurs, `T` et `P` depuis une détection, collecte, rôle lecteur, erreur, écran étroit |
 | `deletion.spec.ts` | Nom exact exigé, suppression incomplète et relance, procès-verbal, orphelins, droits |
 | `shell.spec.ts` | Dossier courant, menus et dialogues au clavier, rôle lecteur, téléphone |
