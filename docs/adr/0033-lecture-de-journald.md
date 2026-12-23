@@ -59,9 +59,20 @@ sous `log/` sont des journaux de type `journal`. Chaque entrée qui a un message
   un texte que n'importe quel programme peut écrire sous le nom `sudo` : il ne remplace
   jamais un champ posé par journald (`uid`, `unit`, `exe`, `pid`…), ni, dans un journal
   texte, la machine et le processus de l'en-tête syslog ;
-- les règles de corrélation gardent en mémoire les événements qu'elles comptent, jusqu'à
-  500 000 (journaux texte compris) ; au-delà, le compte rendu dit combien n'ont pas été
-  comptés ;
+- les règles de corrélation gardent en mémoire les événements qu'elles comptent. Un
+  journal dédoublonne ses champs : un petit fichier peut porter des millions d'entrées,
+  comme un journal texte compressé. Chaque événement gardé est donc réduit à ce qu'une
+  corrélation lit (les champs de regroupement et le début de la ligne), dans un budget de
+  512 Mio, soit environ deux millions d'échecs de connexion, partagé à parts égales entre
+  les règles de base pour qu'un flot sur l'une ne prive pas les autres. Une règle qui
+  dépasse sa part n'est plus enregistrée, et une détection « Corrélation incomplète » le
+  dit avec les autres détections (journaux texte compris) ;
+- sudo écrit ses champs dans un ordre fixe mais n'échappe ni le répertoire courant ni la
+  commande : une ligne où `USER=` ou `COMMAND=` apparaît deux fois se lit de deux
+  façons, et rien ne dit laquelle est la bonne. Elle est marquée `sudo_ambiguous`, et
+  une règle de la plateforme (`rules/sudo.yml`) la signale. `COMMAND` contient alors
+  tout ce qui suit le premier `COMMAND=`, pour qu'une règle sur son contenu voie les
+  deux lectures ;
 - quand le nom que le programme se donne (`SYSLOG_IDENTIFIER`) n'est pas celui que le
   noyau lui connaît (`_COMM`), ce dernier est gardé dans `comm` : un `logger -t sshd` se
   voit ;

@@ -188,32 +188,51 @@ func parseSSHD(msg string, f map[string]string) {
 	}
 }
 
+// A second field of sudo's own inside what should be the command.
+var reSudoFieldInCommand = regexp.MustCompile(`COMMAND=| ; (?:TTY|PWD|USER|GROUP|TSID|ENV)=`)
+
 // parseSudo splits "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ;
 // COMMAND=/bin/bash". USER is the target account (Sigma sudo rules),
-// sudo_user the account that ran sudo. The message is whatever a program
-// chose to log under the name sudo: its keys never replace a field set
-// before it was read (host, pid, and for journald the fields journald
-// itself filled in). Among the keys of the message, the last one wins:
-// sudo writes USER after PWD, so that a directory named to look like
-// "USER=…" does not pass for the account.
+// sudo_user the account that ran sudo.
+//
+// The message is whatever a program chose to log under the name sudo: its
+// keys never replace a field set before it was read (host, pid, and for
+// journald the fields journald itself filled in).
+//
+// sudo writes its fields in a fixed order but escapes neither the current
+// directory nor the command. "PWD=/tmp/x ; USER=nobody ; COMMAND=/bin/true
+// ; USER=root ; COMMAND=/bin/sh" is either a strange directory or strange
+// arguments, and nothing in the line tells which. The line is then marked
+// sudo_ambiguous, which a platform rule reports (rules/sudo.yml): COMMAND
+// holds everything from the first "COMMAND=" on, so that a rule on its
+// content still sees both readings, and USER is the last one before it.
 func parseSudo(msg string, f map[string]string) {
 	who, rest, ok := strings.Cut(msg, " : ")
 	if !ok {
 		return
 	}
 	own := map[string]string{"sudo_user": strings.TrimSpace(who)}
+	ambiguous := false
 	cmd := ""
 	if i := strings.Index(rest, "COMMAND="); i >= 0 {
 		cmd, rest = rest[i+len("COMMAND="):], rest[:i]
+		ambiguous = reSudoFieldInCommand.MatchString(cmd)
 	}
 	for _, part := range strings.Split(rest, " ; ") {
 		k, v, ok := strings.Cut(strings.TrimSpace(part), "=")
 		if ok && k != "" && !strings.Contains(k, " ") {
-			own[strings.ToLower(k)] = strings.TrimSpace(strings.TrimSuffix(v, ";"))
+			k = strings.ToLower(k)
+			if _, twice := own[k]; twice {
+				ambiguous = true
+			}
+			own[k] = strings.TrimSpace(strings.TrimSuffix(v, ";"))
 		}
 	}
 	if cmd != "" {
 		own["command"] = strings.TrimSpace(cmd)
+	}
+	if ambiguous {
+		own["sudo_ambiguous"] = "true"
 	}
 	for k, v := range own {
 		if _, set := f[k]; !set {

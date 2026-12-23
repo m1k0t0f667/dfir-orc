@@ -100,9 +100,40 @@ func TestSudoKeepsHeaderFields(t *testing.T) {
 		t.Fatal("ligne non reconnue")
 	}
 	for k, v := range map[string]string{"host": "srv-web01", "pid": "2340", "program": "sudo", "user": "root",
-		"command": "/usr/bin/bash", "sudo_user": "deploy", "pwd": "/tmp/x"} {
+		"command": "/usr/bin/bash", "sudo_user": "deploy", "pwd": "/tmp/x", "sudo_ambiguous": "true"} {
 		if ev.Fields[k] != v {
 			t.Errorf("%s = %q, attendu %q", k, ev.Fields[k], v)
+		}
+	}
+}
+
+// sudo escapes neither the directory nor the command: a line that holds a
+// field twice can be read two ways, and is marked rather than trusted.
+func TestSudoAmbiguous(t *testing.T) {
+	parse := func(msg string) map[string]string {
+		f := map[string]string{}
+		parseSudo(msg, f)
+		return f
+	}
+	plain := parse("alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; ENV=LANG=C ; COMMAND=/usr/bin/apt install vim")
+	if _, marked := plain["sudo_ambiguous"]; marked || plain["user"] != "root" || plain["command"] != "/usr/bin/apt install vim" || plain["env"] != "LANG=C" {
+		t.Errorf("ligne ordinaire : %v", plain)
+	}
+	for name, msg := range map[string]string{
+		// A directory named to pass for the end of the line.
+		"répertoire": "mallory : TTY=pts/1 ; PWD=/tmp/x ; USER=nobody ; COMMAND=/bin/true ; USER=root ; COMMAND=/bin/sh",
+		// The same text given as arguments.
+		"arguments":    "mallory : TTY=pts/1 ; PWD=/tmp ; USER=root ; COMMAND=/bin/echo ; USER=nobody ; COMMAND=/bin/true",
+		"env":          "mallory : TTY=pts/1 ; PWD=/tmp ; USER=root ; ENV=X=1 ; USER=nobody ; COMMAND=/bin/sh",
+		"deux COMMAND": "mallory : TTY=pts/1 ; PWD=/tmp ; USER=root ; COMMAND=/usr/bin/env COMMAND=x /bin/sh",
+	} {
+		f := parse(msg)
+		if f["sudo_ambiguous"] != "true" {
+			t.Errorf("%s : non marquée, %v", name, f)
+		}
+		// Whatever the reading, a rule on the content of the command sees /bin/sh.
+		if name != "arguments" && !strings.Contains(f["command"], "/bin/sh") {
+			t.Errorf("%s : commande %q", name, f["command"])
 		}
 	}
 }

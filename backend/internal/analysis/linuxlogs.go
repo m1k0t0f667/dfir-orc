@@ -128,10 +128,6 @@ func auditInTimeline(typ string) bool {
 	return auditTimelineTypes[typ] || strings.HasPrefix(typ, "ANOM_")
 }
 
-// maxCorrelationHits bounds the events kept for the correlation rules
-// (about a kilobyte each).
-const maxCorrelationHits = 500_000
-
 // linuxFileOrder reads the most valuable logs first: the timeline has a
 // global row limit that a large messages file could otherwise exhaust. The
 // journal comes last: its entries are compared with the text lines already
@@ -174,8 +170,8 @@ func runLinuxLogsWith(ctx context.Context, load func() (*linuxRuleSet, error), d
 	}
 	sort.SliceStable(files, func(i, j int) bool { return linuxFileOrder[files[i].Kind] < linuxFileOrder[files[j].Kind] })
 
+	hits := newHitStore(rules.correlations, len(rules.correlated))
 	var (
-		hits        []sigma.Hit
 		perRule     = map[*sigma.Rule]int{}
 		capped      = map[string]int{}
 		levels      = map[string]int{}
@@ -193,8 +189,6 @@ func runLinuxLogsWith(ctx context.Context, load func() (*linuxRuleSet, error), d
 		unreadable = 0
 		incomplete = 0
 		hasJournal = false
-		// Events matching a correlated rule beyond maxCorrelationHits.
-		hitsDropped = 0
 	)
 	for _, lf := range files {
 		hasJournal = hasJournal || lf.Kind == linuxlogs.KindJournal
@@ -216,13 +210,7 @@ func runLinuxLogsWith(ctx context.Context, load func() (*linuxRuleSet, error), d
 					}
 					matched = true
 					if rules.correlated[r] && ts != nil {
-						// Kept in memory until the end: a log of millions of
-						// identical failures must not take the worker down.
-						if len(hits) < maxCorrelationHits {
-							hits = append(hits, sigma.Hit{Rule: r, TS: *ts, Event: le})
-						} else {
-							hitsDropped++
-						}
+						hits.add(r, *ts, le)
 					}
 					if rules.suppressed[r] {
 						continue
@@ -318,7 +306,7 @@ func runLinuxLogsWith(ctx context.Context, load func() (*linuxRuleSet, error), d
 	}
 
 	for _, c := range rules.correlations {
-		for _, m := range c.Correlate(hits) {
+		for _, m := range c.Correlate(hits.hits) {
 			sev := normSeverity(c.Level)
 			levels[sev]++
 			nFindings++
@@ -327,7 +315,7 @@ func runLinuxLogsWith(ctx context.Context, load func() (*linuxRuleSet, error), d
 				if i >= 20 {
 					break
 				}
-				evs = append(evs, map[string]any{"rule": h.Rule.Title, "ts": h.TS, "raw": h.Event.(linuxEvent).search})
+				evs = append(evs, map[string]any{"rule": h.Rule.Title, "ts": h.TS, "raw": h.Event.Raw()})
 			}
 			data, _ := json.Marshal(map[string]any{"rule": ruleMeta(c), "window_start": m.Start, "window_end": m.End,
 				"group": m.Group, "events": evs})
@@ -340,8 +328,20 @@ func runLinuxLogsWith(ctx context.Context, load func() (*linuxRuleSet, error), d
 			}
 		}
 	}
-	if hitsDropped > 0 {
-		fmt.Fprintf(log, "corrélations calculées sur les %d premiers événements concernés ; %d autres n'ont pas été comptés\n", maxCorrelationHits, hitsDropped)
+	// A correlation computed on part of its events may have missed what
+	// came after: said with the detections, not only in the log.
+	hitsDropped := 0
+	for r, n := range hits.dropped {
+		hitsDropped += n
+		levels["medium"]++
+		nFindings++
+		fmt.Fprintf(log, "règle « %s » : %d événements non comptés par les corrélations (mémoire)\n", r.Title, n)
+		data, _ := json.Marshal(map[string]any{"rule": ruleMeta(r), "not_counted": n,
+			"note": "Trop d'événements pour être tous gardés en mémoire : les corrélations qui s'appuient sur cette règle n'ont compté que les premiers lus."})
+		if err := findings.add(Finding{Severity: "medium", RuleTitle: "Corrélation incomplète : " + r.Title, RuleID: "dfirlab:correlation-incomplete",
+			Host: host, Target: fmt.Sprintf("%d événements non comptés", n), Data: data}); err != nil {
+			return nil, "", err
+		}
 	}
 	for title, n := range capped {
 		fmt.Fprintf(log, "règle « %s » : %d détections supplémentaires non enregistrées (plafond %d)\n", title, n, maxFindingsPerRule)
