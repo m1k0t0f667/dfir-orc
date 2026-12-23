@@ -2,17 +2,16 @@ import { useEffect, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import FindingsPanel from "../components/Findings";
+import TimelinePanel from "../components/Timeline";
 import { Icon } from "../components/icons";
 import { Menu, MenuItem } from "../components/Menu";
 import { Pane, PaneHead } from "../components/Shell";
 import { CaseSelect } from "../components/CaseSelect";
 import {
-  Drawer,
   Empty,
   ErrorNote,
   JsonView,
   Modal,
-  Pager,
   Seal,
   SevBadge,
   SevBar,
@@ -23,9 +22,8 @@ import {
   osLabel,
   useAction,
   useLoad,
-  usePager,
 } from "../components/ui";
-import { Collection, Run, SEVERITIES, TimelineEvent } from "../types";
+import { Collection, Run, SEVERITIES } from "../types";
 import { formatLabel } from "./Collections";
 import CollectionReportView from "./CollectionReport";
 import HttpRequests from "./HttpRequests";
@@ -341,136 +339,6 @@ function Summary({ c, reload }: { c: Collection; reload: () => void }) {
   );
 }
 
-function Timeline({ c }: { c: Collection }) {
-  const [q, setQ] = useState("");
-  const [query, setQuery] = useState("");
-  const [artifact, setArtifact] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [dated, setDated] = useState(true);
-  const [order, setOrder] = useState<"asc" | "desc">("asc");
-  const [open, setOpen] = useState<TimelineEvent | null>(null);
-  const pager = usePager("timeline", 200, [c.id, query, artifact, from, to, dated, order]);
-  const { offset, limit } = pager;
-  const arts = useLoad(
-    () => api.get<{ artifact: string; count: number; dated: number }[]>(`/collections/${c.id}/artifacts`),
-    [c.id],
-  );
-  const list = useLoad(
-    () =>
-      api.get<{ total: number; total_capped: boolean; items: TimelineEvent[] }>(`/collections/${c.id}/timeline`, {
-        q: query,
-        artifact: artifact ? [artifact] : undefined,
-        from,
-        to,
-        dated: dated ? "1" : "",
-        order,
-        limit,
-        offset,
-      }),
-    [c.id, query, artifact, from, to, dated, order, offset, limit],
-  );
-  if (c.events === 0 && !c.active_runs)
-    return (
-      <section className="panel">
-        <Empty title="Timeline vide">Aucun résultat d'artefact exploitable n'a été trouvé dans cette collecte.</Empty>
-      </section>
-    );
-  return (
-    <section className="panel">
-      <div className="toolbar">
-        <select value={artifact} onChange={(e) => setArtifact(e.target.value)} style={{ maxWidth: 340 }}>
-          <option value="">Tous les artefacts ({arts.data?.length ?? 0})</option>
-          {arts.data?.map((a) => (
-            <option key={a.artifact} value={a.artifact}>
-              {a.artifact} ({a.count.toLocaleString("fr-FR")})
-            </option>
-          ))}
-        </select>
-        <label className="field small" style={{ flexDirection: "row", alignItems: "center", fontWeight: 400 }}>
-          Du
-          <input type="datetime-local" value={from} onChange={(e) => setFrom(e.target.value)} />
-        </label>
-        <label className="field small" style={{ flexDirection: "row", alignItems: "center", fontWeight: 400 }}>
-          au
-          <input type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} />
-        </label>
-        <label className="check small">
-          <input type="checkbox" checked={dated} onChange={(e) => setDated(e.target.checked)} />
-          Événements datés uniquement
-        </label>
-        <button className="small" onClick={() => setOrder(order === "asc" ? "desc" : "asc")}>
-          {order === "asc" ? "Plus anciens d'abord" : "Plus récents d'abord"}
-        </button>
-        <form
-          className="row grow"
-          onSubmit={(e) => {
-            e.preventDefault();
-            setQuery(q);
-          }}
-        >
-          <input className="grow" placeholder="Rechercher dans les événements" value={q} onChange={(e) => setQ(e.target.value)} />
-          <button>Rechercher</button>
-        </form>
-      </div>
-      <ErrorNote error={list.error} />
-      {list.data && list.data.items.length > 0 && (
-        <Pager compact total={list.data.total} capped={list.data.total_capped} offset={offset} limit={limit} onChange={pager.go} loading={list.loading} />
-      )}
-      {list.data && list.data.items.length === 0 ? (
-        <Empty title="Aucun événement pour ces filtres" />
-      ) : (
-        <div ref={pager.anchor} className={`table-wrap${list.loading ? " is-loading" : ""}`}>
-          <table>
-            <thead>
-              <tr>
-                <th>Horodatage (UTC)</th>
-                <th>Artefact</th>
-                <th>Événement</th>
-              </tr>
-            </thead>
-            <tbody>
-              {list.data?.items.map((e) => (
-                <tr key={e.id} className={`clickable${open?.id === e.id ? " selected" : ""}`} onClick={() => setOpen(e)}>
-                  <td className="nowrap small mono">{e.ts ? e.ts.replace("T", " ").replace("Z", "") : "—"}</td>
-                  <td className="small" style={{ maxWidth: 260, overflowWrap: "anywhere" }}>
-                    {e.artifact}
-                  </td>
-                  <td className="small" style={{ overflowWrap: "anywhere" }}>
-                    {e.message}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {list.data && (
-        <Pager
-          total={list.data.total}
-          capped={list.data.total_capped}
-          offset={offset}
-          limit={limit}
-          onChange={pager.go}
-          onLimit={pager.setLimit}
-          loading={list.loading}
-        />
-      )}
-      {open && (
-        <Drawer title={<h2 style={{ overflowWrap: "anywhere" }}>{open.artifact}</h2>} onClose={() => setOpen(null)}>
-          <div className="stack">
-            <dl className="facts">
-              <dt>Horodatage</dt>
-              <dd>{fmtDate(open.ts)}</dd>
-            </dl>
-            <JsonView value={open.data} />
-          </div>
-        </Drawer>
-      )}
-    </section>
-  );
-}
-
 function Files({ c }: { c: Collection }) {
   const can = useCan();
   const [path, setPath] = useState("");
@@ -662,6 +530,19 @@ export default function CollectionDetail() {
         }
       />
     );
+  if (tab === "timeline" && (c.events > 0 || c.active_runs > 0))
+    return (
+      <TimelinePanel
+        key={c.id}
+        scope={{ collectionId: c.id, caseId: c.case_id }}
+        head={
+          <>
+            {head}
+            <ErrorNote error={act.error} />
+          </>
+        }
+      />
+    );
   return (
     <Pane head={head} flush={tab !== "summary"}>
       <ErrorNote error={act.error} />
@@ -673,7 +554,7 @@ export default function CollectionDetail() {
       {c.status !== "failed" && c.error && <div className="notice warn">{c.error}</div>}
       {tab === "summary" && <Summary c={c} reload={reload} />}
       {tab === "report" && (c.status === "ready" ? <CollectionReportView c={c} /> : <Empty title="Bilan disponible une fois la collecte extraite" />)}
-      {tab === "timeline" && <Timeline c={c} />}
+      {tab === "timeline" && <Empty title="Timeline vide">Aucun résultat d'artefact exploitable n'a été trouvé dans cette collecte.</Empty>}
       {tab === "processes" && <Processes key={params.get("node") ?? ""} c={c} node={params.get("node") ? Number(params.get("node")) : undefined} />}
       {tab === "http" && <HttpRequests c={c} />}
       {tab === "files" && <Files c={c} />}

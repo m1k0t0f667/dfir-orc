@@ -64,7 +64,7 @@ test("les filtres sont dans l'adresse et survivent à un changement de vue", asy
   await expect(page).toHaveURL(/engine=hayabusa/);
   const side = page.getByRole("navigation", { name: "Navigation principale" });
   await side.getByRole("link", { name: "Timeline" }).click();
-  await expect(page.getByText("Aucun événement pour ces filtres")).toBeVisible();
+  await expect(page.getByRole("listbox", { name: "Événements" }).getByRole("option")).toHaveCount(200);
   await side.getByRole("link", { name: "Détections" }).click();
   await expect(rows(page)).toHaveCount(2);
   await expect(page.getByLabel("Moteur")).toHaveValue("hayabusa");

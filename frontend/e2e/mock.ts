@@ -62,6 +62,47 @@ function seedFindings(): Finding[] {
   );
 }
 
+type MockEvent = { id: number; ts: string | null; artifact: string; message: string; data: unknown; collection_id: number; collection_name: string; hostname: string };
+
+/**
+ * Events of the case: quiet stretches between bursts, more events than the
+ * merged timeline can be paged through, and five that carry the attacker's
+ * address, the last one beyond that depth.
+ */
+function seedEvents(): MockEvent[] {
+  const NOISE: [string, (i: number) => string, (i: number) => object][] = [
+    ["EVTX Security", (i) => `4624 Ouverture de session réseau de MORVAN\\svc_sauvegarde depuis 192.0.2.${i % 200}`, (i) => ({ EventID: 4624, LogonType: 3, IpAddress: `192.0.2.${i % 200}`, TargetUserName: "svc_sauvegarde" })],
+    ["NTFS $MFT", (i) => `Fichier modifié C:\\Windows\\Temp\\tmp${i}.dat`, (i) => ({ path: `C:\\Windows\\Temp\\tmp${i}.dat`, size: 4096 + i })],
+    ["Prefetch", (i) => `Exécution de SVCHOST.EXE (${(i % 40) + 1} lancements)`, (i) => ({ executable: "SVCHOST.EXE", run_count: (i % 40) + 1 })],
+  ];
+  // [start, seconds between events, how many]
+  const BURSTS: [string, number, number][] = [
+    ["2026-12-03T20:00:00Z", 5, 600],
+    ["2026-12-03T21:40:00Z", 2, 1500],
+    ["2026-12-03T23:42:00Z", 10, 280],
+    ["2026-12-04T00:30:00Z", 1, 9000],
+  ];
+  const STORY: [string, number, string, string, object][] = [
+    ["2026-12-03T21:44:03Z", 0, "IIS W3SVC1", "POST /intranet/uploads/img_0412.aspx 200 depuis 203.0.113.47", { c_ip: "203.0.113.47", cs_method: "POST", cs_uri_stem: "/intranet/uploads/img_0412.aspx", sc_status: 200, cs_host: "intranet.ateliers-morvan.example" }],
+    ["2026-12-03T21:47:12Z", 0, "IIS W3SVC1", "GET /intranet/uploads/img_0412.aspx?c=whoami 200 depuis 203.0.113.47", { c_ip: "203.0.113.47", cs_method: "GET", cs_uri_stem: "/intranet/uploads/img_0412.aspx", sc_status: 200 }],
+    ["2026-12-03T22:03:19Z", 0, "EVTX Sysmon", "3 Connexion sortante de powershell.exe vers 203.0.113.47:443", { EventID: 3, Image: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", DestinationIp: "203.0.113.47", DestinationPort: 443 }],
+    ["2026-12-04T02:20:17Z", 4, "auth.log", "sshd : session ouverte pour root depuis 203.0.113.47", { process: "sshd", user: "root", src: "203.0.113.47" }],
+    ["2026-12-04T02:55:00Z", 3, "EVTX Sysmon", "3 Connexion sortante de rclone.exe vers 203.0.113.47:443", { EventID: 3, Image: "C:\\ProgramData\\svc\\rclone.exe", DestinationIp: "203.0.113.47", DestinationPort: 443 }],
+  ];
+  const out: Omit<MockEvent, "id">[] = [];
+  const on = (h: number) => ({ collection_id: 11 + h, collection_name: `${HOSTS[h]}_2026-12-04`, hostname: HOSTS[h] });
+  let n = 0;
+  for (const [start, step, count] of BURSTS)
+    for (let i = 0; i < count; i++, n++) {
+      const [artifact, message, data] = NOISE[n % NOISE.length];
+      // Half a second off the story, so that no two events share an instant.
+      out.push({ ts: new Date(Date.parse(start) + i * step * 1000 + 500).toISOString(), artifact, message: message(n), data: data(n), ...on(n % 4) });
+    }
+  for (const [ts, h, artifact, message, data] of STORY) out.push({ ts: new Date(ts).toISOString(), artifact, message, data, ...on(h) });
+  out.push({ ts: null, artifact: "Autoruns", message: "Service MajCompta sans date d'installation", data: { name: "MajCompta" }, ...on(1) });
+  return out.sort((a, b) => (a.ts ?? "9").localeCompare(b.ts ?? "9")).map((e, i) => ({ id: i + 1, ...e }));
+}
+
 export interface Mock {
   findings: Finding[];
   cases: Case[];
@@ -105,8 +146,13 @@ const admin: Perm[] = [
 const lead: Perm[] = [...analyst, "case.members", "case.audit", "case.delete"];
 const builtin: Record<string, Perm[]> = { viewer, analyst, lead, admin };
 
+/** A time as the page sends it: without a zone it is UTC, as the API reads it. */
+const utc = (v: string | null) => (!v ? "" : /Z$|[+-]\d\d:\d\d$/.test(v) ? v : `${v}${v.length === 10 ? "T00:00" : ""}Z`);
+
 export async function mockApi(page: Page, role: "admin" | "analyst" | "viewer" = "admin"): Promise<Mock> {
   const mock: Mock = { findings: seedFindings(), cases: [], collections: [], sent: [], delay: () => 0, fail: () => false };
+  const events = seedEvents();
+  const MAX_DEPTH = 10000;
   const suppressions: any[] = [];
   const undos: { at: string; before: Finding[] | null }[] = [];
   const tokens: any[] = [];
@@ -212,7 +258,38 @@ export async function mockApi(page: Page, role: "admin" | "analyst" | "viewer" =
         sources: { total: 14, updates_available: 2, errors: 0, not_installed: 0 },
         last_auto_update: "2026-12-15T06:00:00Z",
       };
-    if (path.endsWith("/timeline")) return { total: 0, total_capped: false, max_depth: 10000, items: [] };
+    const tl = path.match(/^\/(cases|collections)\/(\d+)\/(timeline|artifacts)$/);
+    if (tl) {
+      // Same filters as eventFilters in backend/internal/api/casesearch.go.
+      const one = tl[1] === "collections" ? Number(tl[2]) : Number(q.get("collection_id") ?? 0);
+      const mine = events.filter((e) => (tl[1] === "cases" ? tl[2] === "1" : true) && (!one || e.collection_id === one));
+      if (tl[3] === "artifacts") {
+        const by = new Map<string, { artifact: string; count: number; hosts: number; dated: number }>();
+        for (const e of mine) {
+          const a = by.get(e.artifact) ?? { artifact: e.artifact, count: 0, hosts: 1, dated: 0 };
+          a.count++;
+          by.set(e.artifact, a);
+        }
+        return [...by.values()].sort((a, b) => a.artifact.localeCompare(b.artifact));
+      }
+      const [arts, text] = [q.getAll("artifact"), (q.get("q") ?? "").trim().toLowerCase()];
+      const [from, to] = [Date.parse(utc(q.get("from"))), Date.parse(utc(q.get("to")))];
+      const hit = mine.filter(
+        (e) =>
+          (!arts.length || arts.includes(e.artifact)) &&
+          (!text || e.message.toLowerCase().includes(text)) &&
+          (isNaN(from) || (e.ts !== null && Date.parse(e.ts) >= from)) &&
+          (isNaN(to) || (e.ts !== null && Date.parse(e.ts) <= to)) &&
+          (q.get("dated") !== "1" || e.ts !== null),
+      );
+      if (q.get("order") === "desc") hit.sort((a, b) => (a.ts === null ? 1 : b.ts === null ? -1 : b.ts.localeCompare(a.ts) || b.id - a.id));
+      const [limit, offset] = [Number(q.get("limit") ?? 200), Number(q.get("offset") ?? 0)];
+      if (tl[1] === "collections") return { total: hit.length, total_capped: false, items: hit.slice(offset, offset + limit).map(({ id, ts, artifact, message, data }) => ({ id, ts, artifact, message, data })) };
+      // The merged timeline is not read past its depth: the last page is cut short, the next one refused.
+      if (offset >= MAX_DEPTH) return undefined;
+      return { total: hit.length, total_capped: false, max_depth: MAX_DEPTH, items: hit.slice(offset, Math.min(offset + limit, MAX_DEPTH)) };
+    }
+    if (path === "/iocs" && method === "POST") return { id: 1, type: /^[\d.]+$/.test(body.value) ? "ip" : "string", value: body.value };
     if (path.endsWith("/findings/summary")) {
       const groups = new Map<string, RuleSummary>();
       const hosts = new Map<string, Set<number>>();
