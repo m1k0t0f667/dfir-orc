@@ -36,11 +36,14 @@ sans dépendre de systemd.
   preuve perdue. Un fichier qui n'est pas un journal est signalé et laissé de côté, sans
   faire échouer l'analyse des autres journaux.
 - Un journal vient d'une machine que l'attaquant a tenue. Il peut être construit pour
-  épuiser celui qui le lit, avec des milliers d'entrées qui pointent toutes vers le même
-  gros champ compressé. Les petits champs sont lus une fois et gardés en mémoire ; les
-  gros sont relus à chaque fois, dans la limite d'un volume de travail par fichier (huit
-  fois sa taille, plus 64 Mio). Au-delà, la lecture s'arrête et le fichier est signalé
-  comme anormal. Une entrée de plus de 1024 champs, la limite de systemd, est écartée.
+  épuiser celui qui le lit, avec des milliers d'entrées qui pointent vers de gros champs
+  compressés. Les petits champs sont lus une fois et gardés en mémoire, comme les seize
+  derniers gros ; les autres gros champs sont relus à chaque fois, dans la limite d'un
+  volume de travail par fichier (huit fois sa taille, plus 64 Mio). Au-delà, les gros
+  champs ne sont plus lus et sont comptés, mais toutes les entrées restent lues avec
+  leurs autres champs : abandonner le fichier permettrait à son auteur de cacher la
+  suite. Le fichier est signalé comme lu en partie. Une entrée de plus de 1024 champs,
+  la limite de systemd, est écartée.
 
 **Dans le moteur.** Les fichiers `*.journal` et `*.journal~` d'un répertoire `journal`
 sous `log/` sont des journaux de type `journal`. Chaque entrée qui a un message devient un
@@ -56,6 +59,9 @@ sous `log/` sont des journaux de type `journal`. Chaque entrée qui a un message
   un texte que n'importe quel programme peut écrire sous le nom `sudo` : il ne remplace
   jamais un champ posé par journald (`uid`, `unit`, `exe`, `pid`…), ni, dans un journal
   texte, la machine et le processus de l'en-tête syslog ;
+- les règles de corrélation gardent en mémoire les événements qu'elles comptent, jusqu'à
+  500 000 (journaux texte compris) ; au-delà, le compte rendu dit combien n'ont pas été
+  comptés ;
 - quand le nom que le programme se donne (`SYSLOG_IDENTIFIER`) n'est pas celui que le
   noyau lui connaît (`_COMM`), ce dernier est gardé dans `comm` : un `logger -t sshd` se
   voit ;

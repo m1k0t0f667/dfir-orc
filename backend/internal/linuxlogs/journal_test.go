@@ -91,15 +91,16 @@ func TestJournalEvent(t *testing.T) {
 }
 
 // The same holds for a text log: host and process come from the syslog
-// header, not from the text after it.
+// header, not from the text after it. Of two USER keys, the one sudo wrote
+// last is the account: the first may be part of a directory name.
 func TestSudoKeepsHeaderFields(t *testing.T) {
-	ev := ParseSyslog("2026-11-30T08:15:41+00:00 srv-web01 sudo[2340]:   deploy : HOST=autre ; PID=1 ; PROGRAM=sshd ; USER=root ; COMMAND=/usr/bin/bash",
+	ev := ParseSyslog("2026-11-30T08:15:41+00:00 srv-web01 sudo[2340]:   deploy : HOST=autre ; PID=1 ; PROGRAM=sshd ; PWD=/tmp/x ; USER=nobody ; USER=root ; COMMAND=/usr/bin/bash",
 		time.UTC, "UTC", time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
 	if ev == nil {
 		t.Fatal("ligne non reconnue")
 	}
 	for k, v := range map[string]string{"host": "srv-web01", "pid": "2340", "program": "sudo", "user": "root",
-		"command": "/usr/bin/bash", "sudo_user": "deploy"} {
+		"command": "/usr/bin/bash", "sudo_user": "deploy", "pwd": "/tmp/x"} {
 		if ev.Fields[k] != v {
 			t.Errorf("%s = %q, attendu %q", k, ev.Fields[k], v)
 		}

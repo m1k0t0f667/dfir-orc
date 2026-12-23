@@ -128,6 +128,10 @@ func auditInTimeline(typ string) bool {
 	return auditTimelineTypes[typ] || strings.HasPrefix(typ, "ANOM_")
 }
 
+// maxCorrelationHits bounds the events kept for the correlation rules
+// (about a kilobyte each).
+const maxCorrelationHits = 500_000
+
 // linuxFileOrder reads the most valuable logs first: the timeline has a
 // global row limit that a large messages file could otherwise exhaust. The
 // journal comes last: its entries are compared with the text lines already
@@ -189,6 +193,8 @@ func runLinuxLogsWith(ctx context.Context, load func() (*linuxRuleSet, error), d
 		unreadable = 0
 		incomplete = 0
 		hasJournal = false
+		// Events matching a correlated rule beyond maxCorrelationHits.
+		hitsDropped = 0
 	)
 	for _, lf := range files {
 		hasJournal = hasJournal || lf.Kind == linuxlogs.KindJournal
@@ -210,7 +216,13 @@ func runLinuxLogsWith(ctx context.Context, load func() (*linuxRuleSet, error), d
 					}
 					matched = true
 					if rules.correlated[r] && ts != nil {
-						hits = append(hits, sigma.Hit{Rule: r, TS: *ts, Event: le})
+						// Kept in memory until the end: a log of millions of
+						// identical failures must not take the worker down.
+						if len(hits) < maxCorrelationHits {
+							hits = append(hits, sigma.Hit{Rule: r, TS: *ts, Event: le})
+						} else {
+							hitsDropped++
+						}
 					}
 					if rules.suppressed[r] {
 						continue
@@ -273,7 +285,7 @@ func runLinuxLogsWith(ctx context.Context, load func() (*linuxRuleSet, error), d
 			if st.BadEntries > 0 || st.Stopped != "" {
 				fmt.Fprintf(log, "  fichier abîmé : %d entrées illisibles ; %s\n", st.BadEntries, firstNonEmpty(st.Stopped, "lu jusqu'au bout"))
 			}
-			if read := uint64(st.Entries + st.BadEntries); st.Stopped != "" || read < st.Declared {
+			if read := uint64(st.Entries + st.BadEntries); st.Stopped != "" || read < st.Declared || st.Undecoded[journald.OverBudget] > 0 {
 				// Entries the file should hold were not read: say so where
 				// the analyst looks, not only in the log.
 				incomplete++
@@ -328,6 +340,9 @@ func runLinuxLogsWith(ctx context.Context, load func() (*linuxRuleSet, error), d
 			}
 		}
 	}
+	if hitsDropped > 0 {
+		fmt.Fprintf(log, "corrélations calculées sur les %d premiers événements concernés ; %d autres n'ont pas été comptés\n", maxCorrelationHits, hitsDropped)
+	}
 	for title, n := range capped {
 		fmt.Fprintf(log, "règle « %s » : %d détections supplémentaires non enregistrées (plafond %d)\n", title, n, maxFindingsPerRule)
 	}
@@ -353,6 +368,7 @@ func runLinuxLogsWith(ctx context.Context, load func() (*linuxRuleSet, error), d
 		"journal_undecoded":  undecoded,
 		"journal_unreadable": unreadable,
 		"journal_incomplete": incomplete,
+		"correlation_capped": hitsDropped,
 	}, "", nil
 }
 

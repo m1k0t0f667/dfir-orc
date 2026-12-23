@@ -201,8 +201,8 @@ func TestReadDamaged(t *testing.T) {
 	}
 }
 
-// A journal built to make its reader decompress the same large field over
-// and over is given up, and said to be abnormal.
+// A journal built to make its reader decompress large fields over and over
+// loses those fields, and says so; its entries are all still read.
 func TestReadWorkBudget(t *testing.T) {
 	path := fixture(t, "zstd-compact")
 	factor, floor := workBudgetFactor, workBudgetFloor
@@ -213,12 +213,16 @@ func TestReadWorkBudget(t *testing.T) {
 	if es, st := readAll(t, path); len(es) != 22 || st.Stopped != "" {
 		t.Fatalf("%d entrées, %+v", len(es), st)
 	}
-	// With room for the short fields only, reading stops at the entry that
-	// carries the 128 KiB message.
-	workBudgetFloor = 16 << 10
+	// Without room for the two compressed messages, they are left out;
+	// the entries that carry them keep their other fields, and the entry
+	// that follows is whole.
+	workBudgetFloor = 1 << 10
 	es, st := readAll(t, path)
-	if len(es) != 20 || !strings.Contains(st.Stopped, "journal anormal") {
-		t.Errorf("%d entrées, %+v", len(es), st)
+	if len(es) != 22 || st.Stopped != "" || st.Undecoded[OverBudget] != 2 {
+		t.Fatalf("%d entrées, %+v", len(es), st)
+	}
+	if _, has := es[20].Fields["MESSAGE"]; has || es[20].Fields["_PID"] != "2500" || es[21].Fields["MESSAGE"] != "Disconnected from user deploy 203.0.113.45 port 50150" {
+		t.Errorf("entrées 21 et 22 : %v, %v", es[20].Fields, es[21].Fields["MESSAGE"])
 	}
 }
 

@@ -55,15 +55,22 @@ const (
 )
 
 // A journal is evidence taken from a machine an attacker controlled: it may
-// be built to exhaust whoever reads it, with entries that all point to the
-// same large compressed field. Small fields are read once and remembered;
-// the large ones are read again each time, within a budget for the whole
-// file. A journal written by journald stays far below it: a large field
+// be built to exhaust whoever reads it, with entries that all point to large
+// compressed fields. Small fields are read once and remembered, as are the
+// last few large ones; the other large ones are read again each time,
+// within a budget for the whole file. Over budget, large fields are left
+// out and counted, and every entry is still delivered with its other
+// fields: giving up on the file would let its author hide what follows. A
+// journal written by journald stays far below the budget: a large field
 // belongs to one entry.
 var (
 	workBudgetFactor int64 = 8 // times the size of the file
 	workBudgetFloor  int64 = 64 << 20
 )
+
+// OverBudget is the reason, in Stats.Undecoded, of large fields left out
+// because the file asked for more work than a journal should.
+const OverBudget = "budget de lecture dépassé : journal anormal"
 
 // ErrNotJournal is returned for a file that does not start with the
 // journal signature.
@@ -96,7 +103,7 @@ type Stats struct {
 	// BadEntries counts entries dropped because they did not hold together.
 	BadEntries int
 	// Undecoded counts fields left out, by reason ("xz", "lz4", "zstd",
-	// "trop volumineux", "illisible").
+	// "trop volumineux", "illisible", OverBudget).
 	Undecoded map[string]int
 	// Truncated counts fields cut at MaxValue.
 	Truncated int
@@ -110,6 +117,13 @@ type field struct {
 	truncated   bool
 }
 
+type largeField struct {
+	off uint64
+	fl  field
+}
+
+const maxLargeFields = 16
+
 type reader struct {
 	f       io.ReaderAt
 	size    int64
@@ -117,8 +131,10 @@ type reader struct {
 	win     window
 	cache   map[uint64]field
 	cached  int
+	// large remembers the last large fields, which the cache leaves out.
+	large []largeField
 	// work counts the bytes read and decompressed for fields; over budget
-	// the file is not read further.
+	// large fields are no longer read.
 	work, budget int64
 	zr           *zstd.Decoder
 	st           *Stats
@@ -211,10 +227,6 @@ func read(ctx context.Context, f io.ReaderAt, size int64, fn func(*Entry) error)
 			if err != nil {
 				return st, err
 			}
-			if r.work > r.budget {
-				st.Stopped = fmt.Sprintf("champs volumineux relus sans fin à l'offset %d : journal anormal", off)
-				break
-			}
 			if e == nil {
 				st.BadEntries++
 			} else {
@@ -259,7 +271,7 @@ func (r *reader) entry(off int64, size uint64) (*Entry, error) {
 		BootID:    hex.EncodeToString(b[40:56]),
 		Fields:    make(map[string]string, n),
 	}
-	for i := uint64(0); i < n && r.work <= r.budget; i++ {
+	for i := uint64(0); i < n; i++ {
 		p := b[entryItemsOffset+i*itemSize:]
 		var doff uint64
 		if r.compact {
@@ -293,6 +305,11 @@ func (r *reader) data(off uint64) (field, bool, error) {
 	if fl, hit := r.cache[off]; hit {
 		return fl, fl.name != "", nil
 	}
+	for i := range r.large {
+		if r.large[i].off == off {
+			return r.large[i].fl, true, nil
+		}
+	}
 	fl, reason, err := r.readData(off)
 	if err != nil {
 		return field{}, false, err
@@ -307,6 +324,11 @@ func (r *reader) data(off uint64) (field, bool, error) {
 		}
 		r.cache[off] = fl
 		r.cached += cost + 48
+	} else {
+		if len(r.large) >= maxLargeFields {
+			r.large = r.large[1:]
+		}
+		r.large = append(r.large, largeField{off, fl})
 	}
 	return fl, reason == "", nil
 }
@@ -329,6 +351,9 @@ func (r *reader) readData(off uint64) (field, string, error) {
 	}
 	n := size - payloadOff
 	flags := h[1] & (flagXZ | flagLZ4 | flagZSTD)
+	if (flags != 0 || n > cacheMaxPerKey) && r.work > r.budget {
+		return field{}, OverBudget, nil
+	}
 	truncated := false
 	switch {
 	case flags == 0 && n > MaxValue+256:

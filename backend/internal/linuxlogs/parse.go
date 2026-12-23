@@ -191,16 +191,17 @@ func parseSSHD(msg string, f map[string]string) {
 // parseSudo splits "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ;
 // COMMAND=/bin/bash". USER is the target account (Sigma sudo rules),
 // sudo_user the account that ran sudo. The message is whatever a program
-// chose to log under the name sudo: its keys never replace a field already
-// set (host, pid, and for journald the fields journald itself filled in).
+// chose to log under the name sudo: its keys never replace a field set
+// before it was read (host, pid, and for journald the fields journald
+// itself filled in). Among the keys of the message, the last one wins:
+// sudo writes USER after PWD, so that a directory named to look like
+// "USER=…" does not pass for the account.
 func parseSudo(msg string, f map[string]string) {
 	who, rest, ok := strings.Cut(msg, " : ")
 	if !ok {
 		return
 	}
-	if _, set := f["sudo_user"]; !set {
-		f["sudo_user"] = strings.TrimSpace(who)
-	}
+	own := map[string]string{"sudo_user": strings.TrimSpace(who)}
 	cmd := ""
 	if i := strings.Index(rest, "COMMAND="); i >= 0 {
 		cmd, rest = rest[i+len("COMMAND="):], rest[:i]
@@ -208,13 +209,16 @@ func parseSudo(msg string, f map[string]string) {
 	for _, part := range strings.Split(rest, " ; ") {
 		k, v, ok := strings.Cut(strings.TrimSpace(part), "=")
 		if ok && k != "" && !strings.Contains(k, " ") {
-			if _, set := f[strings.ToLower(k)]; !set {
-				f[strings.ToLower(k)] = strings.TrimSpace(strings.TrimSuffix(v, ";"))
-			}
+			own[strings.ToLower(k)] = strings.TrimSpace(strings.TrimSuffix(v, ";"))
 		}
 	}
-	if _, set := f["command"]; cmd != "" && !set {
-		f["command"] = strings.TrimSpace(cmd)
+	if cmd != "" {
+		own["command"] = strings.TrimSpace(cmd)
+	}
+	for k, v := range own {
+		if _, set := f[k]; !set {
+			f[k] = v
+		}
 	}
 }
 
