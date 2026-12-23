@@ -95,7 +95,8 @@ comme pour les autres moteurs.
   (`dwarf2json`) : le run le signale.
 - Les plugins coûteux (`filescan`, `dumpfiles`, `vadyarascan`) ne sont pas
   lancés : une image de 32 Go prend déjà plusieurs minutes par plugin.
-  L'extraction de fichiers depuis la mémoire reste à faire dans Volatility, hors plateforme.
+  L'extraction de fichiers se fait à la demande, pour un processus
+  ([ADR 0034](0034-extraction-depuis-la-memoire.md)).
 - Testé de bout en bout sur deux images de VM KVM capturées avec QEMU
   `dump-guest-memory` : Ubuntu 24.04 (noyau 6.8, 1 Go, environ 2 min 30) et
   Windows Server 2022 (3 Go, environ 50 s une fois les symboles en cache).

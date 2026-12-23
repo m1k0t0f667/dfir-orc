@@ -22,6 +22,7 @@ const (
 	KindCollectionIngest = "collection.ingest"
 	KindCollectionUnlock = "collection.unlock"
 	KindCollectionMove   = "collection.move"
+	KindMemoryExtract    = "memory.extract"
 	KindAnalysisRun      = "analysis.run"
 	KindSourcesUpdate    = "sources.update"
 	KindSourcesCheck     = "sources.check"
@@ -41,7 +42,7 @@ type Handler func(ctx context.Context, payload json.RawMessage) error
 // host names or indicators: the handler records them in the case, the queue
 // and the logs only say that the job failed (ADR 0021).
 var evidence = map[string]bool{KindCollectorBuild: true, KindCollectionIngest: true, KindCollectionUnlock: true,
-	KindCollectionMove: true, KindAnalysisRun: true}
+	KindCollectionMove: true, KindMemoryExtract: true, KindAnalysisRun: true}
 
 const evidenceError = "échec : détail dans le dossier"
 

@@ -88,6 +88,8 @@ Import d'une collecte (ZIP Velociraptor, chiffré ou non ; archives `ORC_*.7z` ;
 
 Le moteur « Mémoire » lance Volatility 3 depuis la source `volatilityfoundation/volatility3` (la roue Python de chaque version, mise à jour comme les autres outils). Il reconnaît le système par les bannières du noyau, puis lance les plugins de ce système. Les symboles Windows sont téléchargés depuis le serveur de symboles Microsoft ; ceux de Linux et macOS depuis un index distant d'ISF (`VOLATILITY_ISF_URL`, par défaut le dépôt Abyss-W4tcher). Hors ligne (`VOLATILITY_OFFLINE=true`), ajoutez une source de rôle « Symboles Volatility » qui contient les fichiers de symboles. Le cache des symboles est conservé dans `/data/cache/volatility3`.
 
+Depuis le détail d'un processus vu en mémoire (onglet Processus d'une collecte), l'analyste peut demander à sortir de l'image son exécutable, les régions que `malfind` signale ou les fichiers qu'il a chargés (Windows et Linux). Les fichiers extraits se téléchargent dans une archive ZIP chiffrée, mot de passe `infected`, avec leur empreinte SHA-256 ; ils sont effacés avec la collecte ([ADR 0034](docs/adr/0034-extraction-depuis-la-memoire.md)).
+
 Les journaux IIS sont au format W3C, en UTC ; leurs colonnes sont mappées sur la taxonomie Sigma `webserver`, et les en-têtes où IIS remplace les espaces par `+` sont évalués sous les deux formes.
 
 Le moteur « Logs web » évalue les règles Sigma lui-même (sélections, modificateurs `contains`/`startswith`/`endswith`/`all`/`re`/`cidr`/`exists`, mots-clés, conditions complètes, corrélations `temporal`, `temporal_ordered` et `event_count`). Les journaux d'erreurs Apache 2.4 et nginx n'ayant pas de fuseau horaire, leur heure est recalée sur le décalage observé dans les journaux d'accès de la même machine (indiqué dans chaque événement). Les règles propres à la plateforme sont dans `backend/internal/weblogs/rules/`.
@@ -284,7 +286,7 @@ make test
 - Sur macOS, un binaire repacké doit être signé ad hoc (`codesign --force -s -`) avant exécution ; les instructions sont rappelées sur la page du collecteur.
 - Modifier les ressources de `DFIR-ORC.exe` invalide sa signature Authenticode, exactement comme le `ToolEmbed` officiel.
 - Hayabusa et Chainsaw n'analysent que les EVTX. Pour Linux, le moteur « Journaux Linux » applique Sigma aux journaux texte et à journald ; les règles `process_creation`/`file_event` restent sans effet faute de télémétrie EDR. Dans journald, les champs compressés en XZ (anciennes versions de systemd) ne sont pas lus, et les enregistrements d'audit du noyau sont traités comme des lignes syslog, sans les règles auditd. Pour macOS, l'analyse repose sur la timeline des artefacts et YARA.
-- L'analyse mémoire d'un noyau Linux ou macOS sans ISF publié (noyau compilé maison, distribution rare) échoue : le moteur le signale, et il faut générer l'ISF avec `dwarf2json` puis l'ajouter comme source « Symboles Volatility ». Une image de plusieurs dizaines de Go prend plusieurs minutes par plugin.
+- L'analyse mémoire d'un noyau Linux ou macOS sans ISF publié (noyau compilé maison, distribution rare) échoue : le moteur le signale, et il faut générer l'ISF avec `dwarf2json` puis l'ajouter comme source « Symboles Volatility ». Une image de plusieurs dizaines de Go prend plusieurs minutes par plugin. Un fichier extrait de la mémoire n'est pas identique à celui du disque (pages absentes remplacées par des zéros) : son empreinte ne se compare pas à celle du fichier d'origine.
 
 ## Licence et absence de garantie
 

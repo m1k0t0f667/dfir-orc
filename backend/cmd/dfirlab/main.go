@@ -165,6 +165,8 @@ func serve(ctx context.Context) error {
 	queue.Handle(jobs.KindCollectionUnlock, an.Unlock)
 	queue.Handle(jobs.KindAnalysisRun, an.Run)
 	queue.Handle(jobs.KindCollectionMove, mover.Run)
+	queue.Handle(jobs.KindMemoryExtract, an.MemoryExtract)
+	queue.OnAbandon(jobs.KindMemoryExtract, an.AbandonMemoryExtract)
 	queue.OnAbandon(jobs.KindCollectorBuild, srv.AbandonCollector)
 	queue.OnAbandon(jobs.KindCollectionIngest, an.AbandonIngest)
 	queue.OnAbandon(jobs.KindCollectionUnlock, an.AbandonUnlock)

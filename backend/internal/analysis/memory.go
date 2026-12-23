@@ -126,8 +126,9 @@ var hostnamePlugin []byte
 const linuxHostnamePlugin = "dfirlab_hostname.Hostname"
 
 // newVolRunner runs Volatility from the installed wheel with the system
-// Python (dependencies come from the image's Debian packages).
-func newVolRunner(vol sources.Installed, symbolDirs []string, cfg VolatilityConfig, work string) volRunner {
+// Python (dependencies come from the image's Debian packages). global holds
+// options of Volatility itself, placed before the plugin (-o <directory>).
+func newVolRunner(vol sources.Installed, symbolDirs []string, cfg VolatilityConfig, work string, global ...string) volRunner {
 	pluginDir := filepath.Join(work, "volplugins")
 	if err := os.MkdirAll(pluginDir, 0o755); err == nil {
 		_ = os.WriteFile(filepath.Join(pluginDir, "dfirlab_hostname.py"), hostnamePlugin, 0o644)
@@ -148,6 +149,7 @@ func newVolRunner(vol sources.Installed, symbolDirs []string, cfg VolatilityConf
 		} else if cfg.ISFURL != "" {
 			args = append(args, "-u", cfg.ISFURL)
 		}
+		args = append(args, global...)
 		args = append(append(args, plugin), opts...)
 		var out bytes.Buffer
 		l, err := execx.Run(ctx, execx.Opts{Dir: work, Stdout: &out, Env: []string{"PYTHONPATH=" + vol.Dir}}, "python3", args...)

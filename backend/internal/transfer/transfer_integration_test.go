@@ -261,6 +261,15 @@ func TestIntegrationMove(t *testing.T) {
 		if err := os.MkdirAll(c.FilesDir(id), 0o755); err != nil {
 			t.Fatal(err)
 		}
+		// A file taken out of a memory image, and a first row so that the
+		// numbers of the two cases differ.
+		exec(t, c.DB, `INSERT INTO memory_extracts (collection_id, token, image, os, kind, pid, status) VALUES ($1,'jeton-'||$2,'mem.lime','linux','exe',412,'done')`, id, name)
+		if err := os.MkdirAll(analysis.MemExtractDir(c, id, "jeton-"+name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(analysis.MemExtractDir(c, id, "jeton-"+name), "pid.412.dmp"), []byte(name), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(filepath.Join(c.FilesDir(id), "f"), []byte(name), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -328,6 +337,18 @@ func TestIntegrationMove(t *testing.T) {
 	}
 	if x, err := os.ReadFile(filepath.Join(b.FilesDir(moved), "f")); err != nil || string(x) != mark {
 		t.Fatalf("files %q %v", x, err)
+	}
+	if n := count(t, b.DB, `SELECT count(*) FROM memory_extracts WHERE collection_id=$1 AND token=$2 AND pid=412 AND status='done'`, moved, "jeton-"+mark); n != 1 {
+		t.Fatalf("%d memory extractions moved", n)
+	}
+	if n := count(t, b.DB, `SELECT count(*) FROM memory_extracts`); n != 2 {
+		t.Fatalf("%d memory extractions in the second case", n)
+	}
+	if x, err := os.ReadFile(filepath.Join(analysis.MemExtractDir(b, moved, "jeton-"+mark), "pid.412.dmp")); err != nil || string(x) != mark {
+		t.Fatalf("extracted files %q %v", x, err)
+	}
+	if n := count(t, a.DB, `SELECT count(*) FROM memory_extracts WHERE collection_id=$1`, moved); n != 0 {
+		t.Fatalf("%d memory extractions left in the first case", n)
 	}
 	if n := count(t, b.DB, `SELECT count(*) FROM analysis_runs WHERE collection_id=$1 AND engine='ioc' AND status='queued'`, moved); n != 1 {
 		t.Fatal("IOCs of the new case not hunted")

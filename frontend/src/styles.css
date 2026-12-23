@@ -2652,6 +2652,27 @@ button.chip {
   max-height: 4.5em;
   overflow: hidden;
 }
+
+/* Files taken out of a memory image, in the drawer of a process. */
+.extracts,
+.extract-files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.extracts > li {
+  display: grid;
+  gap: 4px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line-2);
+}
+.extract-files > li {
+  padding: 4px 0;
+}
+.extract-error {
+  color: var(--err);
+  overflow-wrap: anywhere;
+}
 .ptree-flag {
   display: inline-block;
   margin-left: 6px;

@@ -2,6 +2,7 @@ import { Page, Route } from "@playwright/test";
 import { CASE_PERMS } from "../src/types";
 import type { Case, Collection, Deletion, Finding, Member, RuleSummary, Severity, TriageStatus, Perm } from "../src/types";
 import type { ActivityFeed } from "../src/components/Activity";
+import type { MemExtract } from "../src/components/MemExtracts";
 import { Platform, answerPlatform, seedPlatform } from "./platform";
 
 // A stand-in for the API, in the browser: same routes, same filters and same
@@ -130,6 +131,8 @@ export interface Mock {
   events: MockEvent[];
   /** What GET /activity answers. */
   activity: ActivityFeed;
+  /** Extractions from memory images, newest first. */
+  extracts: MemExtract[];
   /** Collectors, sources, rules and accounts. */
   platform: Platform;
   /** What GET /cases/N/inventory answers. */
@@ -197,7 +200,7 @@ const utc = (v: string | null) => (!v ? "" : /Z$|[+-]\d\d:\d\d$/.test(v) ? v : `
 
 export async function mockApi(page: Page, role: "admin" | "analyst" | "viewer" = "admin"): Promise<Mock> {
   const events = seedEvents();
-  const mock: Mock = { findings: seedFindings(), cases: [], collections: [], events, sent: [], delay: () => 0, fail: () => false, activity: seedActivity(), platform: seedPlatform(), inventory: seedInventory(), deletion: null };
+  const mock: Mock = { findings: seedFindings(), cases: [], collections: [], events, sent: [], delay: () => 0, fail: () => false, activity: seedActivity(), extracts: [], platform: seedPlatform(), inventory: seedInventory(), deletion: null };
   const MAX_DEPTH = 10000;
   const suppressions: any[] = [];
   const undos: { at: string; before: Finding[] | null }[] = [];
@@ -305,6 +308,40 @@ export async function mockApi(page: Page, role: "admin" | "analyst" | "viewer" =
       const c = collections.find((c) => c.id === Number(path.slice(13)));
       if (c && method === "PATCH" && body.case_id) c.status = "moving";
       return c;
+    }
+    // PC-COMPTA-07: a short tree, half of it known from its memory image.
+    const proc = path.match(/^\/collections\/12\/processes(?:\/(\d+)\/tree)?$/);
+    if (proc) {
+      const image = "memoire/PC-COMPTA-07.raw";
+      const p = (id: number, parent: number | null, pid: number, name: string, sources: string[], children: number, flags: string[] = []) => ({
+        id, node: id, parent_node: parent, host: HOSTS[1], pid, ppid: 0, image: `C:\\Windows\\${name}`, name, command_line: name, user: "MORVAN\\c.martel",
+        started_at: "2026-12-04T00:12:00Z", ended_at: null, sources, flags, children,
+        refs: sources.includes("memory") ? [`Mémoire/Processus (scan) (${image})`] : ["Microsoft-Windows-Sysmon%4Operational.evtx #412"],
+      });
+      const all = [p(1, null, 700, "services.exe", ["sysmon"], 1), p(2, 1, 4812, "explorer.exe", ["sysmon", "memory"], 1, ["injected"]), p(3, 2, 5120, "powershell.exe", ["memory"], 0)];
+      if (!proc[1]) return { run_id: 5, stats: {}, flag_labels: { injected: "Code injecté" }, total: all.length, total_capped: false, items: all, hosts: [HOSTS[1]] };
+      const at = Number(proc[1]);
+      const node = (x: (typeof all)[0]): object => ({ ...x, kids: all.filter((k) => k.parent_node === x.id).map(node), more: 0 });
+      return { ancestors: all.filter((x) => x.id < at), node: node(all[at - 1]), web_requests: [] };
+    }
+    const mx = path.match(/^\/collections\/(\d+)\/memory\/extracts(?:\/(\d+))?$/);
+    if (mx) {
+      const list = mock.extracts;
+      if (method === "POST") {
+        const e: MemExtract = { id: list.length + 1, image: body.image, os: "windows", kind: body.kind, pid: body.pid, process: body.process, status: "queued", files: [], size: 0, requested_by: USERS[0], requested_at: "2026-12-16T10:00:00Z", finished_at: null };
+        list.unshift(e);
+        return e;
+      }
+      if (method === "DELETE") return list.splice(list.findIndex((e) => e.id === Number(mx[2])), 1) && {};
+      const out = { images: mx[1] === "12" ? [{ file: "memoire/PC-COMPTA-07.raw", os: "windows", kinds: ["exe", "injected", "files"] }] : [], extracts: structuredClone(list) };
+      // Each reading moves the work one step: waiting, running, then done.
+      for (const e of list) {
+        if (e.status === "running") {
+          const files = e.kind === "injected" ? [] : [{ name: `${e.pid}.${e.process}.0x7ff6a0000000.dmp`, size: 5_242_880, sha256: "9f2c".repeat(16), source: e.kind === "files" ? "\\Windows\\System32\\ntdll.dll" : undefined }];
+          Object.assign(e, { status: "done", finished_at: "2026-12-16T10:01:00Z", files, size: files.reduce((n, f) => n + f.size, 0) });
+        } else if (e.status === "queued") e.status = "running";
+      }
+      return out;
     }
     if (path === "/deletions") return { items: [], orphans: [] };
     if (path === "/users/directory") return USERS.map((username, i) => ({ id: i + 1, username }));
