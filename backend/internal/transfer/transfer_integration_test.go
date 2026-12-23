@@ -292,10 +292,17 @@ func TestIntegrationMove(t *testing.T) {
 		t.Fatal("move accepted during an analysis")
 	}
 	exec(t, a.DB, `DELETE FROM analysis_runs WHERE status='queued'`)
+	// Refused while files are being taken out of its memory image.
+	exec(t, a.DB, `UPDATE memory_extracts SET status='running' WHERE collection_id=$1`, moved)
+	if err := mv.Request(ctx, a, moved, b.ID); err == nil {
+		t.Fatal("move accepted during an extraction from memory")
+	}
+	exec(t, a.DB, `UPDATE memory_extracts SET status='done' WHERE collection_id=$1`, moved)
 	if err := mv.Request(ctx, a, moved, b.ID); err != nil {
 		t.Fatal(err)
 	}
-	for _, sql := range []string{`INSERT INTO analysis_runs (collection_id, engine) VALUES ($1,'yara')`, `UPDATE finding_triage SET note='x' WHERE collection_id=$1`} {
+	for _, sql := range []string{`INSERT INTO analysis_runs (collection_id, engine) VALUES ($1,'yara')`, `UPDATE finding_triage SET note='x' WHERE collection_id=$1`,
+		`INSERT INTO memory_extracts (collection_id, token, image, os, kind, pid) VALUES ($1,'pendant','mem.lime','linux','exe',1)`} {
 		if _, err := a.DB.Exec(ctx, sql, moved); err == nil || !strings.Contains(err.Error(), "DL001") {
 			t.Fatalf("%s accepted during a move: %v", sql, err)
 		}

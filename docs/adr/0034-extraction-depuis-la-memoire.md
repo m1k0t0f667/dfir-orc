@@ -51,11 +51,16 @@ extractions sont proposées :
 - Une extraction suit sa collecte : effacée avec elle (le répertoire entier est
   supprimé, la table réécrite), déplacée avec elle vers un autre dossier. Le jeton
   nomme le répertoire parce que le numéro de l'extraction change de dossier en dossier.
-- Bornes : 5 000 fichiers et 4 Gio par extraction ; au-delà rien n'est gardé et
-  l'extraction échoue en le disant. Une collecte a au plus 8 extractions en attente ou
-  en cours, et en garde 200. La même extraction (image, processus, type) ne peut
-  pas être demandée deux fois en même temps. L'espace disque libre est vérifié avant
-  de lancer Volatility ([ADR 0008](0008-protection-du-disque.md)).
+- Bornes : 5 000 fichiers et 4 Gio par extraction. Ce que Volatility écrit est mesuré
+  toutes les 2 secondes pendant qu'il tourne : au-delà, ou si l'espace libre passe
+  sous le seuil de l'[ADR 0008](0008-protection-du-disque.md), il est arrêté, rien
+  n'est gardé et l'extraction échoue en le disant. Une collecte a au plus 8
+  extractions en attente ou en cours, et en garde 200 ; la même (image, processus,
+  type) ne se demande pas deux fois en même temps.
+- Une extraction ne se demande que sur une collecte prête. La base refuse d'en ajouter
+  une à une collecte en cours de suppression ou de déplacement (même déclencheur que
+  pour les analyses), et une collecte ne se déplace pas tant qu'une extraction attend
+  ou tourne.
 
 ## Conséquences
 
@@ -67,8 +72,8 @@ extractions sont proposées :
 - « Rien à extraire » est un résultat : `malfind` ne trouve rien dans un processus
   sain, et un processus terminé n'a plus d'exécutable en mémoire.
 - « Fichiers chargés » peut écrire des centaines de mégaoctets et durer plusieurs
-  minutes sur une grosse image. La borne est vérifiée à la fin : pendant l'extraction,
-  seul le contrôle de l'espace libre fait au départ protège le disque.
+  minutes sur une grosse image. Entre deux mesures, Volatility peut dépasser la borne
+  de ce qu'il écrit en 2 secondes.
 - L'extraction vise un numéro de processus dans une image. Un numéro réutilisé désigne
   le processus que l'image contient, pas celui d'un journal plus ancien.
 - Les extractions ne sont pas analysées (ni YARA ni recherche d'IOC) : c'est le travail

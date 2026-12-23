@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // extractVol stands for Volatility: it records what it was asked and writes
@@ -138,6 +139,46 @@ func TestRunExtractExecutableAndSources(t *testing.T) {
 	v = &extractVol{out: out, files: map[string]string{"autre.dmp": "?"}}
 	if files, _, err := runExtract(ctx, v.run, "/x/mem.elf", extractPlans["linux"][ExtractExe], 773, out); err != nil || len(files) != 0 {
 		t.Fatalf("files = %+v, err = %v", files, err)
+	}
+}
+
+func TestWatchExtract(t *testing.T) {
+	room := func() error { return nil }
+	watch := func(out string, maxFiles int, maxBytes int64, disk func() error) error {
+		ctx, stop := context.WithCancelCause(context.Background())
+		defer stop(nil)
+		done := make(chan struct{})
+		go func() {
+			watchExtract(ctx, out, 5*time.Millisecond, maxFiles, maxBytes, disk, stop)
+			close(done)
+		}()
+		select {
+		case <-ctx.Done():
+		case <-time.After(300 * time.Millisecond):
+			stop(nil)
+		}
+		<-done
+		return context.Cause(ctx)
+	}
+	out := t.TempDir()
+	for _, name := range []string{"a.dmp", "b.dmp", "c.dmp"} {
+		if err := os.WriteFile(filepath.Join(out, name), make([]byte, 1000), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var limit extractLimitError
+	if err := watch(out, 2, 1<<30, room); !errors.As(err, &limit) || !strings.Contains(err.Error(), "trop volumineuse") {
+		t.Fatalf("too many files: %v", err)
+	}
+	if err := watch(out, 10, 2500, room); !errors.As(err, &limit) {
+		t.Fatalf("too many bytes: %v", err)
+	}
+	if err := watch(out, 10, 1<<30, func() error { return errors.New("espace disque insuffisant") }); !errors.As(err, &limit) || !strings.Contains(err.Error(), "espace disque") {
+		t.Fatalf("disk full: %v", err)
+	}
+	// Within the limits, it lets the extraction go to its end.
+	if err := watch(out, 10, 1<<30, room); errors.As(err, &limit) {
+		t.Fatalf("stopped within the limits: %v", err)
 	}
 }
 

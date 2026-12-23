@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/hbriffaux/dfir-orc/backend/internal/active"
 	"github.com/hbriffaux/dfir-orc/backend/internal/cases"
@@ -130,11 +131,18 @@ func (s *Service) MemoryExtract(ctx context.Context, raw json.RawMessage) error 
 	if err != nil || tag.RowsAffected() == 0 {
 		return err // removed meanwhile
 	}
-	if err := c.DB.QueryRow(ctx, `SELECT image, os, kind, pid, token FROM memory_extracts WHERE id=$1`, p.ExtractID).Scan(&image, &osName, &kind, &pid, &token); err != nil {
+	var ready bool
+	if err := c.DB.QueryRow(ctx, `SELECT x.image, x.os, x.kind, x.pid, x.token, c.status = 'ready' AND c.deleting_at IS NULL
+		FROM memory_extracts x JOIN collections c ON c.id = x.collection_id WHERE x.id=$1`, p.ExtractID).
+		Scan(&image, &osName, &kind, &pid, &token, &ready); err != nil {
 		return err
 	}
 	out := MemExtractDir(c, p.CollectionID, token)
-	files, note, runErr := s.memoryExtract(ctx, c, p.CollectionID, image, osName, kind, pid, out)
+	var files []ExtractedFile
+	note, runErr := "", errors.New("collecte non prête : en cours d'extraction, de déplacement ou de suppression")
+	if ready {
+		files, note, runErr = s.memoryExtract(ctx, c, p.CollectionID, image, osName, kind, pid, out)
+	}
 	if runErr != nil {
 		files = nil
 	}
@@ -204,7 +212,62 @@ func (s *Service) memoryExtract(ctx context.Context, c *cases.Case, collID int64
 	if err := os.MkdirAll(out, 0o700); err != nil {
 		return nil, "", err
 	}
-	return runExtract(ctx, newVolRunner(vol, symbolDirs, s.Vol, work, "-o", out), img, plan, pid, out)
+	// The plugin is stopped as soon as it has written too much, or when the
+	// disk gets full: waiting for its end would be waiting for the damage.
+	wctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	go watchExtract(wctx, out, extractWatchEvery, maxExtractFiles, maxExtractBytes, s.diskGuard, stop)
+	files, note, err := runExtract(wctx, newVolRunner(vol, symbolDirs, s.Vol, work, "-o", out), img, plan, pid, out)
+	var limit extractLimitError
+	if cause := context.Cause(wctx); errors.As(cause, &limit) {
+		return nil, "", cause
+	}
+	return files, note, err
+}
+
+// extractLimitError is why an extraction was stopped while it ran.
+type extractLimitError struct{ msg string }
+
+func (e extractLimitError) Error() string { return e.msg }
+
+const extractWatchEvery = 2 * time.Second
+
+func tooLarge(maxFiles int, maxBytes int64) error {
+	return extractLimitError{fmt.Sprintf("extraction trop volumineuse (plus de %d fichiers ou de %d Gio) : rien n'est gardé", maxFiles, maxBytes>>30)}
+}
+
+// watchExtract stops an extraction (through stop) when what it has written
+// in out passes the limits, or when the disk has no room left.
+func watchExtract(ctx context.Context, out string, every time.Duration, maxFiles int, maxBytes int64, disk func() error, stop context.CancelCauseFunc) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		var n int
+		var total int64
+		_ = filepath.WalkDir(out, func(_ string, e os.DirEntry, err error) error {
+			if err != nil || e.IsDir() {
+				return nil
+			}
+			if info, err := e.Info(); err == nil {
+				n++
+				total += info.Size()
+			}
+			return nil
+		})
+		if n > maxFiles || total > maxBytes {
+			stop(tooLarge(maxFiles, maxBytes))
+			return
+		}
+		if err := disk(); err != nil {
+			stop(extractLimitError{err.Error()})
+			return
+		}
+	}
 }
 
 // runExtract runs the plugin of a plan and lists what it wrote in out. The
@@ -250,7 +313,7 @@ func runExtract(ctx context.Context, run volRunner, img string, plan extractPlan
 		}
 		total += info.Size()
 		if len(files) >= maxExtractFiles || total > maxExtractBytes {
-			return nil, "", fmt.Errorf("extraction trop volumineuse (plus de %d fichiers ou de %d Gio) : rien n'est gardé", maxExtractFiles, maxExtractBytes>>30)
+			return nil, "", tooLarge(maxExtractFiles, maxExtractBytes)
 		}
 		sum, err := fileSHA256(filepath.Join(out, e.Name()))
 		if err != nil {

@@ -99,6 +99,13 @@ func TestIntegrationMemExtractAPI(t *testing.T) {
 		t.Errorf("collection without memory: %d", code)
 	}
 
+	// Not while the collection is being extracted again.
+	casestest.Exec(t, ca.DB, `UPDATE collections SET status='extracting' WHERE id=$1`, id)
+	if code, _ := ana("POST", base, req, nil); code != 409 {
+		t.Errorf("collection not ready: %d", code)
+	}
+	casestest.Exec(t, ca.DB, `UPDATE collections SET status='ready' WHERE id=$1`, id)
+
 	var e memExtract
 	if code, raw := ana("POST", base, req, &e); code != 202 || e.Status != "queued" || e.PID != 412 || e.OS != "linux" || e.RequestedBy != "ana" || e.Process != "sshd" {
 		t.Fatalf("create: %d %s", code, raw)

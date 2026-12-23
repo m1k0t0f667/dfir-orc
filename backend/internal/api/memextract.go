@@ -167,6 +167,15 @@ func (s *Server) createMemExtract(w http.ResponseWriter, r *http.Request) error 
 		return httpx.Errorf(http.StatusBadRequest, "extraction non prise en charge pour cette image")
 	}
 	ctx := r.Context()
+	// Not while the collection is extracted again, moved or deleted (the
+	// database refuses the last two at the insertion, whatever happens between).
+	var status string
+	if err := c.DB.QueryRow(ctx, `SELECT status FROM collections WHERE id=$1 AND deleting_at IS NULL`, id).Scan(&status); err != nil {
+		return err
+	}
+	if status != "ready" {
+		return httpx.Errorf(http.StatusConflict, "la collecte n'est pas prête")
+	}
 	var busy bool
 	var waiting, kept int
 	if err := c.DB.QueryRow(ctx, `SELECT COALESCE(bool_or(image=$2 AND kind=$3 AND pid=$4 AND status IN ('queued','running')), false),

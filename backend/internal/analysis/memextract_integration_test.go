@@ -90,6 +90,24 @@ func TestIntegrationMemoryExtractStates(t *testing.T) {
 		t.Fatal("extraction run through another collection")
 	}
 
+	// A collection that is moved or deleted takes no extraction, and one asked
+	// just before does not run.
+	late := add("ffff", "queued")
+	for _, sql := range []string{`UPDATE collections SET status='moving' WHERE id=$1`, `UPDATE collections SET status='ready', deleting_at=now() WHERE id=$1`} {
+		casestest.Exec(t, c.DB, sql, coll)
+		if _, err := c.DB.Exec(ctx, `INSERT INTO memory_extracts (collection_id, token, image, os, kind, pid) VALUES ($1,'gggg','mem/x.lime','linux','exe',1)`, coll); err == nil ||
+			!strings.Contains(err.Error(), "DL001") {
+			t.Fatalf("extraction added after %q: %v", sql, err)
+		}
+	}
+	if err := s.MemoryExtract(ctx, payload(late)); err != nil {
+		t.Fatal(err)
+	}
+	if st, msg, _ := state(late); st != "failed" || !strings.Contains(msg, "non prête") {
+		t.Fatalf("collection being deleted: %s %q", st, msg)
+	}
+	casestest.Exec(t, c.DB, `UPDATE collections SET deleting_at=NULL WHERE id=$1`, coll)
+
 	// Given up by the queue: failed, with the reason, and nothing on disk.
 	lost := add("eeee", "running")
 	dir = leave("eeee")

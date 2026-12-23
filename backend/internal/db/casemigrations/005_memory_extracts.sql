@@ -22,3 +22,8 @@ CREATE TABLE memory_extracts (
     finished_at       timestamptz
 );
 CREATE INDEX memory_extracts_collection ON memory_extracts(collection_id, id DESC);
+
+-- No extraction is added to a collection being deleted or moved: its files
+-- would be written while the directory is erased or renamed.
+CREATE TRIGGER memory_extracts_collection_open BEFORE INSERT ON memory_extracts
+    FOR EACH ROW EXECUTE FUNCTION refuse_deleting_collection();
