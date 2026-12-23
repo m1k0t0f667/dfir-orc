@@ -31,6 +31,8 @@ type Event struct {
 	// Decoded holds values decoded from auditd hexadecimal encoding, so
 	// keyword rules also see them.
 	Decoded string
+	// sourceTS is set on journal entries: when the program logged them.
+	sourceTS time.Time
 }
 
 // Search is the text keyword rules are matched against.
