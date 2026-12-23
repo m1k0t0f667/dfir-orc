@@ -191,8 +191,10 @@ func parseSSHD(msg string, f map[string]string) {
 // A second field of sudo's own inside what should be the command.
 var reSudoFieldInCommand = regexp.MustCompile(`COMMAND=| ; (?:TTY|PWD|USER|GROUP|TSID|ENV)=`)
 
-// A field of sudo's at the start of a text or after a separator.
-var reSudoField = regexp.MustCompile(`(?:^| ; ?)(?:TTY|PWD|USER|GROUP|TSID|ENV|COMMAND)=`)
+// A field of sudo's at the start of a text or after a separator, the
+// separator itself being allowed to open the text (a line cut just before
+// it).
+var reSudoField = regexp.MustCompile(`(?:^;? ?| ; ?)(?:TTY|PWD|USER|GROUP|TSID|ENV|COMMAND)=`)
 
 const sudoContinued = "(command continued)"
 
@@ -240,6 +242,11 @@ func parseSudo(msg string, f map[string]string) {
 	if i := strings.Index(rest, "COMMAND="); i >= 0 {
 		cmd, rest = rest[i+len("COMMAND="):], rest[:i]
 		ambiguous = ambiguous || reSudoFieldInCommand.MatchString(cmd)
+	} else if reSudoField.MatchString(rest) {
+		// sudo always ends its line with COMMAND (list, validate and
+		// sudoedit included): fields without it are a line cut before the
+		// command, whose rest is in a continuation line or lost.
+		ambiguous = true
 	}
 	for _, part := range strings.Split(rest, " ; ") {
 		k, v, ok := strings.Cut(strings.TrimSpace(part), "=")

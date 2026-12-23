@@ -74,8 +74,9 @@ sous `log/` sont des journaux de type `journal`. Chaque entrée qui a un message
   tout ce qui suit le premier `COMMAND=`, pour qu'une règle sur son contenu voie les
   deux lectures. sudo coupe aussi une ligne trop longue en plusieurs, les suivantes
   commençant par `(command continued)` : la suite d'une commande est gardée comme telle,
-  et une suite qui contient des champs (la coupure est tombée avant `USER=`) est lue et
-  marquée ambiguë ;
+  et une suite qui contient des champs (la coupure est tombée avant `USER=`, ou juste
+  avant un séparateur) est lue et marquée ambiguë, comme une première ligne qui a des
+  champs mais pas de `COMMAND=` ;
 - quand le nom que le programme se donne (`SYSLOG_IDENTIFIER`) n'est pas celui que le
   noyau lui connaît (`_COMM`), ce dernier est gardé dans `comm` : un `logger -t sshd` se
   voit ;

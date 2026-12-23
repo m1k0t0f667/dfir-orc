@@ -207,7 +207,7 @@ func TestLinuxLogsCorrelationBudget(t *testing.T) {
 		t.Errorf("non comptés : %d, cible %q", dropped, gap[0].Target)
 	}
 	// The line sudo wrote can be read two ways: reported by the platform rule.
-	if amb := byTitle["Ligne sudo ambiguë (champ répété)"]; len(amb) != 1 || !strings.Contains(string(amb[0].Data), `"sudo_ambiguous":"true"`) {
+	if amb := byTitle["Ligne sudo ambiguë (champ répété ou ligne coupée)"]; len(amb) != 1 || !strings.Contains(string(amb[0].Data), `"sudo_ambiguous":"true"`) {
 		t.Errorf("ligne sudo ambiguë : %v", amb)
 	}
 }

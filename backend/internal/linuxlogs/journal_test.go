@@ -125,6 +125,19 @@ func TestSudoAmbiguous(t *testing.T) {
 		t.Errorf("suite de commande : %v", cont)
 	}
 	// The cut fell before the account: the fields are read, and the line is marked.
+	// The cut can fall right before the separator, or leave the fields
+	// without their command.
+	lead := parse("mallory : (command continued) ; COMMAND=/bin/sh")
+	if lead["command"] != "/bin/sh" || lead["sudo_ambiguous"] != "true" || lead["sudo_continued"] != "" {
+		t.Errorf("continuation opening on a separator: %v", lead)
+	}
+	cut := parse("mallory : TTY=pts/0 ; PWD=/tmp/" + strings.Repeat("a", 40) + " ; USER=root")
+	if cut["sudo_ambiguous"] != "true" || cut["user"] != "root" || cut["command"] != "" {
+		t.Errorf("fields without a command: %v", cut)
+	}
+	if other := parse("pam_unix(sudo:session) : session opened"); other["sudo_ambiguous"] != "" {
+		t.Errorf("a line without sudo fields is not ambiguous: %v", other)
+	}
 	split := parse("mallory : (command continued) USER=root ; COMMAND=/bin/sh")
 	if split["user"] != "root" || split["command"] != "/bin/sh" || split["sudo_ambiguous"] != "true" {
 		t.Errorf("ligne coupée avant USER : %v", split)
