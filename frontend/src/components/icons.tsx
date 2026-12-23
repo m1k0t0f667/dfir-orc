@@ -65,6 +65,7 @@ const paths = {
   check: <path d="m3.5 8.5 3 3 6-7" />,
   more: <path d="M4 8h.01M8 8h.01M12 8h.01" strokeWidth="2" />,
   menu: <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" />,
+  activity: <path d="M1.5 8.5h3l2-5 3 9 2-4h3" />,
   search: (
     <>
       <circle cx="7" cy="7" r="4.2" />

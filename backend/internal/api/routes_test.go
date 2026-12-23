@@ -146,6 +146,7 @@ var newRoutes = map[string]string{
 	"DELETE /api/tokens/{id}":                    "",
 	"GET /api/tokens/all":                        auth.PermUsersManage,
 	"POST /api/cases/{case}/join":                auth.PermCasesAdmin,
+	"GET /api/activity":                          auth.PermCaseRead,
 	"GET /api/cases/{case}/timeline/density":     auth.PermCaseRead,
 	"GET /api/collections/{id}/timeline/density": auth.PermCaseRead,
 	"POST /api/findings/triage/undo":             auth.PermFindingsTriage,

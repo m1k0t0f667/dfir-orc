@@ -104,6 +104,14 @@ export interface Case {
   collectors: number;
   critical: number;
   high: number;
+  /** Rules with an open finding of that severity, and rules with a finding nobody has looked at. */
+  critical_rules: number;
+  high_rules: number;
+  to_triage: number;
+  machines: number;
+  last_activity: string | null;
+  /** User names of the members. */
+  members: string[];
   /** The signed-in user in this case. Only a holder of cases.admin sees cases where member is false. */
   member: boolean;
   permissions: Perm[];

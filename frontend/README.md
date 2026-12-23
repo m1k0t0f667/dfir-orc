@@ -29,6 +29,8 @@ npm run e2e -- --ui               # les mêmes, pas à pas
 | `src/components/Suppressions.tsx` | Règles masquées |
 | `src/components/Timeline.tsx` | Timeline d'un dossier ou d'une collecte : lignes, jours, silences, recherche qui surligne ou filtre, détail |
 | `src/components/Density.tsx` | Pistes d'activité par machine au-dessus de la timeline : barres, détections graves, choix de la période au glisser |
+| `src/components/Activity.tsx` | Activité : ce qui attend l'analyste, ce qui tourne, ce qui vient de finir, dans ses dossiers |
+| `src/pages/CaseList.tsx` | Liste des dossiers : règles ouvertes, machines, membres, dernière activité ; rejoindre un dossier |
 | `src/components/Palette.tsx` | Palette de commandes, reconnaissance d'un indicateur collé, touches de tout écran, aide des raccourcis |
 | `src/components/Values.tsx` | Champs d'une preuve, et menu d'une valeur : pivoter, surligner, ajouter aux IOC, copier |
 | `src/components/Deletions.tsx` | Suppression définitive d'un dossier, suivi et procès-verbal ([ADR 0021](../docs/adr/0021-cloisonnement-par-dossier-et-suppression.md)) |
@@ -123,6 +125,17 @@ Le même composant sert au dossier (machines fusionnées, colonne « Machine »)
 
 **Jours et silences.** Un titre par jour, en UTC. Entre deux événements séparés de plus de 30 minutes, une ligne dit la durée du silence, « pour ces filtres » quand un texte ou un artefact restreint la liste. Les deux se calculent sur les lignes de la page ; la requête ramène l'événement qui précède la page pour ne pas manquer un silence entre deux pages.
 
+Dans la liste des dossiers :
+
+| Touche | Action |
+|---|---|
+| `J` `K` ou `↓` `↑` | Dossier suivant, précédent (le focus suit) |
+| `Entrée` | Ouvrir le dossier |
+| `/` | Rechercher par nom, référence, description ou membre |
+| `C` | Nouveau dossier (droit `cases.create`) |
+
+**Activité.** Le bouton en haut de la barre latérale ouvre un panneau en trois groupes : « Vous attend » (archives protégées dont l'utilisateur peut donner le mot de passe), « En cours », « Terminé » (dix dernières tâches des 24 heures). Chaque ligne mène à sa collecte, à son collecteur ou aux sources. `GET /api/activity` ne rend que les dossiers dont le compte est membre ([ADR 0032](../docs/adr/0032-activite-et-taches-par-dossier.md)). Il est interrogé toutes les 20 secondes, toutes les 3 secondes tant que le panneau est ouvert ou qu'une tâche tourne. Le point sur le bouton dit qu'une chose attend ; son nom accessible le dit aussi.
+
 **Pistes.** Au-dessus de la liste, une piste par machine : une barre par tranche de la période (120 tranches, hauteur en racine carrée du nombre d'événements, à l'échelle de la machine), et par-dessus les tranches qui portent une détection ouverte critique ou élevée. Les pistes montrent la période de l'adresse, ou sans période l'étendue utile des événements ([ADR 0031](../docs/adr/0031-densite-de-la-timeline.md)) ; elles ne suivent ni le texte ni l'artefact. Glisser choisit une période, à la seconde. Un clic mène au premier événement de l'instant pointé. Le nom d'une machine ne garde que ses événements. « Élargir » triple la période autour d'elle, « Toute l'étendue » la retire. Le trait bleu est l'événement courant de la liste. Au clavier, la période se saisit dans ses deux champs. Le menu « … » replie les pistes, et le choix est gardé : la requête n'est alors pas faite.
 
 **Valeurs.** Chaque valeur d'une preuve (champs d'un événement, d'une détection, cible) est un bouton qui ouvre un menu : pivoter dans le dossier, surligner dans la timeline, ajouter aux IOC du dossier (droit `iocs.write` ; relance la recherche des IOC sur les collectes), copier. `ValueActions` dit au menu dans quel dossier il se trouve et où écrire ce qu'il a fait.
@@ -137,6 +150,9 @@ Le même composant sert au dossier (machines fusionnées, colonne « Machine »)
 | `density.spec.ts` | Pistes par machine, marques des détections, curseur, période au glisser, élargir, clic vers un instant, choix d'une machine, collecte, repli, erreur |
 | `palette.spec.ts` | Ouverture et fermeture au clavier, filtre sans accents, indicateurs reconnus ou non, pivot, surlignage, ajout aux IOC, dossiers, `G` puis une lettre, aide `?`, commandes des détections et de la timeline, rôle lecteur, téléphone |
 | `timeline.spec.ts` | Densité, jours et silences, surligner et filtrer, `N` d'une page à l'autre et au-delà de la profondeur, filtres dans l'adresse, menu des valeurs, `T` et `P` depuis une détection, collecte, rôle lecteur, erreur, écran étroit |
+| `caselist.spec.ts` | Compteurs par dossier, groupes ouverts et clos, recherche dans l'adresse, clavier, création et rôle lecteur, aucun dossier, écran étroit |
+| `activity.spec.ts` | Ce qui attend, ce qui tourne, ce qui a échoué, liens, bouton qui suit sans recharger la page, erreur |
+| `cases.spec.ts`, `members.spec.ts` | Import et collecteur dans un dossier, déplacement, conversion, journal ; membres, rejoindre un dossier dont on n'est pas membre |
 | `deletion.spec.ts` | Nom exact exigé, suppression incomplète et relance, procès-verbal, orphelins, droits |
 | `shell.spec.ts` | Dossier courant, menus et dialogues au clavier, rôle lecteur, téléphone |
 

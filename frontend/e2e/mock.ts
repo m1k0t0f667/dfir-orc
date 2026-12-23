@@ -1,6 +1,7 @@
 import { Page, Route } from "@playwright/test";
 import { CASE_PERMS } from "../src/types";
 import type { Case, Collection, Finding, Member, RuleSummary, Severity, TriageStatus, Perm } from "../src/types";
+import type { ActivityFeed } from "../src/components/Activity";
 
 // A stand-in for the API, in the browser: same routes, same filters and same
 // triage rules as backend/internal/api/findings.go, on made-up data only
@@ -103,12 +104,31 @@ function seedEvents(): MockEvent[] {
   return out.sort((a, b) => (a.ts ?? "9").localeCompare(b.ts ?? "9")).map((e, i) => ({ id: i + 1, ...e }));
 }
 
+function seedActivity(): ActivityFeed {
+  const ago = (min: number) => new Date(Date.now() - min * 60000).toISOString();
+  const morvan = { case_id: 1, case_name: "INC-2026-058 — Rançongiciel, Ateliers Morvan" };
+  const roussel = { case_id: 2, case_name: "INC-2026-061 — Messagerie compromise, cabinet Roussel" };
+  return {
+    waiting: [{ kind: "collection.protected", status: "waiting", ...morvan, collection_id: 13, collection: "SRV-DC01_2026-12-04", hostname: "SRV-DC01", archives: ["GetThis_Protected.7z"], created_at: ago(7) }],
+    running: [
+      { kind: "analysis.run", status: "running", job_id: 41, ...roussel, collection_id: 21, collection: "PC-DIR-03", hostname: "PC-DIR-03", engine: "hayabusa", created_at: ago(3), started_at: ago(2) },
+      { kind: "collection.ingest", status: "queued", job_id: 42, ...roussel, collection_id: 22, collection: "MAIL-01", hostname: "", created_at: ago(1) },
+    ],
+    done: [
+      { kind: "sources.update", status: "failed", job_id: 40, source: "sigma", error: "dépôt injoignable", created_at: ago(9), started_at: ago(9), finished_at: ago(8) },
+      { kind: "analysis.run", status: "done", job_id: 39, ...morvan, collection_id: 14, collection: "SRV-FIC02_2026-12-04", hostname: "SRV-FIC02", engine: "yara", created_at: ago(15), started_at: ago(14), finished_at: ago(12) },
+    ],
+  };
+}
+
 export interface Mock {
   findings: Finding[];
   cases: Case[];
   collections: Collection[];
   /** Events of the first case, oldest first, those without a date last. */
   events: MockEvent[];
+  /** What GET /activity answers. */
+  activity: ActivityFeed;
   /** Bodies sent by the page, in order. */
   sent: { method: string; path: string; body: any }[];
   /** Milliseconds to hold the answer to a request. */
@@ -153,7 +173,7 @@ const utc = (v: string | null) => (!v ? "" : /Z$|[+-]\d\d:\d\d$/.test(v) ? v : `
 
 export async function mockApi(page: Page, role: "admin" | "analyst" | "viewer" = "admin"): Promise<Mock> {
   const events = seedEvents();
-  const mock: Mock = { findings: seedFindings(), cases: [], collections: [], events, sent: [], delay: () => 0, fail: () => false };
+  const mock: Mock = { findings: seedFindings(), cases: [], collections: [], events, sent: [], delay: () => 0, fail: () => false, activity: seedActivity() };
   const MAX_DEPTH = 10000;
   const suppressions: any[] = [];
   const undos: { at: string; before: Finding[] | null }[] = [];
@@ -177,6 +197,12 @@ export async function mockApi(page: Page, role: "admin" | "analyst" | "viewer" =
     collectors: 2,
     critical: i === 0 ? 47 : 0,
     high: i < 2 ? 3 : 0,
+    critical_rules: i === 0 ? 4 : 0,
+    high_rules: [4, 2, 0, 0][i],
+    to_triage: [16, 3, 0, 0][i],
+    machines: collections as number,
+    last_activity: new Date(Date.now() - [12, 190, 4 * 1440, 40 * 1440][i] * 60000).toISOString(),
+    members: [USERS, USERS.slice(0, 2), [USERS[0]], ["c.martel", "l.nguyen", "s.okafor", "m.perrin", "j.adam"]][i],
     // The role in each case is the role of the account.
     member: true,
     permissions: builtin[role].filter((p) => CASE_PERMS.has(p)),
@@ -249,6 +275,7 @@ export async function mockApi(page: Page, role: "admin" | "analyst" | "viewer" =
     }
     if (path === "/deletions") return { items: [], orphans: [] };
     if (path === "/users/directory") return USERS.map((username, i) => ({ id: i + 1, username }));
+    if (path === "/activity") return mock.activity;
     if (path === "/dashboard")
       return {
         open_cases: 3,

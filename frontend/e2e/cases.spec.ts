@@ -58,8 +58,8 @@ test("un dossier en conversion s'ouvre dès qu'il est prêt", async ({ page }) =
   api.cases[0].state = "legacy";
   Object.assign(api.cases[1], { state: "legacy", state_error: "espace disque insuffisant" });
   await page.goto("/cases");
-  await expect(page.getByRole("row", { name: /Rançongiciel/ })).toContainText("Conversion");
-  await expect(page.getByRole("row", { name: /Messagerie/ })).toContainText("Conversion échouée");
+  await expect(page.getByRole("listitem").filter({ hasText: "Rançongiciel" })).toContainText("Conversion");
+  await expect(page.getByRole("listitem").filter({ hasText: "Messagerie" })).toContainText("Conversion échouée");
   await page.goto("/cases/2");
   await expect(page.getByText("espace disque insuffisant")).toBeVisible();
   await page.goto("/cases/1");

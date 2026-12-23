@@ -95,6 +95,7 @@ func (s *Server) routes(h func(pattern, perm string, fn httpx.HandlerFunc)) {
 	h("GET /api/audit", auth.PermAuditRead, s.listAudit)
 
 	h("GET /api/dashboard", auth.PermCaseRead, s.dashboard)
+	h("GET /api/activity", auth.PermCaseRead, s.activity)
 
 	h("GET /api/cases", auth.PermCaseRead, s.listCases)
 	h("POST /api/cases", auth.PermCasesCreate, s.createCase)

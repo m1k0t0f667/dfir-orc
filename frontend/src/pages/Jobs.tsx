@@ -1,17 +1,9 @@
 import { Link } from "react-router-dom";
 import { api } from "../api";
+import { jobLabel as kindLabel } from "../components/Activity";
 import { ErrorNote, Status, fmtDate, useLoad } from "../components/ui";
 import { Job } from "../types";
 
-const kindLabel: Record<string, string> = {
-  "collector.build": "Génération de collecteur",
-  "collection.ingest": "Extraction de collecte",
-  "analysis.run": "Analyse",
-  "sources.update": "Mise à jour des sources",
-  "sources.check": "Vérification des versions",
-  "yara.compile": "Compilation YARA",
-  "velociraptor.catalog": "Catalogue Velociraptor",
-};
 
 function target(j: Job) {
   const p = j.payload ?? {};

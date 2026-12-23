@@ -56,3 +56,4 @@ d'implémentation n'en a pas besoin.
 | [0029](0029-bilan-de-collecte.md) | Bilan de collecte | Acceptée |
 | [0030](0030-annulation-d-un-tri.md) | Annulation d'un tri | Acceptée |
 | [0031](0031-densite-de-la-timeline.md) | Densité de la timeline | Acceptée |
+| [0032](0032-activite-et-taches-par-dossier.md) | Activité et tâches, par dossier | Acceptée |
