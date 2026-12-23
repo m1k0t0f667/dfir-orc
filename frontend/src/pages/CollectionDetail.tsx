@@ -270,6 +270,9 @@ function Summary({ c, reload }: { c: Collection; reload: () => void }) {
                           ? `, ${r.stats.journal_undecoded.toLocaleString("fr-FR")} champs journald non lus (compression XZ ou champ abîmé)`
                           : ""}
                         {r.stats?.journal_unreadable ? `, ${r.stats.journal_unreadable} fichiers journald illisibles` : ""}
+                        {r.stats?.journal_incomplete
+                          ? `, ${r.stats.journal_incomplete} fichiers journald lus en partie (abîmés ou anormaux, voir le journal de l'analyse)`
+                          : ""}
                         {r.stats?.timeline_full ? " — timeline pleine, lignes suivantes non copiées" : ""}
                       </div>
                     )}

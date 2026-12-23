@@ -190,13 +190,17 @@ func parseSSHD(msg string, f map[string]string) {
 
 // parseSudo splits "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ;
 // COMMAND=/bin/bash". USER is the target account (Sigma sudo rules),
-// sudo_user the account that ran sudo.
+// sudo_user the account that ran sudo. The message is whatever a program
+// chose to log under the name sudo: its keys never replace a field already
+// set (host, pid, and for journald the fields journald itself filled in).
 func parseSudo(msg string, f map[string]string) {
 	who, rest, ok := strings.Cut(msg, " : ")
 	if !ok {
 		return
 	}
-	f["sudo_user"] = strings.TrimSpace(who)
+	if _, set := f["sudo_user"]; !set {
+		f["sudo_user"] = strings.TrimSpace(who)
+	}
 	cmd := ""
 	if i := strings.Index(rest, "COMMAND="); i >= 0 {
 		cmd, rest = rest[i+len("COMMAND="):], rest[:i]
@@ -204,10 +208,12 @@ func parseSudo(msg string, f map[string]string) {
 	for _, part := range strings.Split(rest, " ; ") {
 		k, v, ok := strings.Cut(strings.TrimSpace(part), "=")
 		if ok && k != "" && !strings.Contains(k, " ") {
-			f[strings.ToLower(k)] = strings.TrimSpace(strings.TrimSuffix(v, ";"))
+			if _, set := f[strings.ToLower(k)]; !set {
+				f[strings.ToLower(k)] = strings.TrimSpace(strings.TrimSuffix(v, ";"))
+			}
 		}
 	}
-	if cmd != "" {
+	if _, set := f["command"]; cmd != "" && !set {
 		f["command"] = strings.TrimSpace(cmd)
 	}
 }

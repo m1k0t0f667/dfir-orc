@@ -143,7 +143,7 @@ func TestLinuxLogsJournalOnly(t *testing.T) {
 		t.Errorf("messages : %q, %q", ev.messages[2], ev.messages[17])
 	}
 	lines, _ := stats["lines"].(map[string]int)
-	if lines["journal"] != 22 || stats["files"] != 2 || stats["journal_unreadable"] != 1 || stats["journal_twins"] != 0 || stats["journal_undecoded"] != 0 {
+	if lines["journal"] != 22 || stats["files"] != 2 || stats["journal_unreadable"] != 1 || stats["journal_twins"] != 0 || stats["journal_undecoded"] != 0 || stats["journal_incomplete"] != 0 {
 		t.Errorf("stats %+v", stats)
 	}
 	if !strings.Contains(log, "user-1000.journal (journal) : non lu, pas un fichier journal systemd") {
@@ -201,6 +201,33 @@ func TestLinuxLogsJournalAndText(t *testing.T) {
 		t.Errorf("lignes %v", lines)
 	}
 	if !strings.Contains(log, "22 entrées, 0 sans message, 15 déjà lues dans un journal texte") {
+		t.Errorf("journal de l'analyse :\n%s", log)
+	}
+}
+
+// A journal cut short gives the entries it still holds, and the analysis
+// says the file was not read whole.
+func TestLinuxLogsJournalIncomplete(t *testing.T) {
+	root := t.TempDir()
+	writeJournal(t, root, "plain-compact")
+	p := filepath.Join(root, filepath.FromSlash("uploads/auto/var/log/journal/0a1b2c3d4e5f60718293a4b5c6d7e8f9/system.journal"))
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cut := strings.Index(string(b), "Accepted password for deploy")
+	if cut < 0 {
+		t.Fatal("message introuvable")
+	}
+	if err := os.WriteFile(p, b[:cut], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stats, ev, _, log := runJournalTest(t, root)
+	// Kernel, systemd, twelve failures and the unknown account.
+	if ev.n != 15 || stats["journal_incomplete"] != 1 {
+		t.Errorf("timeline %d, stats %+v\n%s", ev.n, stats, log)
+	}
+	if !strings.Contains(log, "lecture incomplète : 22 entrées annoncées par l'en-tête, 15 lues") || !strings.Contains(log, "objet invalide à l'offset") {
 		t.Errorf("journal de l'analyse :\n%s", log)
 	}
 }

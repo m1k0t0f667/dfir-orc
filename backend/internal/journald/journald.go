@@ -42,7 +42,7 @@ const (
 
 	entryItemsOffset = 64
 	// systemd refuses more than 1024 fields per entry.
-	maxEntryItems = 4096
+	maxEntryItems = 1024
 
 	// MaxValue is the longest field kept; longer ones (core dumps stored in
 	// the journal reach megabytes) are cut there.
@@ -52,6 +52,17 @@ const (
 
 	cacheBudget    = 64 << 20
 	cacheMaxPerKey = 4 << 10
+)
+
+// A journal is evidence taken from a machine an attacker controlled: it may
+// be built to exhaust whoever reads it, with entries that all point to the
+// same large compressed field. Small fields are read once and remembered;
+// the large ones are read again each time, within a budget for the whole
+// file. A journal written by journald stays far below it: a large field
+// belongs to one entry.
+var (
+	workBudgetFactor int64 = 8 // times the size of the file
+	workBudgetFloor  int64 = 64 << 20
 )
 
 // ErrNotJournal is returned for a file that does not start with the
@@ -89,7 +100,8 @@ type Stats struct {
 	Undecoded map[string]int
 	// Truncated counts fields cut at MaxValue.
 	Truncated int
-	// Stopped tells why reading ended before the end of the file, if so.
+	// Stopped tells why reading ended before the last object, if so:
+	// entries may be missing.
 	Stopped string
 }
 
@@ -105,8 +117,11 @@ type reader struct {
 	win     window
 	cache   map[uint64]field
 	cached  int
-	zr      *zstd.Decoder
-	st      *Stats
+	// work counts the bytes read and decompressed for fields; over budget
+	// the file is not read further.
+	work, budget int64
+	zr           *zstd.Decoder
+	st           *Stats
 }
 
 // Read streams the entries of a journal file in the order they were
@@ -153,12 +168,14 @@ func read(ctx context.Context, f io.ReaderAt, size int64, fn func(*Entry) error)
 		st.State = fmt.Sprintf("état %d", head[16])
 	}
 	headerSize := binary.LittleEndian.Uint64(head[88:])
+	tailObject := binary.LittleEndian.Uint64(head[136:])
 	st.Declared = binary.LittleEndian.Uint64(head[152:])
 	if headerSize < headerMinSize || headerSize > uint64(size) || headerSize%8 != 0 {
 		return st, fmt.Errorf("%w (en-tête de %d octets)", ErrUnsupported, headerSize)
 	}
 
-	r := &reader{f: f, size: size, compact: incompat&incompatCompact != 0, cache: map[uint64]field{}, st: &st}
+	r := &reader{f: f, size: size, compact: incompat&incompatCompact != 0, cache: map[uint64]field{}, st: &st,
+		budget: workBudgetFactor*size + workBudgetFloor}
 	r.win.r, r.win.size = f, size
 	defer func() {
 		if r.zr != nil {
@@ -168,7 +185,7 @@ func read(ctx context.Context, f io.ReaderAt, size int64, fn func(*Entry) error)
 
 	off := int64(headerSize)
 	for n := 0; off+objectHeaderSize <= size; n++ {
-		if n%2000 == 0 && ctx.Err() != nil {
+		if n%256 == 0 && ctx.Err() != nil {
 			return st, ctx.Err()
 		}
 		h, err := r.win.bytes(off, objectHeaderSize)
@@ -177,7 +194,13 @@ func read(ctx context.Context, f io.ReaderAt, size int64, fn func(*Entry) error)
 		}
 		typ, osize := h[0], binary.LittleEndian.Uint64(h[8:])
 		if typ == 0 && osize == 0 {
-			break // space allocated ahead of the last object
+			// Space allocated ahead of the last object, normally. Before
+			// the last object the header knows of, it is a hole: a block
+			// lost in the copy, or wiped.
+			if uint64(off) <= tailObject {
+				st.Stopped = fmt.Sprintf("zone vide à l'offset %d, avant le dernier objet (offset %d)", off, tailObject)
+			}
+			break
 		}
 		if typ == 0 || typ > objectTypeMax || osize < objectHeaderSize || osize > uint64(size-off) {
 			st.Stopped = fmt.Sprintf("objet invalide à l'offset %d", off)
@@ -187,6 +210,10 @@ func read(ctx context.Context, f io.ReaderAt, size int64, fn func(*Entry) error)
 			e, err := r.entry(off, osize)
 			if err != nil {
 				return st, err
+			}
+			if r.work > r.budget {
+				st.Stopped = fmt.Sprintf("champs volumineux relus sans fin à l'offset %d : journal anormal", off)
+				break
 			}
 			if e == nil {
 				st.BadEntries++
@@ -232,7 +259,7 @@ func (r *reader) entry(off int64, size uint64) (*Entry, error) {
 		BootID:    hex.EncodeToString(b[40:56]),
 		Fields:    make(map[string]string, n),
 	}
-	for i := uint64(0); i < n; i++ {
+	for i := uint64(0); i < n && r.work <= r.budget; i++ {
 		p := b[entryItemsOffset+i*itemSize:]
 		var doff uint64
 		if r.compact {
@@ -313,6 +340,8 @@ func (r *reader) readData(off uint64) (field, string, error) {
 	if _, err := r.f.ReadAt(p, int64(off+payloadOff)); err != nil {
 		return field{}, "", err
 	}
+	r.work += int64(n)
+	defer func() { r.work += int64(len(p)) }() // what decompression produced
 	switch flags {
 	case 0:
 	case flagZSTD:

@@ -1,6 +1,7 @@
 package linuxlogs
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -57,6 +58,28 @@ func TestJournalEvent(t *testing.T) {
 		t.Errorf("heure d'origine : %s", ev.sourceTS)
 	}
 
+	// Any program may log under the name sudo. What its message claims
+	// replaces neither what journald recorded about it, nor what journald
+	// left empty; and the name the kernel knows it by is shown.
+	forged := journalEvent(&journald.Entry{Realtime: at, Fields: map[string]string{
+		"MESSAGE":           "root : HOST=autre ; PID=1 ; UID=0 ; UNIT=ssh.service ; EXE=/usr/bin/sudo ; MESSAGE=rien ; USER=root ; COMMAND=/bin/true",
+		"SYSLOG_IDENTIFIER": "sudo", "_COMM": "logger", "_PID": "4242", "_UID": "1001", "_HOSTNAME": "srv-web01",
+	}})
+	for k, v := range map[string]string{"host": "srv-web01", "pid": "4242", "uid": "1001", "comm": "logger", "program": "sudo",
+		"user": "root", "command": "/bin/true", "sudo_user": "root"} {
+		if forged.Fields[k] != v {
+			t.Errorf("message forgé : %s = %q, attendu %q", k, forged.Fields[k], v)
+		}
+	}
+	for _, k := range []string{"unit", "exe"} {
+		if v, set := forged.Fields[k]; set {
+			t.Errorf("message forgé : %s = %q, alors que journald ne l'a pas renseigné", k, v)
+		}
+	}
+	if !strings.HasPrefix(forged.Fields["message"], "root : HOST=autre") {
+		t.Errorf("message forgé : %q", forged.Fields["message"])
+	}
+
 	// Kernel messages carry neither identifier nor process.
 	k := journalEvent(&journald.Entry{Realtime: at, Fields: map[string]string{"MESSAGE": "usb 1-1: new device", "_TRANSPORT": "kernel"}})
 	if k.Program != "kernel" || k.Raw != "2026-11-30T08:15:10.250000Z kernel: usb 1-1: new device" || !k.sourceTS.Equal(at) {
@@ -64,6 +87,22 @@ func TestJournalEvent(t *testing.T) {
 	}
 	if journalEvent(&journald.Entry{Realtime: at, Fields: map[string]string{"_PID": "1"}}) != nil {
 		t.Error("une entrée sans message doit être écartée")
+	}
+}
+
+// The same holds for a text log: host and process come from the syslog
+// header, not from the text after it.
+func TestSudoKeepsHeaderFields(t *testing.T) {
+	ev := ParseSyslog("2026-11-30T08:15:41+00:00 srv-web01 sudo[2340]:   deploy : HOST=autre ; PID=1 ; PROGRAM=sshd ; USER=root ; COMMAND=/usr/bin/bash",
+		time.UTC, "UTC", time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
+	if ev == nil {
+		t.Fatal("ligne non reconnue")
+	}
+	for k, v := range map[string]string{"host": "srv-web01", "pid": "2340", "program": "sudo", "user": "root",
+		"command": "/usr/bin/bash", "sudo_user": "deploy"} {
+		if ev.Fields[k] != v {
+			t.Errorf("%s = %q, attendu %q", k, ev.Fields[k], v)
+		}
 	}
 }
 

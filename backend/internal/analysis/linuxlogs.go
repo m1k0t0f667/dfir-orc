@@ -187,6 +187,7 @@ func runLinuxLogsWith(ctx context.Context, load func() (*linuxRuleSet, error), d
 		nTwins     = 0
 		undecoded  = 0
 		unreadable = 0
+		incomplete = 0
 		hasJournal = false
 	)
 	for _, lf := range files {
@@ -272,6 +273,12 @@ func runLinuxLogsWith(ctx context.Context, load func() (*linuxRuleSet, error), d
 			if st.BadEntries > 0 || st.Stopped != "" {
 				fmt.Fprintf(log, "  fichier abîmé : %d entrées illisibles ; %s\n", st.BadEntries, firstNonEmpty(st.Stopped, "lu jusqu'au bout"))
 			}
+			if read := uint64(st.Entries + st.BadEntries); st.Stopped != "" || read < st.Declared {
+				// Entries the file should hold were not read: say so where
+				// the analyst looks, not only in the log.
+				incomplete++
+				fmt.Fprintf(log, "  lecture incomplète : %d entrées annoncées par l'en-tête, %d lues\n", st.Declared, read)
+			}
 			for reason, n := range st.Undecoded {
 				undecoded += n
 				fmt.Fprintf(log, "  %d champs non lus (%s)\n", n, reason)
@@ -345,6 +352,7 @@ func runLinuxLogsWith(ctx context.Context, load func() (*linuxRuleSet, error), d
 		"journal_twins":      nTwins,
 		"journal_undecoded":  undecoded,
 		"journal_unreadable": unreadable,
+		"journal_incomplete": incomplete,
 	}, "", nil
 }
 

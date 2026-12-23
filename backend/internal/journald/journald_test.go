@@ -180,6 +180,17 @@ func TestReadDamaged(t *testing.T) {
 		t.Errorf("objet abîmé : %d entrées, %v, %+v", n, err, st)
 	}
 
+	// The same object wiped: a hole before the last object is not the end
+	// of the journal, and is reported as such.
+	wiped := bytes.Clone(raw)
+	for i := 0; i < int((leU64(raw[off+8:])+7)&^7); i++ {
+		wiped[off+i] = 0
+	}
+	n, st, err = count(wiped)
+	if err != nil || n >= 22 || !strings.HasPrefix(st.Stopped, "zone vide à l'offset") {
+		t.Errorf("objet effacé : %d entrées, %v, %+v", n, err, st)
+	}
+
 	// Noise after a valid header must not panic nor loop.
 	noise := bytes.Clone(raw[:end])
 	for i := int(leU64(raw[88:])); i < len(noise); i += 7 {
@@ -187,6 +198,27 @@ func TestReadDamaged(t *testing.T) {
 	}
 	if _, _, err := count(noise); err != nil {
 		t.Errorf("bruit : %v", err)
+	}
+}
+
+// A journal built to make its reader decompress the same large field over
+// and over is given up, and said to be abnormal.
+func TestReadWorkBudget(t *testing.T) {
+	path := fixture(t, "zstd-compact")
+	factor, floor := workBudgetFactor, workBudgetFloor
+	defer func() { workBudgetFactor, workBudgetFloor = factor, floor }()
+
+	// The fixture needs well under a mebibyte.
+	workBudgetFactor, workBudgetFloor = 0, 1<<20
+	if es, st := readAll(t, path); len(es) != 22 || st.Stopped != "" {
+		t.Fatalf("%d entrées, %+v", len(es), st)
+	}
+	// With room for the short fields only, reading stops at the entry that
+	// carries the 128 KiB message.
+	workBudgetFloor = 16 << 10
+	es, st := readAll(t, path)
+	if len(es) != 20 || !strings.Contains(st.Stopped, "journal anormal") {
+		t.Errorf("%d entrées, %+v", len(es), st)
 	}
 }
 

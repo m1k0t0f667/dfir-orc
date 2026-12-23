@@ -22,6 +22,11 @@ var journalFields = [][2]string{
 	{"PRIORITY", "priority"}, {"_TRANSPORT", "transport"},
 }
 
+// Names a journal event always sets itself, even to nothing, so that the
+// text of a message cannot put a value of its own there.
+var journalOwn = []string{"host", "program", "pid", "uid", "unit", "exe", "cmdline", "comm", "priority",
+	"transport", "facility"}
+
 const maxJournalCmdline = 2000
 
 // ParseJournal streams the entries of a journald file as events shaped
@@ -88,11 +93,27 @@ func journalEvent(e *journald.Entry) *Event {
 	if n, err := strconv.Atoi(in["SYSLOG_FACILITY"]); err == nil && n >= 0 && n < len(facilities) {
 		f["facility"] = facilities[n]
 	}
+	// SYSLOG_IDENTIFIER is what the program says it is, _COMM what the
+	// kernel says: worth showing when they disagree (logger -t sshd).
+	if comm := in["_COMM"]; comm != "" && !strings.EqualFold(comm, tag) {
+		f["comm"] = comm
+	}
+	// The parsers read text the program wrote: the fields above come first
+	// and are not theirs to set.
+	reserved := map[string]bool{}
+	for _, k := range journalOwn {
+		if _, set := f[k]; !set {
+			f[k], reserved[k] = "", true
+		}
+	}
 	switch prog {
 	case "sshd":
 		parseSSHD(msg, f)
 	case "sudo":
 		parseSudo(msg, f)
+	}
+	for k := range reserved {
+		delete(f, k)
 	}
 
 	var raw strings.Builder
