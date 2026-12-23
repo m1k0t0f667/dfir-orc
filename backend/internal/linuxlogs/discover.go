@@ -1,5 +1,5 @@
 // Package linuxlogs finds Linux system logs inside a collection (syslog,
-// auth/secure, cron, auditd, vsftpd, shell histories) and parses them into
+// auth/secure, cron, auditd, vsftpd, journald, shell histories) and parses them into
 // events carrying the fields used by the Sigma "product: linux" rules.
 package linuxlogs
 
@@ -21,6 +21,7 @@ const (
 	KindAudit   = "audit"   // auditd audit.log
 	KindVsftpd  = "vsftpd"  // vsftpd.log
 	KindHistory = "history" // shell histories
+	KindJournal = "journal" // journald binary files
 )
 
 // LogFile is a Linux log discovered in a collection.
@@ -66,6 +67,11 @@ func kindOf(rel string) string {
 		if strings.Contains(lower, d) {
 			return ""
 		}
+	}
+	// var/log/journal/<machine id>/system.journal, system@….journal,
+	// user-1000.journal; "~" marks a file journald found not closed properly.
+	if strings.Contains(lower, "/journal/") && (strings.HasSuffix(base, ".journal") || strings.HasSuffix(base, ".journal~")) {
+		return KindJournal
 	}
 	return logNames[reRotation.ReplaceAllString(base, "")]
 }

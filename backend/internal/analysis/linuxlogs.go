@@ -3,12 +3,14 @@ package analysis
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/hbriffaux/dfir-orc/backend/internal/journald"
 	"github.com/hbriffaux/dfir-orc/backend/internal/linuxlogs"
 	"github.com/hbriffaux/dfir-orc/backend/internal/sigma"
 	"github.com/hbriffaux/dfir-orc/backend/internal/sources"
@@ -91,6 +93,12 @@ func linuxEventServices(ev *linuxlogs.Event) []string {
 	switch ev.Kind {
 	case linuxlogs.KindAuth:
 		out = append(out, "auth")
+	case linuxlogs.KindJournal:
+		// The journal holds every facility: auth.log is what a syslog
+		// daemon files under auth and authpriv.
+		if f := ev.Fields["facility"]; f == "auth" || f == "authpriv" {
+			out = append(out, "auth")
+		}
 	case linuxlogs.KindCron:
 		if ev.Program != "cron" {
 			out = append(out, "cron")
@@ -121,10 +129,13 @@ func auditInTimeline(typ string) bool {
 }
 
 // linuxFileOrder reads the most valuable logs first: the timeline has a
-// global row limit that a large messages file could otherwise exhaust.
+// global row limit that a large messages file could otherwise exhaust. The
+// journal comes last: its entries are compared with the text lines already
+// read, to leave out those a syslog daemon copied there.
 var linuxFileOrder = map[string]int{
 	linuxlogs.KindAuth: 0, linuxlogs.KindAudit: 1, linuxlogs.KindHistory: 2,
 	linuxlogs.KindCron: 3, linuxlogs.KindVsftpd: 4, linuxlogs.KindSyslog: 5,
+	linuxlogs.KindJournal: 6,
 }
 
 // runLinuxLogs parses Linux system logs into the timeline and evaluates the
@@ -142,7 +153,7 @@ func runLinuxLogsWith(ctx context.Context, load func() (*linuxRuleSet, error), d
 		return nil, "", err
 	}
 	if len(files) == 0 {
-		return nil, "aucun journal Linux (auth/secure, syslog/messages, cron, auditd, vsftpd, historique shell) dans la collecte", nil
+		return nil, "aucun journal Linux (auth/secure, syslog/messages, journald, cron, auditd, vsftpd, historique shell) dans la collecte", nil
 	}
 	for _, d := range dups {
 		fmt.Fprintf(log, "doublon ignoré : %s (identique à %s)\n", d.Rel, d.SameAs)
@@ -159,8 +170,8 @@ func runLinuxLogsWith(ctx context.Context, load func() (*linuxRuleSet, error), d
 	}
 	sort.SliceStable(files, func(i, j int) bool { return linuxFileOrder[files[i].Kind] < linuxFileOrder[files[j].Kind] })
 
+	hits := newHitStore(rules.correlations, len(rules.correlated))
 	var (
-		hits        []sigma.Hit
 		perRule     = map[*sigma.Rule]int{}
 		capped      = map[string]int{}
 		levels      = map[string]int{}
@@ -170,9 +181,20 @@ func runLinuxLogsWith(ctx context.Context, load func() (*linuxRuleSet, error), d
 		nEvents     = 0
 		notInTL     = 0
 		timelineCap = false
+		// Journal entries also present in a text log, fields journald
+		// stored in a way that is not read, journal files left out.
+		twins      linuxlogs.Twins
+		nTwins     = 0
+		undecoded  = 0
+		unreadable = 0
+		incomplete = 0
+		hasJournal = false
 	)
 	for _, lf := range files {
-		parsed, bad, err := linuxlogs.Parse(ctx, lf, loc, zoneNote, func(ev linuxlogs.Event) error {
+		hasJournal = hasJournal || lf.Kind == linuxlogs.KindJournal
+	}
+	for _, lf := range files {
+		handle := func(ev linuxlogs.Event) error {
 			search := ev.Search()
 			le := linuxEvent{fields: ev.Fields, search: search, lower: strings.ToLower(search)}
 			var ts *time.Time
@@ -188,7 +210,7 @@ func runLinuxLogsWith(ctx context.Context, load func() (*linuxRuleSet, error), d
 					}
 					matched = true
 					if rules.correlated[r] && ts != nil {
-						hits = append(hits, sigma.Hit{Rule: r, TS: *ts, Event: le})
+						hits.add(r, *ts, le)
 					}
 					if rules.suppressed[r] {
 						continue
@@ -223,6 +245,54 @@ func runLinuxLogsWith(ctx context.Context, load func() (*linuxRuleSet, error), d
 			}
 			nEvents++
 			return nil
+		}
+		if lf.Kind == linuxlogs.KindJournal {
+			same := 0
+			parsed, bad, st, err := linuxlogs.ParseJournal(ctx, lf, func(ev linuxlogs.Event) error {
+				if twins.Take(&ev) {
+					same++
+					return nil
+				}
+				return handle(ev)
+			})
+			if err != nil {
+				if !errors.Is(err, journald.ErrNotJournal) && !errors.Is(err, journald.ErrUnsupported) {
+					return nil, "", fmt.Errorf("%s : %w", lf.Rel, err)
+				}
+				// Not a journal, or one this reader does not know: the
+				// other logs are still worth reading.
+				unreadable++
+				fmt.Fprintf(log, "%s (journal) : non lu, %v\n", lf.Rel, err)
+				continue
+			}
+			lines[lf.Kind] += parsed - same
+			skipped += bad
+			nTwins += same
+			fmt.Fprintf(log, "%s (journal, %s) : %d entrées, %d sans message, %d déjà lues dans un journal texte\n",
+				lf.Rel, st.State, parsed, bad, same)
+			if st.BadEntries > 0 || st.Stopped != "" {
+				fmt.Fprintf(log, "  fichier abîmé : %d entrées illisibles ; %s\n", st.BadEntries, firstNonEmpty(st.Stopped, "lu jusqu'au bout"))
+			}
+			if read := uint64(st.Entries + st.BadEntries); st.Stopped != "" || read < st.Declared || st.Undecoded[journald.OverBudget] > 0 {
+				// Entries the file should hold were not read: say so where
+				// the analyst looks, not only in the log.
+				incomplete++
+				fmt.Fprintf(log, "  lecture incomplète : %d entrées annoncées par l'en-tête, %d lues\n", st.Declared, read)
+			}
+			for reason, n := range st.Undecoded {
+				undecoded += n
+				fmt.Fprintf(log, "  %d champs non lus (%s)\n", n, reason)
+			}
+			if st.Truncated > 0 {
+				fmt.Fprintf(log, "  %d champs coupés à %d Kio\n", st.Truncated, journald.MaxValue>>10)
+			}
+			continue
+		}
+		parsed, bad, err := linuxlogs.Parse(ctx, lf, loc, zoneNote, func(ev linuxlogs.Event) error {
+			if hasJournal {
+				twins.Note(&ev)
+			}
+			return handle(ev)
 		})
 		if err != nil {
 			return nil, "", fmt.Errorf("%s : %w", lf.Rel, err)
@@ -231,9 +301,12 @@ func runLinuxLogsWith(ctx context.Context, load func() (*linuxRuleSet, error), d
 		skipped += bad
 		fmt.Fprintf(log, "%s (%s) : %d lignes, %d non reconnues\n", lf.Rel, lf.Kind, parsed, bad)
 	}
+	if twins.Full {
+		fmt.Fprintf(log, "journaux texte trop nombreux pour être tous comparés au journal : des messages peuvent figurer deux fois\n")
+	}
 
 	for _, c := range rules.correlations {
-		for _, m := range c.Correlate(hits) {
+		for _, m := range c.Correlate(hits.hits) {
 			sev := normSeverity(c.Level)
 			levels[sev]++
 			nFindings++
@@ -242,7 +315,7 @@ func runLinuxLogsWith(ctx context.Context, load func() (*linuxRuleSet, error), d
 				if i >= 20 {
 					break
 				}
-				evs = append(evs, map[string]any{"rule": h.Rule.Title, "ts": h.TS, "raw": h.Event.(linuxEvent).search})
+				evs = append(evs, map[string]any{"rule": h.Rule.Title, "ts": h.TS, "raw": h.Event.Raw()})
 			}
 			data, _ := json.Marshal(map[string]any{"rule": ruleMeta(c), "window_start": m.Start, "window_end": m.End,
 				"group": m.Group, "events": evs})
@@ -253,6 +326,21 @@ func runLinuxLogsWith(ctx context.Context, load func() (*linuxRuleSet, error), d
 				Data: data}); err != nil {
 				return nil, "", err
 			}
+		}
+	}
+	// A correlation computed on part of its events may have missed what
+	// came after: said with the detections, not only in the log.
+	hitsDropped := 0
+	for r, n := range hits.dropped {
+		hitsDropped += n
+		levels["medium"]++
+		nFindings++
+		fmt.Fprintf(log, "règle « %s » : %d événements non comptés par les corrélations (mémoire)\n", r.Title, n)
+		data, _ := json.Marshal(map[string]any{"rule": ruleMeta(r), "not_counted": n,
+			"note": "Trop d'événements pour être tous gardés en mémoire : les corrélations qui s'appuient sur cette règle n'ont compté que les premiers lus."})
+		if err := findings.add(Finding{Severity: "medium", RuleTitle: "Corrélation incomplète : " + r.Title, RuleID: "dfirlab:correlation-incomplete",
+			Host: host, Target: fmt.Sprintf("%d événements non comptés", n), Data: data}); err != nil {
+			return nil, "", err
 		}
 	}
 	for title, n := range capped {
@@ -274,6 +362,13 @@ func runLinuxLogsWith(ctx context.Context, load func() (*linuxRuleSet, error), d
 		"audit_not_copied": notInTL,
 		"timeline_full":    timelineCap,
 		"duplicates":       len(dups),
+		// journald: entries left out because a text log holds the same
+		// message, fields and files that could not be read.
+		"journal_twins":      nTwins,
+		"journal_undecoded":  undecoded,
+		"journal_unreadable": unreadable,
+		"journal_incomplete": incomplete,
+		"correlation_capped": hitsDropped,
 	}, "", nil
 }
 
@@ -297,6 +392,7 @@ func linuxArtifact(lf linuxlogs.LogFile) string {
 	name := map[string]string{
 		linuxlogs.KindAuth: "Auth", linuxlogs.KindSyslog: "Syslog", linuxlogs.KindCron: "Cron",
 		linuxlogs.KindAudit: "Auditd", linuxlogs.KindVsftpd: "Vsftpd", linuxlogs.KindHistory: "ShellHistory",
+		linuxlogs.KindJournal: "Journald",
 	}[lf.Kind]
 	return "LinuxLogs." + name + "/" + lf.Rel
 }

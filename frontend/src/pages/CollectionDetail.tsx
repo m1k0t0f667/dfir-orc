@@ -263,6 +263,19 @@ function Summary({ c, reload }: { c: Collection; reload: () => void }) {
                           ? `, ${r.stats.audit_not_copied.toLocaleString("fr-FR")} enregistrements auditd analysés mais non copiés`
                           : ""}
                         {r.stats?.duplicates ? `, ${r.stats.duplicates} journaux en double ignorés` : ""}
+                        {r.stats?.journal_twins
+                          ? `, ${r.stats.journal_twins.toLocaleString("fr-FR")} entrées journald déjà lues dans un journal texte`
+                          : ""}
+                        {r.stats?.journal_undecoded
+                          ? `, ${r.stats.journal_undecoded.toLocaleString("fr-FR")} champs journald non lus (compression XZ, champ abîmé ou journal anormal)`
+                          : ""}
+                        {r.stats?.journal_unreadable ? `, ${r.stats.journal_unreadable} fichiers journald illisibles` : ""}
+                        {r.stats?.journal_incomplete
+                          ? `, ${r.stats.journal_incomplete} fichiers journald lus en partie (abîmés ou anormaux, voir le journal de l'analyse)`
+                          : ""}
+                        {r.stats?.correlation_capped
+                          ? `, corrélations calculées sans ${r.stats.correlation_capped.toLocaleString("fr-FR")} événements (trop nombreux)`
+                          : ""}
                         {r.stats?.timeline_full ? " — timeline pleine, lignes suivantes non copiées" : ""}
                       </div>
                     )}

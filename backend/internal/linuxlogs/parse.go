@@ -31,6 +31,8 @@ type Event struct {
 	// Decoded holds values decoded from auditd hexadecimal encoding, so
 	// keyword rules also see them.
 	Decoded string
+	// sourceTS is set on journal entries: when the program logged them.
+	sourceTS time.Time
 }
 
 // Search is the text keyword rules are matched against.
@@ -186,27 +188,86 @@ func parseSSHD(msg string, f map[string]string) {
 	}
 }
 
+// A second field of sudo's own inside what should be the command.
+var reSudoFieldInCommand = regexp.MustCompile(`COMMAND=| ; (?:TTY|PWD|USER|GROUP|TSID|ENV)=`)
+
+// A field of sudo's at the start of a text or after a separator, the
+// separator itself being allowed to open the text (a line cut just before
+// it).
+var reSudoField = regexp.MustCompile(`(?:^;? ?| ; ?)(?:TTY|PWD|USER|GROUP|TSID|ENV|COMMAND)=`)
+
+const sudoContinued = "(command continued)"
+
 // parseSudo splits "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ;
 // COMMAND=/bin/bash". USER is the target account (Sigma sudo rules),
 // sudo_user the account that ran sudo.
+//
+// The message is whatever a program chose to log under the name sudo: its
+// keys never replace a field set before it was read (host, pid, and for
+// journald the fields journald itself filled in).
+//
+// sudo writes its fields in a fixed order but escapes neither the current
+// directory nor the command. "PWD=/tmp/x ; USER=nobody ; COMMAND=/bin/true
+// ; USER=root ; COMMAND=/bin/sh" is either a strange directory or strange
+// arguments, and nothing in the line tells which. The line is then marked
+// sudo_ambiguous, which a platform rule reports (rules/sudo.yml): COMMAND
+// holds everything from the first "COMMAND=" on, so that a rule on its
+// content still sees both readings, and USER is the last one before it.
 func parseSudo(msg string, f map[string]string) {
 	who, rest, ok := strings.Cut(msg, " : ")
 	if !ok {
 		return
 	}
-	f["sudo_user"] = strings.TrimSpace(who)
+	own := map[string]string{"sudo_user": strings.TrimSpace(who)}
+	ambiguous := false
+	// sudo cuts a long line in several, the next ones starting with this
+	// mark. What follows is normally the end of the command; when fields
+	// are there, the cut fell before them (a very long directory does
+	// it), and neither line can be read alone.
+	if tail, cont := strings.CutPrefix(strings.TrimSpace(rest), sudoContinued); cont {
+		tail = strings.TrimSpace(tail)
+		if !reSudoField.MatchString(tail) {
+			if _, set := f["command"]; !set {
+				f["command"] = tail
+			}
+			f["sudo_continued"] = "true"
+			if _, set := f["sudo_user"]; !set {
+				f["sudo_user"] = own["sudo_user"]
+			}
+			return
+		}
+		rest, ambiguous = tail, true
+	}
 	cmd := ""
 	if i := strings.Index(rest, "COMMAND="); i >= 0 {
 		cmd, rest = rest[i+len("COMMAND="):], rest[:i]
+		ambiguous = ambiguous || reSudoFieldInCommand.MatchString(cmd)
+	} else if reSudoField.MatchString(rest) {
+		// sudo always ends its line with COMMAND (list, validate and
+		// sudoedit included): fields without it are a line cut before the
+		// command, whose rest is in a continuation line or lost.
+		ambiguous = true
 	}
 	for _, part := range strings.Split(rest, " ; ") {
 		k, v, ok := strings.Cut(strings.TrimSpace(part), "=")
 		if ok && k != "" && !strings.Contains(k, " ") {
-			f[strings.ToLower(k)] = strings.TrimSpace(strings.TrimSuffix(v, ";"))
+			k = strings.ToLower(k)
+			if _, twice := own[k]; twice {
+				ambiguous = true
+			}
+			own[k] = strings.TrimSpace(strings.TrimSuffix(v, ";"))
 		}
 	}
 	if cmd != "" {
-		f["command"] = strings.TrimSpace(cmd)
+		own["command"] = strings.TrimSpace(cmd)
+	}
+	if ambiguous {
+		own["sudo_ambiguous"] = "true"
+	}
+	for k, v := range own {
+		if _, set := f[k]; !set {
+			f[k] = v
+		}
 	}
 }
 

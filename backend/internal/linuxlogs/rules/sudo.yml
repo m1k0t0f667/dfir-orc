@@ -1,0 +1,33 @@
+# Règles plateforme — sudo.
+#
+# Le moteur « Journaux Linux » découpe les lignes de sudo en champs (USER,
+# COMMAND, PWD, TTY…). sudo écrit ces champs sans échapper le répertoire
+# courant ni la commande : le moteur marque sudo_ambiguous les lignes où un
+# champ apparaît deux fois, et celles que sudo a coupées avant la commande.
+title: Ligne sudo ambiguë (champ répété ou ligne coupée)
+id: 7d2c9b14-5e3a-4f80-a6c1-2b8e4d0f9a37
+name: dfirlab_sudo_ambiguous
+status: experimental
+description: |
+  La ligne de journal de sudo contient plusieurs fois USER=, COMMAND= ou un autre champ.
+  sudo n'échappe ni le répertoire courant ni la commande : un répertoire ou un argument
+  nommé pour ressembler à un champ fait lire un autre compte ou une autre commande que
+  ceux réellement utilisés, et peut faire manquer une règle. Même marque quand la ligne
+  est coupée avant COMMAND= (répertoire très long) : la commande est alors dans la ligne
+  « (command continued) » suivante, ou perdue. Lire les lignes brutes.
+author: DFIR Lab
+date: 2026-12-23
+tags:
+  - attack.defense-evasion
+  - attack.t1036
+logsource:
+  product: linux
+  service: sudo
+detection:
+  selection:
+    sudo_ambiguous: 'true'
+  condition: selection
+falsepositives:
+  - Commande dont un argument contient « COMMAND= » ou « ; USER= »
+  - Répertoire courant assez long pour que sudo coupe la ligne
+level: medium

@@ -45,6 +45,7 @@ sudo, cron ou auditd, alors que SigmaHQ publie environ 80 règles
   sans effet : elles supposent une télémétrie EDR (Sysmon for Linux, eBPF)
   absente des collectes.
 - journald (format binaire) n'est pas lu ; seuls les journaux texte le sont.
+  (Levé depuis : [ADR 0033](0033-lecture-de-journald.md).)
 - Un historique bash sans `HISTTIMEFORMAT` produit des événements non datés.
 
 ## Alternatives écartées
