@@ -329,6 +329,17 @@ export async function mockApi(page: Page, role: "admin" | "analyst" | "viewer" =
       if (offset >= MAX_DEPTH) return undefined;
       return { total: hit.length, total_capped: false, max_depth: MAX_DEPTH, items: hit.slice(offset, Math.min(offset + limit, MAX_DEPTH)) };
     }
+    if (/^\/cases\/\d+\/search$/.test(path)) {
+      const text = (q.get("q") ?? "").toLowerCase();
+      return {
+        query: q.get("q"),
+        type: /^[\d.]+$/.test(text) ? "ip" : "string",
+        hosts: collections.map((c) => {
+          const found = events.filter((e) => e.collection_id === c.id && e.ts && e.message.toLowerCase().includes(text)).map((e) => e.ts!);
+          return { collection_id: c.id, collection_name: c.name, hostname: c.hostname, events: found.length, events_first: found[0] ?? null, events_last: found.at(-1) ?? null, findings: 0, findings_first: null, findings_last: null };
+        }),
+      };
+    }
     if (path === "/iocs" && method === "POST") return { id: 1, type: /^[\d.]+$/.test(body.value) ? "ip" : "string", value: body.value };
     if (path.endsWith("/findings/summary")) {
       const groups = new Map<string, RuleSummary>();

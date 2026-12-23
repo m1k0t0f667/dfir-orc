@@ -29,6 +29,7 @@ npm run e2e -- --ui               # les mêmes, pas à pas
 | `src/components/Suppressions.tsx` | Règles masquées |
 | `src/components/Timeline.tsx` | Timeline d'un dossier ou d'une collecte : lignes, jours, silences, recherche qui surligne ou filtre, détail |
 | `src/components/Density.tsx` | Pistes d'activité par machine au-dessus de la timeline : barres, détections graves, choix de la période au glisser |
+| `src/components/Palette.tsx` | Palette de commandes, reconnaissance d'un indicateur collé, touches de tout écran, aide des raccourcis |
 | `src/components/Values.tsx` | Champs d'une preuve, et menu d'une valeur : pivoter, surligner, ajouter aux IOC, copier |
 | `src/components/Deletions.tsx` | Suppression définitive d'un dossier, suivi et procès-verbal ([ADR 0021](../docs/adr/0021-cloisonnement-par-dossier-et-suppression.md)) |
 | `src/pages/` | Un fichier par écran |
@@ -59,6 +60,18 @@ npm run e2e -- --ui               # les mêmes, pas à pas
 
 ## Clavier
 
+Partout, hors d'un champ de saisie, d'un menu et d'un dialogue :
+
+| Touche | Action |
+|---|---|
+| `⌘K` (Mac), `Ctrl+K` (ailleurs) | Ouvrir ou fermer la palette, même depuis un champ |
+| `G` puis `D` | Détections du dossier courant |
+| `G` puis `T` | Timeline du dossier courant |
+| `G` puis `O` | Tous les dossiers |
+| `?` | Liste des raccourcis |
+
+La seconde touche doit suivre `G` dans la seconde. Ces touches sont écoutées avant celles de l'écran : après `G`, `T` change d'écran ; seul, il garde son sens dans les détections. Sur un Mac, `Ctrl+K` reste au système, où il efface la fin de la ligne.
+
 Dans les détections :
 
 | Touche | Action |
@@ -88,6 +101,18 @@ Dans la timeline :
 | `I` | Montrer ou replier le détail (le choix est gardé) |
 | `Entrée` `Échap` | Ouvrir, fermer le détail sur un petit écran |
 
+## Palette
+
+`components/Palette.tsx`. Elle liste, sans rien taper : les vues du dossier courant, ce que l'écran affiché sait faire, les autres écrans, le compte. Chaque ligne rappelle ses touches. Taper filtre les commandes sans tenir compte des accents ni de la casse, et ajoute les dossiers dont le nom contient le texte, ouverts d'abord.
+
+**Indicateur collé.** `recognize()` lit le texte comme le fera le serveur (`GuessIOCType`, `internal/analysis/ioc.go`) : adresse IP (v4 ou v6), hash (MD5, SHA-1, SHA-256, SHA-512), URL, domaine, nom de fichier. Un indicateur neutralisé pour le partage (`hxxp://`, `[.]`) est d'abord rétabli. Reconnu, il passe devant les commandes : pivoter dans le dossier, surligner dans la timeline, ajouter aux IOC du dossier (droit `iocs.write`). Hors d'un dossier, la palette propose de pivoter dans chacun des dossiers ouverts. Un texte de trois caractères ou plus qui n'est pas reconnu peut aussi se pivoter, mais après les commandes.
+
+**Commandes d'un écran.** Un écran déclare les siennes avec `useCommands(() => ({ title, items }))` : la fonction est appelée à l'ouverture de la palette et lit l'état du moment. Les détections y mettent le tri de la ligne ou de la sélection, l'attribution, le masquage, l'annulation, la timeline et le pivot ; la timeline, ses occurrences, son détail, ses pistes, son ordre et ses filtres. Une commande ne s'affiche que si l'utilisateur peut la lancer.
+
+**Lancement.** La palette se ferme, le focus revient où il était, puis la commande s'exécute. Une commande marquée `stay` (ajouter aux IOC) laisse la palette ouverte et y écrit sa réponse.
+
+Pas de commande de thème : l'interface suit celui du système.
+
 ## Timeline
 
 Le même composant sert au dossier (machines fusionnées, colonne « Machine ») et à une collecte. Tout ce qui choisit les événements est dans l'adresse : `q`, `mode=filter`, `host`, `art`, `from`, `to` (UTC, sans fuseau), `undated=1`, `order=desc`, et `at` pour l'événement à atteindre.
@@ -110,6 +135,7 @@ Le même composant sert au dossier (machines fusionnées, colonne « Machine »)
 |---|---|
 | `findings.spec.ts` | Densité, clavier, filtres, surlignage, tri d'une règle, d'une détection ou d'une sélection, touches de tri, annulation, masquage, états vide et erreur, réponse en retard |
 | `density.spec.ts` | Pistes par machine, marques des détections, curseur, période au glisser, élargir, clic vers un instant, choix d'une machine, collecte, repli, erreur |
+| `palette.spec.ts` | Ouverture et fermeture au clavier, filtre sans accents, indicateurs reconnus ou non, pivot, surlignage, ajout aux IOC, dossiers, `G` puis une lettre, aide `?`, commandes des détections et de la timeline, rôle lecteur, téléphone |
 | `timeline.spec.ts` | Densité, jours et silences, surligner et filtrer, `N` d'une page à l'autre et au-delà de la profondeur, filtres dans l'adresse, menu des valeurs, `T` et `P` depuis une détection, collecte, rôle lecteur, erreur, écran étroit |
 | `deletion.spec.ts` | Nom exact exigé, suppression incomplète et relance, procès-verbal, orphelins, droits |
 | `shell.spec.ts` | Dossier courant, menus et dialogues au clavier, rôle lecteur, téléphone |

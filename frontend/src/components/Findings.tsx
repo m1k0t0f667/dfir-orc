@@ -4,6 +4,7 @@ import { api } from "../api";
 import { Finding, RuleSummary, SEVERITIES, Severity, Suppression, TriageStatus } from "../types";
 import { useWorkspace, useCan } from "../workspace";
 import { DetailHandle, DirUser, FindingDetail, RuleRef, SETTABLE, TRIAGE_KEYS, TriageChange, plural } from "./FindingDetail";
+import { useCommands } from "./Palette";
 import { Icon } from "./icons";
 import { SuppressDialog, SuppressionList } from "./Suppressions";
 import { Empty, ErrorNote, Highlight, Modal, Pager, SevSign, engineLabel, fmtIso, sevLabel, triageLabel, useAction, useLoad, usePager } from "./ui";
@@ -339,6 +340,31 @@ export default function FindingsPanel({ scope, hosts, head }: { scope: FindingSc
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, []);
+  // The same actions, by their name.
+  useCommands(() => {
+    const undoing = can("findings.triage") && undos.length > 0;
+    if (!curRef) return undoing ? { title: "Détections", items: [{ label: "Annuler le dernier tri", keys: ["Z"], run: undo }] } : null;
+    const picked = selected.size > 0;
+    return {
+      title: selectionLabel ? selectionLabel : list ? `Détection « ${curRef.rule} »` : `Règle « ${curRef.rule} »`,
+      items: [
+        ...(mayTriage
+          ? [
+              ...SETTABLE.filter((s) => TRIAGE_KEYS[s]).map((s) => ({
+                label: `Qualifier : ${triageLabel[s].toLowerCase()}`,
+                keys: [TRIAGE_KEYS[s]!],
+                run: () => void (!act.busy && !source.loading && detail.current?.status(s)),
+              })),
+              { label: "Attribuer à un analyste…", keys: ["A"], run: () => detail.current?.assign() },
+              !picked && { label: "Masquer cette règle…", keys: ["M"], run: () => detail.current?.mask() },
+            ]
+          : []),
+        undoing && { label: "Annuler le dernier tri", keys: ["Z"], run: undo },
+        !picked && { label: "Voir dans la timeline", icon: "timeline" as const, keys: ["T"], run: () => leave(() => detail.current?.timeline()) },
+        !picked && { label: "Pivoter sur la cible", icon: "pivot" as const, keys: ["P"], run: () => leave(() => detail.current?.pivot()) },
+      ],
+    };
+  });
 
   const span = periodOf(ruleRows);
   const showHost = !scope.collectionId;

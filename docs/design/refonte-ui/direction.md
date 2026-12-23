@@ -102,10 +102,18 @@ Les trois encres ont au moins 4,6:1 sur tous les fonds, dans les deux thèmes.
 | `A` `M` | Attribuer, masquer | 4, fait |
 | `T` `P` | Voir dans la timeline, pivoter | 5, fait |
 | `N` `I` | Occurrence surlignée suivante (`Maj+N` : précédente), détail | 5, fait |
-| `⌘K` `?` | Palette, raccourcis | 7 |
-| `G` puis `D` `T` `O` | Détections, timeline, dossiers | 7 |
+| `⌘K` `?` | Palette, raccourcis | 7, fait |
+| `G` puis `D` `T` `O` | Détections, timeline, dossiers | 7, fait |
 
 La palette reconnaît une IP, un domaine ou un hash collé et propose d'abord de pivoter dessus.
+
+Écarts avec la maquette, à l'étape 7 :
+
+- `?` ouvre la liste des raccourcis, et non la palette : la palette ne montre que les touches des commandes de l'écran en cours.
+- Hors d'un Mac, la palette s'ouvre par `Ctrl+K`. Sur un Mac, seulement par `⌘K` : `Ctrl+K` y efface la fin de la ligne dans un champ.
+- La palette reconnaît aussi une URL, un nom de fichier, une adresse IPv6, et un indicateur neutralisé (`hxxp`, `[.]`), comme le serveur.
+- Hors d'un dossier, une IP collée propose les dossiers ouverts où pivoter.
+- Pas de « Aller à un dossier… » (`⌘O`) : taper le nom d'un dossier suffit. Pas de « Importer une collecte » (`⌘I`) ni de changement de thème : l'import reste sur l'écran du dossier, et l'interface suit le thème du système.
 
 ### États
 
@@ -150,7 +158,7 @@ Une pull request par étape.
 | 4 | Raccourcis de tri, sélection multiple, annulation. Fait | Petite |
 | 5 | Timeline : lignes denses, surligner ou filtrer, silences, détail à côté, menu des valeurs. Fait | Non |
 | 6 | Pistes de densité et choix de la période au glisser. Fait | Oui |
-| 7 | Palette ⌘K et reconnaissance des indicateurs | Non |
+| 7 | Palette ⌘K et reconnaissance des indicateurs. Fait | Non |
 | 8 | Liste des dossiers et Activité | Petite |
 | 9 | Autres écrans (collecteurs, sources, règles, utilisateurs) et remplacement des `window.confirm` restants | Non |
 | 10 | Membres et accès par dossier (ADR 0021, étape 3), page dédiée pour l'inventaire avant suppression | Oui |

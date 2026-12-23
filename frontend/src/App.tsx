@@ -6,6 +6,7 @@ import { Frame, Zone } from "./components/Shell";
 import { ErrorNote, Modal, useAction, useLoad } from "./components/ui";
 import { WorkspaceProvider } from "./workspace";
 import { TokensDialog } from "./components/Tokens";
+import { Palette, ShortcutsDialog, useGlobalKeys } from "./components/Palette";
 import { AuthConfig } from "./types";
 import Dashboard from "./pages/Dashboard";
 import Cases, { CaseDetail } from "./pages/Cases";
@@ -143,13 +144,22 @@ function PasswordDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** Under the workspace: G then D or T goes to the case being worked on. */
+function GlobalKeys(props: Parameters<typeof useGlobalKeys>[0]) {
+  useGlobalKeys(props);
+  return null;
+}
+
 function Shell() {
   const { can } = useAuth();
   const [pw, setPw] = useState(false);
   const [tokens, setTokens] = useState(false);
+  const [palette, setPalette] = useState(false);
+  const [help, setHelp] = useState(false);
   return (
     <WorkspaceProvider>
-      <Frame onPassword={() => setPw(true)} onTokens={() => setTokens(true)}>
+      <GlobalKeys onPalette={() => setPalette((p) => !p)} onShortcuts={() => setHelp(true)} />
+      <Frame onPassword={() => setPw(true)} onTokens={() => setTokens(true)} onPalette={() => setPalette(true)}>
         <Routes>
           <Route path="/" element={<Dashboard />} />
           <Route path="/cases" element={<Cases />} />
@@ -207,6 +217,8 @@ function Shell() {
       </Frame>
       {pw && <PasswordDialog onClose={() => setPw(false)} />}
       {tokens && <TokensDialog onClose={() => setTokens(false)} />}
+      {help && <ShortcutsDialog onClose={() => setHelp(false)} />}
+      {palette && <Palette onClose={() => setPalette(false)} onShortcuts={() => setHelp(true)} onPassword={() => setPw(true)} onTokens={() => setTokens(true)} />}
     </WorkspaceProvider>
   );
 }
