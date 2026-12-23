@@ -171,6 +171,10 @@ func (s *Server) routes(h func(pattern, perm string, fn httpx.HandlerFunc)) {
 	h("GET /api/collections/{id}/processes", auth.PermCaseRead, s.listProcesses)
 	h("GET /api/collections/{id}/processes/{proc}/tree", auth.PermCaseRead, s.processTree)
 	h("GET /api/collections/{id}/report", auth.PermCaseRead, s.collectionReport)
+	h("GET /api/collections/{id}/memory/extracts", auth.PermCaseRead, s.listMemExtracts)
+	h("POST /api/collections/{id}/memory/extracts", auth.PermCollectionsWrite, s.createMemExtract)
+	h("GET /api/collections/{id}/memory/extracts/{extract}/download", auth.PermEvidenceDownload, s.downloadMemExtract)
+	h("DELETE /api/collections/{id}/memory/extracts/{extract}", auth.PermCollectionsWrite, s.deleteMemExtract)
 	h("GET /api/collections/{id}/files", auth.PermCaseRead, s.listFiles)
 	h("GET /api/collections/{id}/files/download", auth.PermEvidenceDownload, s.downloadFile)
 

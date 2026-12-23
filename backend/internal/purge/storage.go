@@ -11,7 +11,7 @@ import (
 )
 
 // Tables of a case database that hold evidence, or text about it.
-var caseTables = []string{"findings", "events", "processes", "http_requests", "finding_triage", "triage_undo_rows", "triage_undo", "analysis_runs", "collections", "collectors", "audit_log"}
+var caseTables = []string{"findings", "events", "processes", "http_requests", "finding_triage", "memory_extracts", "triage_undo_rows", "triage_undo", "analysis_runs", "collections", "collectors", "audit_log"}
 
 // Tables of the control database that name or number a case.
 var controlTables = []string{"cases", "case_items", "jobs"}

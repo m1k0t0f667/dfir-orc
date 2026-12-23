@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { Drawer, Empty, ErrorNote, Pager, fmtDate, useAction, useLoad, usePager } from "../components/ui";
+import MemExtracts from "../components/MemExtracts";
 import { useCan } from "../workspace";
 import { Collection } from "../types";
 
@@ -225,7 +226,7 @@ function Tree({
   );
 }
 
-function Detail({ p, labels, onFocus, onClose }: { p: Proc; labels: Record<string, string>; onFocus: () => void; onClose: () => void }) {
+function Detail({ cid, p, labels, onFocus, onClose }: { cid: number; p: Proc; labels: Record<string, string>; onFocus: () => void; onClose: () => void }) {
   const rows: [string, React.ReactNode][] = [
     ["Image", p.image],
     ["Ligne de commande", p.command_line],
@@ -261,6 +262,7 @@ function Detail({ p, labels, onFocus, onClose }: { p: Proc; labels: Record<strin
               </div>
             ))}
         </dl>
+        {p.sources.includes("memory") && <MemExtracts key={p.id} cid={cid} pid={p.pid} name={p.name} refs={p.refs} />}
       </div>
     </Drawer>
   );
@@ -428,7 +430,7 @@ export default function Processes({ c, node }: { c: Collection; node?: number })
           </Empty>
         )}
       </div>
-      {open && <Detail p={open} labels={labels} onFocus={() => pick(open)} onClose={() => setOpen(null)} />}
+      {open && <Detail cid={c.id} p={open} labels={labels} onFocus={() => pick(open)} onClose={() => setOpen(null)} />}
     </section>
   );
 }

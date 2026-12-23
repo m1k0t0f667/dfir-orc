@@ -58,7 +58,12 @@ func (m *Mover) Request(ctx context.Context, from *cases.Case, id, to int64) err
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM analysis_runs WHERE collection_id=$1 AND status IN ('queued','running')`, id).Scan(&runs); err != nil {
 			return err
 		}
-		if runs > 0 || (status != "ready" && status != "failed") {
+		// An extraction from memory writes in the directory that will be renamed.
+		var extracts int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM memory_extracts WHERE collection_id=$1 AND status IN ('queued','running')`, id).Scan(&extracts); err != nil {
+			return err
+		}
+		if runs > 0 || extracts > 0 || (status != "ready" && status != "failed") {
 			return busy
 		}
 		_, err := tx.Exec(ctx, `UPDATE collections SET status='moving', error='' WHERE id=$1`, id)

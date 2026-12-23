@@ -27,6 +27,9 @@ var collectionTables = []struct{ name, key, cols string }{
 	{"http_requests", "collection_id", "id, collection_id, run_id, ts, tz_known, server, site, vhost, server_ip, client_ip, username, method, uri_stem, uri_query, status, bytes_out, bytes_in, time_taken, user_agent, referer, flagged, file, line"},
 	{"processes", "collection_id", "id, collection_id, run_id, node, parent_node, host, pid, ppid, guid, image, name, command_line, user_name, logon_id, integrity, hashes, cwd, started_at, ended_at, sources, flags, refs, children"},
 	{"finding_triage", "collection_id", "collection_id, fingerprint, status, note, assignee_id, updated_by, updated_at"},
+	// Without its number, given again by the case that receives it: the
+	// files are found by the token.
+	{"memory_extracts", "collection_id", "collection_id, token, image, os, kind, pid, process, status, error, files, requested_by, requested_by_name, requested_at, finished_at"},
 }
 
 const collectorCols = "id, name, tool, os, arch, options, status, error, log, file_name, file_size, sha256, tool_versions, created_by, created_at, built_at, deleting_at"

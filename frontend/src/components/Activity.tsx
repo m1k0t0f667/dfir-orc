@@ -11,6 +11,7 @@ export const jobLabel: Record<string, string> = {
   "collection.ingest": "Extraction de collecte",
   "collection.unlock": "Extraction d'archives protégées",
   "collection.move": "Déplacement de collecte",
+  "memory.extract": "Extraction depuis la mémoire",
   "analysis.run": "Analyse",
   "sources.update": "Mise à jour des sources",
   "sources.check": "Vérification des versions",

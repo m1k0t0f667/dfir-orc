@@ -58,3 +58,4 @@ d'implémentation n'en a pas besoin.
 | [0031](0031-densite-de-la-timeline.md) | Densité de la timeline | Acceptée |
 | [0032](0032-activite-et-taches-par-dossier.md) | Activité et tâches, par dossier | Acceptée |
 | [0033](0033-lecture-de-journald.md) | Lecture de journald | Acceptée |
+| [0034](0034-extraction-depuis-la-memoire.md) | Extraction de fichiers depuis la mémoire | Acceptée |
