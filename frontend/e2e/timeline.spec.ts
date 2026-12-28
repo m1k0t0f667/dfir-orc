@@ -86,6 +86,23 @@ test("surligner garde ce qui entoure, et N va d'une occurrence à l'autre, page 
   await expect(current(page)).toContainText("rclone.exe");
 });
 
+test("une occurrence éloignée est atteinte même quand l'écran se redessine lentement", async ({ page }) => {
+  await page.goto(`${TIMELINE}&q=${IP}`);
+  await expect(current(page)).toContainText("POST /intranet");
+  for (const next of ["whoami", "powershell.exe", "sshd"]) {
+    await page.keyboard.press("n");
+    await expect(current(page)).toContainText(next);
+  }
+  // The period is in the address and the page is not: a slow render shows one changed before the
+  // other, and the events loaded in between are not those of the occurrence.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setCPUThrottlingRate", { rate: 8 });
+  await page.keyboard.press("n");
+  await expect(current(page)).toContainText("rclone.exe", { timeout: 15_000 });
+  await expect(status(page)).toContainText("Période resserrée");
+  await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+});
+
 test("filtrer ne garde que les occurrences ; revenir à surligner montre ce qui entoure celle où l'on est", async ({ page }) => {
   await page.goto(`${TIMELINE}&q=${IP}`);
   await expect(current(page)).toContainText("POST /intranet");
